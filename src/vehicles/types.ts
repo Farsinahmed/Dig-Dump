@@ -1,0 +1,98 @@
+import type { Vec3 } from 'playcanvas';
+import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
+
+export type VehicleId = 'excavator' | 'dumpTruck' | 'dirtBike' | 'player';
+
+export interface ControlInput {
+  /** Strafe / steer input in [-1, 1] (+1 = right). */
+  moveX: number;
+  /** Throttle / forward input in [-1, 1] (+1 = forward). */
+  moveZ: number;
+  /** True while Space / Jump button is held. */
+  jumpHeld: boolean;
+  /** Edge-triggered jump press for the current fixed step. */
+  jumpJustPressed: boolean;
+  /** True while E / Dig-Dump button / primary pointer hold is active. */
+  actionHeld: boolean;
+  /** Edge-triggered E / Dig-Dump press. */
+  actionJustPressed: boolean;
+  /** Edge-triggered F / Enter-Exit vehicle press. */
+  enterExitJustPressed: boolean;
+  /** Edge-triggered R / Reset stuck vehicle press. */
+  resetJustPressed: boolean;
+  /** Edge-triggered Q / Bike variant switch press. */
+  bikeVariantJustPressed: boolean;
+  /** Edge-triggered Tab / Switch vehicle press. */
+  cycleVehicleJustPressed: boolean;
+  /** Direct vehicle selection ('1'-'4') or null. */
+  selectVehicleId: VehicleId | null;
+  /** Screen coordinates for pointer/tap raycast. */
+  pointerX: number;
+  pointerY: number;
+  hasPointer: boolean;
+  /** True on a frame when user clicked/tapped the 3D canvas (not dragged). */
+  tapTriggered: boolean;
+  tapX: number;
+  tapY: number;
+  /** Accumulated camera orbit deltas in pixels since last read. */
+  orbitDeltaX: number;
+  orbitDeltaY: number;
+  /** Accumulated camera zoom delta since last read. */
+  zoomDelta: number;
+  /** Camera yaw in radians (used for camera-relative worker movement). */
+  cameraYawRad: number;
+}
+
+export interface CameraTargetConfig {
+  target: Vec3;
+  distance: number;
+  height: number;
+  pitchDeg: number;
+  fovBoost: number;
+  speedPullback: number;
+}
+
+export interface VehicleHudState {
+  id: VehicleId;
+  label: string;
+  speedKmh: number;
+  loadPercent: number | null;
+  loadLabel: string | null;
+  hint: string;
+  bikeVariantLabel?: string;
+}
+
+export interface VehicleSaveData {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  extra?: Record<string, number | string | boolean>;
+}
+
+/**
+ * Shared contract implemented by every drivable vehicle and the on-foot worker.
+ */
+export interface IVehicle {
+  readonly id: VehicleId;
+  readonly label: string;
+  getCollider(): ProtectedFootprint;
+  getDynamicCollider(): DynamicVehicleCollider;
+  enter(): void;
+  exit(): void;
+  resetUpright(terrain: TerrainField): void;
+  fixedUpdate(
+    dt: number,
+    input: ControlInput,
+    terrain: TerrainField,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void;
+  updateVisuals(dt: number): void;
+  getTransform(): { position: Vec3; yaw: number; speedKmh: number };
+  getCameraConfig(): CameraTargetConfig;
+  getHudState(): VehicleHudState;
+  serialize(): VehicleSaveData;
+  restore(data: VehicleSaveData): void;
+}

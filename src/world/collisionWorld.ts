@@ -1,0 +1,571 @@
+import {
+  BUFFER_DYNAMIC,
+  BoundingBox,
+  ConeGeometry,
+  CylinderGeometry,
+  Entity,
+  GraphicsDevice,
+  Mat4,
+  Mesh,
+  MeshInstance,
+  Quat,
+  Vec3,
+  VertexBuffer,
+  VertexFormat,
+} from 'playcanvas';
+import { PALETTE } from '../core/palette';
+import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { TerrainField, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrain';
+
+export interface StaticCircleObstacle extends CircleFootprint {
+  id: string;
+}
+
+export interface StaticObbObstacle extends ObbFootprint {
+  id: string;
+}
+
+export type StaticObstacle = StaticCircleObstacle | StaticObbObstacle;
+
+export type KnockOverKind = 'cone' | 'barrel';
+
+export interface KnockOverProp {
+  kind: KnockOverKind;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  tipAngle: number;
+  tipVel: number;
+  tipDirX: number;
+  tipDirZ: number;
+  radius: number;
+  height: number;
+  homeX: number;
+  homeZ: number;
+}
+
+export interface DynamicVehicleCollider {
+  id: string;
+  footprint: ProtectedFootprint;
+}
+
+export interface CollisionResolution {
+  x: number;
+  z: number;
+  collided: boolean;
+  normalX: number;
+  normalZ: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+/**
+ * Custom zero-WASM collision world using analytical circles and OBBs for:
+ * - vehicle-to-wall (canyon perimeter)
+ * - vehicle-to-obstacle (rocks, barriers, signposts, bike stand)
+ * - vehicle-to-vehicle separation
+ * - knock-over physics for cones and barrels rendered via hardware instancing
+ */
+export class CollisionWorld {
+  readonly basinLimit: number;
+  private readonly staticObstacles: StaticObstacle[] = [];
+  private readonly knockProps: KnockOverProp[] = [];
+  private readonly cones: KnockOverProp[] = [];
+  private readonly barrels: KnockOverProp[] = [];
+
+  private coneBuffer: VertexBuffer | null = null;
+  private coneMatrices: Float32Array | null = null;
+  private coneMeshInst: MeshInstance | null = null;
+  private barrelBuffer: VertexBuffer | null = null;
+  private barrelMatrices: Float32Array | null = null;
+  private barrelMeshInst: MeshInstance | null = null;
+  private readonly rootEntity: Entity | null;
+
+  private readonly scratchMat = new Mat4();
+  private readonly scratchPos = new Vec3();
+  private readonly scratchQuat = new Quat();
+  private readonly scratchTilt = new Quat();
+  private readonly scratchAxis = new Vec3();
+  private readonly scratchScale = new Vec3(1, 1, 1);
+
+  constructor(
+    basinLimit = 56.5,
+    device: GraphicsDevice | null = null,
+    materials: ToonMaterialFactory | null = null,
+  ) {
+    this.basinLimit = basinLimit;
+    this.rootEntity = device ? new Entity('KnockOverPropsRoot') : null;
+
+    if (device && materials) {
+      this.setupDefaultProps();
+      this.initInstancedRendering(device, materials);
+    }
+  }
+
+  getRootEntity(): Entity | null {
+    return this.rootEntity;
+  }
+
+  addStaticObstacle(obstacle: StaticObstacle): void {
+    this.staticObstacles.push(obstacle);
+  }
+
+  addKnockOverProp(kind: KnockOverKind, x: number, z: number, terrain?: TerrainField): void {
+    const prop: KnockOverProp = {
+      kind,
+      x,
+      y: terrain ? terrain.sampleHeight(x, z) : 0,
+      z,
+      vx: 0,
+      vz: 0,
+      yaw: (x * 37 + z * 19) % 360,
+      tipAngle: 0,
+      tipVel: 0,
+      tipDirX: 1,
+      tipDirZ: 0,
+      radius: kind === 'cone' ? 0.36 : 0.45,
+      height: kind === 'cone' ? 0.78 : 1.0,
+      homeX: x,
+      homeZ: z,
+    };
+    this.knockProps.push(prop);
+    if (kind === 'cone') this.cones.push(prop);
+    else this.barrels.push(prop);
+  }
+
+  resetProps(terrain: TerrainField): void {
+    for (const p of this.knockProps) {
+      p.x = p.homeX;
+      p.z = p.homeZ;
+      p.y = terrain.sampleHeight(p.x, p.z);
+      p.vx = 0;
+      p.vz = 0;
+      p.tipAngle = 0;
+      p.tipVel = 0;
+    }
+    this.syncInstanceBuffers();
+  }
+
+  private setupDefaultProps(): void {
+    // Staging yard & drop-off zone perimeter cones
+    const coneCoords: [number, number][] = [
+      [-10.5, -24],
+      [-5.5, -24],
+      [0.5, -24],
+      [3.5, -18],
+      [-11.5, 25],
+      [3.5, 25],
+      [-11.5, 39],
+      [3.5, 39],
+      [-13, 10],
+      [-13, 18],
+    ];
+    for (const [x, z] of coneCoords) {
+      this.addKnockOverProp('cone', x, z);
+    }
+
+    // Staging yard & dig pit barrels
+    const barrelCoords: [number, number][] = [
+      [-23, -22],
+      [-21.8, -22.3],
+      [-22.5, -20.9],
+      [-14.5, -9.5],
+      [-13.4, -9.2],
+      [-34, 12],
+      [-33.2, 13.3],
+    ];
+    for (const [x, z] of barrelCoords) {
+      this.addKnockOverProp('barrel', x, z);
+    }
+  }
+
+  private initInstancedRendering(device: GraphicsDevice, materials: ToonMaterialFactory): void {
+    if (!this.rootEntity) return;
+    const vbFormat = VertexFormat.getDefaultInstancingFormat(device);
+
+    if (this.cones.length > 0) {
+      const coneGeo = new ConeGeometry({ baseRadius: 0.34, height: 0.78, capSegments: 10 });
+      const coneMesh = Mesh.fromGeometry(device, coneGeo);
+      const coneMat = materials.getToonMaterial({ color: PALETTE.coneOrange });
+      this.coneMatrices = new Float32Array(this.cones.length * 16);
+      this.coneBuffer = new VertexBuffer(device, vbFormat, this.cones.length, {
+        data: this.coneMatrices.buffer as ArrayBuffer,
+        usage: BUFFER_DYNAMIC,
+      });
+      this.coneMeshInst = new MeshInstance(coneMesh, coneMat);
+      this.coneMeshInst.setInstancing(this.coneBuffer, true);
+      this.coneMeshInst.instancingCount = this.cones.length;
+
+      const coneEntity = new Entity('InstancedCones');
+      coneEntity.addComponent('render', {
+        meshInstances: [this.coneMeshInst],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      if (coneEntity.render) {
+        coneEntity.render.customAabb = new BoundingBox(new Vec3(0, 2, 0), new Vec3(62, 14, 62));
+      }
+      this.rootEntity.addChild(coneEntity);
+    }
+
+    if (this.barrels.length > 0) {
+      const barrelGeo = new CylinderGeometry({ radius: 0.42, height: 0.98, capSegments: 12 });
+      const barrelMesh = Mesh.fromGeometry(device, barrelGeo);
+      const barrelMat = materials.getToonMaterial({ color: PALETTE.truckRed });
+      this.barrelMatrices = new Float32Array(this.barrels.length * 16);
+      this.barrelBuffer = new VertexBuffer(device, vbFormat, this.barrels.length, {
+        data: this.barrelMatrices.buffer as ArrayBuffer,
+        usage: BUFFER_DYNAMIC,
+      });
+      this.barrelMeshInst = new MeshInstance(barrelMesh, barrelMat);
+      this.barrelMeshInst.setInstancing(this.barrelBuffer, true);
+      this.barrelMeshInst.instancingCount = this.barrels.length;
+
+      const barrelEntity = new Entity('InstancedBarrels');
+      barrelEntity.addComponent('render', {
+        meshInstances: [this.barrelMeshInst],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      if (barrelEntity.render) {
+        barrelEntity.render.customAabb = new BoundingBox(new Vec3(0, 2, 0), new Vec3(62, 14, 62));
+      }
+      this.rootEntity.addChild(barrelEntity);
+    }
+  }
+
+  /**
+   * Resolves a moving circle (vehicle/player) against canyon walls, static obstacles,
+   * other active vehicles, and knocks over any touched cones/barrels.
+   */
+  resolveCircleMotion(
+    x: number,
+    z: number,
+    radius: number,
+    vx: number,
+    vz: number,
+    otherVehicles: readonly DynamicVehicleCollider[] = [],
+    selfId = '',
+  ): CollisionResolution {
+    let rx = x;
+    let rz = z;
+    let collided = false;
+    let nxOut = 0;
+    let nzOut = 0;
+
+    // 1. Canyon perimeter walls
+    const maxCoord = this.basinLimit - radius;
+    if (rx < -maxCoord) {
+      rx = -maxCoord;
+      collided = true;
+      nxOut = 1;
+    } else if (rx > maxCoord) {
+      rx = maxCoord;
+      collided = true;
+      nxOut = -1;
+    }
+    if (rz < -maxCoord) {
+      rz = -maxCoord;
+      collided = true;
+      nzOut = 1;
+    } else if (rz > maxCoord) {
+      rz = maxCoord;
+      collided = true;
+      nzOut = -1;
+    }
+
+    // 2. Static obstacles (circles + OBBs)
+    for (let i = 0; i < this.staticObstacles.length; i++) {
+      const obs = this.staticObstacles[i];
+      const res = this.pushOutFromFootprint(rx, rz, radius, obs);
+      if (res.hit) {
+        rx = res.x;
+        rz = res.z;
+        collided = true;
+        nxOut = res.nx;
+        nzOut = res.nz;
+      }
+    }
+
+    // 3. Vehicle-to-vehicle collisions
+    for (let i = 0; i < otherVehicles.length; i++) {
+      const other = otherVehicles[i];
+      if (other.id === selfId) continue;
+      const res = this.pushOutFromFootprint(rx, rz, radius, other.footprint);
+      if (res.hit) {
+        rx = res.x;
+        rz = res.z;
+        collided = true;
+        nxOut = res.nx;
+        nzOut = res.nz;
+      }
+    }
+
+    // 4. Knock over cones & barrels
+    this.impulseKnockProps(rx, rz, radius, vx, vz);
+
+    return { x: rx, z: rz, collided, normalX: nxOut, normalZ: nzOut };
+  }
+
+  /**
+   * Resolves an OBB mover against walls, static obstacles, and other vehicles
+   * by approximating its envelope with 2 longitudinal circles + OBB checks.
+   */
+  resolveObbMotion(
+    x: number,
+    z: number,
+    halfWidth: number,
+    halfLength: number,
+    yawRad: number,
+    vx: number,
+    vz: number,
+    otherVehicles: readonly DynamicVehicleCollider[] = [],
+    selfId = '',
+  ): CollisionResolution {
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const sampleRadius = halfWidth;
+    const offset = Math.max(0, halfLength - halfWidth);
+
+    let cx = x;
+    let cz = z;
+    let collided = false;
+    let nxOut = 0;
+    let nzOut = 0;
+
+    for (const sign of [-1, 1]) {
+      const sx = cx + fwdX * offset * sign;
+      const sz = cz + fwdZ * offset * sign;
+      const res = this.resolveCircleMotion(sx, sz, sampleRadius, vx, vz, otherVehicles, selfId);
+      if (res.collided) {
+        cx += res.x - sx;
+        cz += res.z - sz;
+        collided = true;
+        nxOut = res.normalX;
+        nzOut = res.normalZ;
+      }
+    }
+
+    return { x: cx, z: cz, collided, normalX: nxOut, normalZ: nzOut };
+  }
+
+  /**
+   * Applies an impulse to cones/barrels inside a radius (also useful for testing in Phase 2).
+   */
+  impulseKnockProps(x: number, z: number, radius: number, vx: number, vz: number): void {
+    const speed = Math.hypot(vx, vz);
+    for (let i = 0; i < this.knockProps.length; i++) {
+      const p = this.knockProps[i];
+      const dx = p.x - x;
+      const dz = p.z - z;
+      const minDist = radius + p.radius;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= minDist * minDist) continue;
+
+      const dist = Math.sqrt(dSq) || 0.01;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const overlap = minDist - dist;
+      p.x += nx * overlap * 0.9;
+      p.z += nz * overlap * 0.9;
+
+      const pushSpeed = Math.max(2.6, speed * 1.15);
+      p.vx = nx * pushSpeed + vx * 0.35;
+      p.vz = nz * pushSpeed + vz * 0.35;
+      p.tipDirX = nx;
+      p.tipDirZ = nz;
+      p.tipVel = Math.max(p.tipVel, 5.5 + speed * 0.8);
+    }
+  }
+
+  /**
+   * Steps knock-over prop motion, terrain height settling, and updates GPU instance buffers.
+   */
+  step(dt: number, terrain: TerrainField): void {
+    let anyActive = false;
+
+    for (let i = 0; i < this.knockProps.length; i++) {
+      const p = this.knockProps[i];
+      const moving = Math.abs(p.vx) > 0.01 || Math.abs(p.vz) > 0.01 || Math.abs(p.tipVel) > 0.01;
+
+      if (moving) {
+        anyActive = true;
+        p.x = clamp(p.x + p.vx * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
+        p.z = clamp(p.z + p.vz * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
+
+        for (let o = 0; o < this.staticObstacles.length; o++) {
+          const res = this.pushOutFromFootprint(p.x, p.z, p.radius, this.staticObstacles[o]);
+          if (res.hit) {
+            p.x = res.x;
+            p.z = res.z;
+            p.vx *= -0.35;
+            p.vz *= -0.35;
+          }
+        }
+
+        const damp = Math.exp(-3.8 * dt);
+        p.vx *= damp;
+        p.vz *= damp;
+        if (Math.hypot(p.vx, p.vz) < 0.04) {
+          p.vx = 0;
+          p.vz = 0;
+        }
+
+        // Tip over to ~86 deg (1.5 rad) and damp bounce
+        p.tipAngle += p.tipVel * dt;
+        if (p.tipAngle >= 1.5) {
+          p.tipAngle = 1.5;
+          p.tipVel = -p.tipVel * 0.25;
+          if (Math.abs(p.tipVel) < 0.5) p.tipVel = 0;
+        } else if (p.tipAngle > 0 && p.tipAngle < 1.5) {
+          p.tipVel += 12 * dt;
+        }
+      }
+
+      const groundY = terrain.sampleHeight(p.x, p.z);
+      if (Math.abs(groundY - p.y) > 0.002) {
+        p.y = groundY;
+        anyActive = true;
+      }
+    }
+
+    if (anyActive) {
+      this.syncInstanceBuffers();
+    }
+  }
+
+  syncInstanceBuffers(terrain?: TerrainField): void {
+    if (terrain) {
+      for (const p of this.knockProps) {
+        p.y = terrain.sampleHeight(p.x, p.z);
+      }
+    }
+    this.writePropInstances(this.cones, this.coneMatrices, this.coneBuffer);
+    this.writePropInstances(this.barrels, this.barrelMatrices, this.barrelBuffer);
+  }
+
+  private writePropInstances(
+    list: readonly KnockOverProp[],
+    matrices: Float32Array | null,
+    vb: VertexBuffer | null,
+  ): void {
+    if (!matrices || !vb || list.length === 0) return;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const liftY = p.height * 0.5 * Math.cos(p.tipAngle) + p.radius * Math.sin(p.tipAngle);
+      this.scratchPos.set(p.x, p.y + liftY, p.z);
+
+      this.scratchQuat.setFromEulerAngles(0, p.yaw, 0);
+      if (p.tipAngle > 0.001) {
+        // Rotate around horizontal axis perpendicular to tip direction
+        this.scratchAxis.set(-p.tipDirZ, 0, p.tipDirX);
+        if (this.scratchAxis.lengthSq() < 1e-5) this.scratchAxis.set(1, 0, 0);
+        this.scratchAxis.normalize();
+        this.scratchTilt.setFromAxisAngle(this.scratchAxis, (p.tipAngle * 180) / Math.PI);
+        this.scratchQuat.mul2(this.scratchTilt, this.scratchQuat);
+      }
+
+      this.scratchMat.setTRS(this.scratchPos, this.scratchQuat, this.scratchScale);
+      matrices.set(this.scratchMat.data, i * 16);
+    }
+    const locked = vb.lock() as ArrayBuffer;
+    new Float32Array(locked).set(matrices);
+    vb.unlock();
+  }
+
+  private pushOutFromFootprint(
+    cx: number,
+    cz: number,
+    radius: number,
+    fp: ProtectedFootprint,
+  ): { hit: boolean; x: number; z: number; nx: number; nz: number } {
+    if (fp.kind === 'circle') {
+      const dx = cx - fp.x;
+      const dz = cz - fp.z;
+      const minDist = radius + fp.radius;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= minDist * minDist) {
+        return { hit: false, x: cx, z: cz, nx: 0, nz: 0 };
+      }
+      const d = Math.sqrt(dSq) || 0.001;
+      const nx = dx / d;
+      const nz = dz / d;
+      return {
+        hit: true,
+        x: fp.x + nx * minDist,
+        z: fp.z + nz * minDist,
+        nx,
+        nz,
+      };
+    }
+
+    // OBB vs Circle in OBB local space
+    const dx = cx - fp.x;
+    const dz = cz - fp.z;
+    const cos = Math.cos(-fp.yawRad);
+    const sin = Math.sin(-fp.yawRad);
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+
+    const closestX = clamp(lx, -fp.halfWidth, fp.halfWidth);
+    const closestZ = clamp(lz, -fp.halfLength, fp.halfLength);
+    const ox = lx - closestX;
+    const oz = lz - closestZ;
+    const dSq = ox * ox + oz * oz;
+
+    if (dSq >= radius * radius) {
+      return { hit: false, x: cx, z: cz, nx: 0, nz: 0 };
+    }
+
+    let pushLx = 0;
+    let pushLz = 0;
+    let localNx = 0;
+    let localNz = 0;
+
+    if (dSq > 1e-6) {
+      const d = Math.sqrt(dSq);
+      localNx = ox / d;
+      localNz = oz / d;
+      const pen = radius - d;
+      pushLx = localNx * pen;
+      pushLz = localNz * pen;
+    } else {
+      // Circle center inside OBB: push out nearest edge
+      const penX = fp.halfWidth - Math.abs(lx) + radius;
+      const penZ = fp.halfLength - Math.abs(lz) + radius;
+      if (penX < penZ) {
+        localNx = lx >= 0 ? 1 : -1;
+        pushLx = localNx * penX;
+      } else {
+        localNz = lz >= 0 ? 1 : -1;
+        pushLz = localNz * penZ;
+      }
+    }
+
+    const wCos = Math.cos(fp.yawRad);
+    const wSin = Math.sin(fp.yawRad);
+    const wx = pushLx * wCos - pushLz * wSin;
+    const wz = pushLx * wSin + pushLz * wCos;
+    const wnx = localNx * wCos - localNz * wSin;
+    const wnz = localNx * wSin + localNz * wCos;
+
+    return {
+      hit: true,
+      x: cx + wx,
+      z: cz + wz,
+      nx: wnx,
+      nz: wnz,
+    };
+  }
+
+  destroy(): void {
+    this.coneBuffer?.destroy();
+    this.barrelBuffer?.destroy();
+    this.rootEntity?.destroy();
+  }
+}
