@@ -192,9 +192,16 @@ export class HudController {
     this.vehButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-veh]'));
     for (const btn of this.vehButtons) {
       btn.addEventListener('click', () => {
+        btn.blur();
         callbacks.onSelectVehicle(btn.dataset.veh as VehicleId);
       });
     }
+    root.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target instanceof HTMLButtonElement) {
+        target.blur();
+      }
+    });
 
     this.btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
     this.btnBrake = document.getElementById('btn-brake') as HTMLButtonElement;

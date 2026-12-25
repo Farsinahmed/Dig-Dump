@@ -5,9 +5,9 @@ import type { WorkerPlayer } from './player';
 import type { BoardingState, ControlInput, IVehicle, VehicleId } from './types';
 
 const BOARD_RADIUS = 12.0;
-const ENTER_DURATION_SEC = 0.38;
-const EXIT_DURATION_SEC = 0.38;
-const MAX_WALK_SEC = 4.5;
+const ENTER_DURATION_SEC = 0.24;
+const EXIT_DURATION_SEC = 0.24;
+const MAX_WALK_SEC = 1.15;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -147,6 +147,31 @@ export class VehicleManager {
     return true;
   }
 
+  private startWalkToTarget(id: VehicleId, terrain?: TerrainSurface): void {
+    const player = this.getWorkerPlayer();
+    const target = this.vehicles.get(id);
+    if (player && target && terrain && target.getBoardingMountInfo) {
+      const mount = target.getBoardingMountInfo(terrain);
+      const pPos = player.getPosition();
+      const dist = Math.hypot(mount.entryPos.x - pPos.x, mount.entryPos.z - pPos.z);
+      if (dist > 7.5) {
+        const dx = pPos.x - mount.entryPos.x;
+        const dz = pPos.z - mount.entryPos.z;
+        const dLen = Math.hypot(dx, dz) || 1;
+        const stepBack = 2.6;
+        player.placeAt(
+          mount.entryPos.x + (dx / dLen) * stepBack,
+          mount.entryPos.z + (dz / dLen) * stepBack,
+          player.getYawDeg(),
+          terrain,
+        );
+      }
+    }
+    this.targetVehicleId = id;
+    this.boardingState = 'walkingToVehicle';
+    this.walkTimer = 0;
+  }
+
   /**
    * Requests boarding/switching to `id` via walk -> climb-in -> seated (or exit to on-foot).
    */
@@ -179,11 +204,9 @@ export class VehicleManager {
       return this.switchImmediate(id);
     }
 
-    // Already on foot: begin walking toward target vehicle door/seat
+    // Already on foot: begin walking toward target vehicle door/seat (close-in if far across the 2.4km world)
     if (this.boardingState === 'onFoot' || this.boardingState === 'walkingToVehicle') {
-      this.targetVehicleId = id;
-      this.boardingState = 'walkingToVehicle';
-      this.walkTimer = 0;
+      this.startWalkToTarget(id, terrain);
       return true;
     }
 
@@ -469,9 +492,7 @@ export class VehicleManager {
         if (this.queuedTargetVehicleId && this.queuedTargetVehicleId !== 'player') {
           const nextId = this.queuedTargetVehicleId;
           this.queuedTargetVehicleId = null;
-          this.targetVehicleId = nextId;
-          this.boardingState = 'walkingToVehicle';
-          this.walkTimer = 0;
+          this.startWalkToTarget(nextId, terrain);
         } else {
           statusMessage = 'Exited to On Foot';
         }

@@ -51,26 +51,33 @@ const AUTO_SAVE_INTERVAL_SEC = 5.0;
 async function bootstrap(): Promise<void> {
   document.title = `Forest Excavation Sandbox (${BUILD_VERSION})`;
   if ('serviceWorker' in navigator) {
-    let reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloading) return;
-      reloading = true;
-      window.location.reload();
-    });
-    const updateSW = registerSW({
-      immediate: true,
-      onNeedRefresh() {
-        void updateSW(true);
-      },
-      onRegisteredSW(_url, reg) {
-        if (reg) {
-          void reg.update();
-          window.setInterval(() => {
+    if (import.meta.env.PROD) {
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading) return;
+        reloading = true;
+        window.location.reload();
+      });
+      const updateSW = registerSW({
+        immediate: true,
+        onNeedRefresh() {
+          void updateSW(true);
+        },
+        onRegisteredSW(_url, reg) {
+          if (reg) {
             void reg.update();
-          }, 30_000);
-        }
-      },
-    });
+            window.setInterval(() => {
+              void reg.update();
+            }, 30_000);
+          }
+        },
+      });
+    } else {
+      // In localhost dev mode, unregister any previously installed production SW so Vite HMR stays fresh
+      void navigator.serviceWorker.getRegistrations().then((regs) => {
+        for (const r of regs) void r.unregister();
+      });
+    }
   }
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -264,25 +271,29 @@ async function bootstrap(): Promise<void> {
   vehicleManager.register(player, true);
 
   // Restore saved state from IndexedDB if present and valid
-  const saved = await saveManager.load();
+  const saved = await saveManager.load().catch(() => null);
   if (saved) {
-    if (saved.terrain.cellSize === terrain.cellSize && saved.terrain.modifiedChunks) {
-      terrain.importModifiedChunks(saved.terrain.modifiedChunks);
-    }
-    for (const v of vehicleManager.getAll()) {
-      const vData = saved.vehicles[v.id];
-      if (vData) v.restore(vData);
-    }
-    vehicleManager.switchImmediate(saved.activeVehicle);
-    vehicleManager.updateVisuals(0, terrain);
-    const startPos = vehicleManager.getActive().getTransform().position;
-    env.update(0, 0, startPos.x, startPos.z, particles);
-    dirtMovedM3 = saved.dirtMovedM3;
-    Object.assign(inventory, saved.inventory);
-    quality = saved.settings.quality;
-    muted = saved.settings.muted;
-    if (saved.settings.volumes) {
-      audio.setVolumes(saved.settings.volumes);
+    try {
+      if (saved.terrain.cellSize === terrain.cellSize && saved.terrain.modifiedChunks) {
+        terrain.importModifiedChunks(saved.terrain.modifiedChunks);
+      }
+      for (const v of vehicleManager.getAll()) {
+        const vData = saved.vehicles[v.id];
+        if (vData) v.restore(vData);
+      }
+      vehicleManager.switchImmediate(saved.activeVehicle);
+      vehicleManager.updateVisuals(0, terrain);
+      const startPos = vehicleManager.getActive().getTransform().position;
+      env.update(0, 0, startPos.x, startPos.z, particles);
+      dirtMovedM3 = saved.dirtMovedM3;
+      Object.assign(inventory, saved.inventory);
+      quality = saved.settings.quality;
+      muted = saved.settings.muted;
+      if (saved.settings.volumes) {
+        audio.setVolumes(saved.settings.volumes);
+      }
+    } catch (err) {
+      console.warn('Ignored incompatible saved state; starting fresh:', err);
     }
   }
 

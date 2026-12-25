@@ -296,6 +296,9 @@ export class InputManager {
     });
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== this.canvas) {
+        document.activeElement.blur();
+      }
       this.pointerX = e.clientX;
       this.pointerY = e.clientY;
       this.hasPointer = true;
