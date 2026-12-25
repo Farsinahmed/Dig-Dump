@@ -239,8 +239,8 @@ export class InputManager {
 
   private bindDesktopEvents(): void {
     window.addEventListener('keydown', (e) => {
-      // Do not hijack keys while a native modal dialog is open
-      if (document.querySelector('dialog[open]')) return;
+      // Do not hijack keys while a native modal dialog or full-map overlay is open
+      if (document.querySelector('dialog[open], .full-map-overlay.open')) return;
 
       if (e.code === 'Tab') {
         e.preventDefault();

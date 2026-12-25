@@ -86,6 +86,15 @@ export class HudController {
   private readonly hintEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly underwaterEl: HTMLElement;
+  private readonly fullMapOverlay: HTMLElement;
+  private readonly fullMapCanvas: HTMLCanvasElement;
+  private readonly fullMapCtx: CanvasRenderingContext2D | null;
+  private readonly fullMapZoomLabel: HTMLElement;
+  private fullMapOpen = false;
+  private fullMapSpanMeters = 2450;
+  private fullMapCenterX = 0;
+  private fullMapCenterZ = 0;
+  private fullMapFollowMe = false;
 
   private readonly confirmDialog: HTMLDialogElement;
   private readonly confirmTitle: HTMLElement;
@@ -172,8 +181,39 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
             <button type="button" class="touch-btn" id="tbtn-cam">Cam (C)</button>
+            <button type="button" class="touch-btn" id="tbtn-map">Map (X)</button>
             <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
             <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="full-map-overlay" id="full-map-overlay" role="dialog" aria-label="Full world map">
+        <div class="full-map-card">
+          <div class="full-map-header">
+            <strong>Forest & Quarry World Map (2.4 &times; 2.4 km)</strong>
+            <div class="full-map-tools">
+              <button type="button" class="hud-btn" id="fmap-zoom-in">+</button>
+              <span class="hud-badge" id="fmap-zoom-label">1.0x</span>
+              <button type="button" class="hud-btn" id="fmap-zoom-out">-</button>
+              <button type="button" class="hud-btn" id="fmap-me">Me</button>
+              <button type="button" class="hud-btn" id="fmap-all">All</button>
+              <button type="button" class="hud-btn warn" id="fmap-close">Close (X)</button>
+            </div>
+          </div>
+          <canvas id="full-map-canvas" width="520" height="460"></canvas>
+          <div class="full-map-legend">
+            <span><i style="background:#2ab6dc"></i>River &amp; Rapids</span>
+            <span><i style="background:#dcfaff"></i>Waterfall</span>
+            <span><i style="background:#1b89aa"></i>Lake</span>
+            <span><i style="background:#d8a24a"></i>Bridge</span>
+            <span><i style="background:#df964a"></i>Quarry Base</span>
+            <span><i style="background:#19c8c8"></i>Excavator</span>
+            <span><i style="background:#e8323c"></i>Dump Truck</span>
+            <span><i style="background:#f2a91a"></i>Wheel Loader</span>
+            <span><i style="background:#b788ff"></i>Dirt Bike</span>
+            <span><i style="background:#39b54a"></i>Jeep</span>
+            <span><i style="background:#ffffff"></i>On Foot</span>
           </div>
         </div>
       </div>
@@ -308,6 +348,97 @@ export class HudController {
     this.hintEl = document.getElementById('hud-hint')!;
     this.toastEl = document.getElementById('hud-toast')!;
     this.underwaterEl = document.getElementById('hud-underwater-tint')!;
+    this.fullMapOverlay = document.getElementById('full-map-overlay')!;
+    this.fullMapCanvas = document.getElementById('full-map-canvas') as HTMLCanvasElement;
+    this.fullMapCtx = this.fullMapCanvas.getContext('2d');
+    this.fullMapZoomLabel = document.getElementById('fmap-zoom-label')!;
+
+    miniCanvas?.addEventListener('click', () => this.toggleFullMap());
+    document.getElementById('tbtn-map')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleFullMap();
+    });
+    document.getElementById('fmap-close')?.addEventListener('click', () => this.setFullMapOpen(false));
+    document.getElementById('fmap-zoom-in')?.addEventListener('click', () => {
+      this.fullMapSpanMeters = Math.max(260, this.fullMapSpanMeters * 0.68);
+    });
+    document.getElementById('fmap-zoom-out')?.addEventListener('click', () => {
+      this.fullMapSpanMeters = Math.min(2550, this.fullMapSpanMeters / 0.68);
+    });
+    document.getElementById('fmap-me')?.addEventListener('click', () => {
+      this.fullMapFollowMe = true;
+      this.fullMapSpanMeters = Math.min(this.fullMapSpanMeters, 680);
+    });
+    document.getElementById('fmap-all')?.addEventListener('click', () => {
+      this.fullMapFollowMe = false;
+      this.fullMapCenterX = 0;
+      this.fullMapCenterZ = 0;
+      this.fullMapSpanMeters = 2450;
+    });
+
+    // Wheel zoom & drag pan inside full map canvas
+    let panDragId: number | null = null;
+    let panLastX = 0;
+    let panLastY = 0;
+    this.fullMapCanvas.addEventListener('pointerdown', (e) => {
+      panDragId = e.pointerId;
+      panLastX = e.clientX;
+      panLastY = e.clientY;
+      this.fullMapCanvas.setPointerCapture(e.pointerId);
+    });
+    this.fullMapCanvas.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== panDragId) return;
+      this.fullMapFollowMe = false;
+      const rect = this.fullMapCanvas.getBoundingClientRect();
+      const pxPerM = Math.min(rect.width, rect.height) / Math.max(40, this.fullMapSpanMeters);
+      // North-up (mapUpYawDeg = 180): +canvasX -> +worldX, +canvasY -> +worldZ
+      this.fullMapCenterX = Math.max(-1200, Math.min(1200, this.fullMapCenterX - (e.clientX - panLastX) / pxPerM));
+      this.fullMapCenterZ = Math.max(-1200, Math.min(1200, this.fullMapCenterZ - (e.clientY - panLastY) / pxPerM));
+      panLastX = e.clientX;
+      panLastY = e.clientY;
+    });
+    const endPan = (e: PointerEvent) => {
+      if (e.pointerId === panDragId) panDragId = null;
+    };
+    this.fullMapCanvas.addEventListener('pointerup', endPan);
+    this.fullMapCanvas.addEventListener('pointercancel', endPan);
+    this.fullMapCanvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.18 : 0.84;
+        this.fullMapSpanMeters = Math.max(240, Math.min(2550, this.fullMapSpanMeters * factor));
+      },
+      { passive: false },
+    );
+
+    window.addEventListener('keydown', (e) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (e.code === 'KeyX' && !e.repeat) {
+        e.preventDefault();
+        this.toggleFullMap();
+      } else if (e.code === 'Escape' && this.fullMapOpen) {
+        e.preventDefault();
+        this.setFullMapOpen(false);
+      }
+    });
+  }
+
+  isFullMapOpen(): boolean {
+    return this.fullMapOpen;
+  }
+
+  setFullMapOpen(open: boolean): void {
+    this.fullMapOpen = open;
+    this.fullMapOverlay.classList.toggle('open', open);
+    if (!open) {
+      this.fullMapFollowMe = false;
+    }
+  }
+
+  toggleFullMap(): void {
+    this.setFullMapOpen(!this.fullMapOpen);
   }
 
   private openConfirm(
@@ -375,6 +506,9 @@ export class HudController {
     this.tbtnAction.textContent = state.actionBtnLabel;
 
     this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers);
+    if (this.fullMapOpen) {
+      this.renderFullMap(state.activeId, state.markers);
+    }
 
     for (const btn of this.vehButtons) {
       btn.classList.toggle('active', btn.dataset.veh === state.activeId);
@@ -393,6 +527,33 @@ export class HudController {
     } else {
       this.loadWrapEl.style.display = 'none';
     }
+  }
+
+  private renderFullMap(activeId: VehicleId, markers: readonly MinimapMarker[]): void {
+    const ctx = this.fullMapCtx;
+    if (!ctx) return;
+    if (this.fullMapFollowMe) {
+      const act = markers.find((m) => m.id === activeId);
+      if (act) {
+        this.fullMapCenterX = act.x;
+        this.fullMapCenterZ = act.z;
+      }
+    }
+    const zoomScale = 2450 / this.fullMapSpanMeters;
+    this.fullMapZoomLabel.textContent = `${zoomScale.toFixed(1)}x`;
+    renderWorldMapCanvas({
+      ctx,
+      width: this.fullMapCanvas.width,
+      height: this.fullMapCanvas.height,
+      centerX: this.fullMapCenterX,
+      centerZ: this.fullMapCenterZ,
+      viewSpanMeters: this.fullMapSpanMeters,
+      mapUpYawDeg: 180, // North-up topographic world view (-Z up, +X right)
+      activeId,
+      markers,
+      showLabels: true,
+      showGrid: true,
+    });
   }
 
   private renderMinimap(
