@@ -117,6 +117,7 @@ export class HudController {
             <button type="button" class="hud-btn" data-veh="dirtBike">3 Bike</button>
             <button type="button" class="hud-btn active" data-veh="player">4 Foot</button>
             <button type="button" class="hud-btn" data-veh="wheelLoader">5 Loader</button>
+            <button type="button" class="hud-btn" data-veh="jeep">6 Jeep</button>
           </div>
           <button type="button" class="hud-btn" id="btn-brake" style="display:none">Brake (B)</button>
           <button type="button" class="hud-btn" id="btn-bike-type" style="display:none">Q: Scrambler</button>

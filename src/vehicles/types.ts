@@ -2,7 +2,7 @@ import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 
-export type VehicleId = 'excavator' | 'dumpTruck' | 'wheelLoader' | 'dirtBike' | 'player';
+export type VehicleId = 'excavator' | 'dumpTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
 
 export type BoardingState =
   | 'onFoot'

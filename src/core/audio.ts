@@ -96,7 +96,7 @@ function buildCombustionWaveBuffer(
   ctx: AudioContext,
   baseCycles = 4,
   fundamentalHz = 55,
-  profile: 'bike' | 'truck' | 'excavator',
+  profile: 'bike' | 'truck' | 'excavator' | 'jeep',
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const duration = baseCycles / fundamentalHz;
@@ -113,6 +113,12 @@ function buildCombustionWaveBuffer(
         Math.sin(p * 2) * 0.34 +
         Math.sin(p * 3) * 0.22 +
         Math.sin(p * 5) * 0.12;
+    } else if (profile === 'jeep') {
+      s =
+        Math.sin(p) * 0.56 +
+        Math.sin(p * 2) * 0.38 +
+        Math.sin(p * 3) * 0.22 +
+        Math.sin(p * 4) * 0.15;
     } else if (profile === 'truck') {
       s =
         Math.sin(p) * 0.62 +
@@ -174,8 +180,8 @@ export class ProceduralAudio {
   private engineSrc: AudioBufferSourceNode | null = null;
   private strainGain: GainNode | null = null;
   private strainOsc: OscillatorNode | null = null;
-  private activeEngineKind: 'off' | 'excavator' | 'truck' | 'bike' = 'off';
-  private engineBufferProfiles: Record<'excavator' | 'truck' | 'bike', AudioBuffer> | null = null;
+  private activeEngineKind: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep' = 'off';
+  private engineBufferProfiles: Record<'excavator' | 'truck' | 'bike' | 'jeep', AudioBuffer> | null = null;
 
   // Hydraulics, track rumble, scrape/pour loops
   private hydGain: GainNode | null = null;
@@ -288,6 +294,7 @@ export class ProceduralAudio {
       excavator: buildCombustionWaveBuffer(ctx, 4, 42, 'excavator'),
       truck: buildCombustionWaveBuffer(ctx, 4, 48, 'truck'),
       bike: buildCombustionWaveBuffer(ctx, 4, 72, 'bike'),
+      jeep: buildCombustionWaveBuffer(ctx, 4, 58, 'jeep'),
     };
 
     // 3D positional engine panner (strictly -> engineBus) & vehicle SFX panner (-> sfxBus)
@@ -487,7 +494,7 @@ export class ProceduralAudio {
     this.waterfallPanner.positionZ.setValueAtTime(z, t);
   }
 
-  private switchEngineVoice(next: 'off' | 'excavator' | 'truck' | 'bike'): void {
+  private switchEngineVoice(next: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep'): void {
     if (next === this.activeEngineKind || !this.ctx || !this.engineFilter || !this.engineBufferProfiles) {
       return;
     }
@@ -515,9 +522,11 @@ export class ProceduralAudio {
     const slot =
       next === 'bike'
         ? 'engine_bike_idle'
-        : next === 'truck'
-          ? 'engine_truck_idle'
-          : 'engine_excavator_idle';
+        : next === 'jeep'
+          ? 'engine_bike_idle'
+          : next === 'truck'
+            ? 'engine_truck_idle'
+            : 'engine_excavator_idle';
     const src = this.ctx.createBufferSource();
     src.buffer = this.cc0Buffers.get(slot) ?? this.engineBufferProfiles[next];
     src.loop = true;
@@ -526,7 +535,7 @@ export class ProceduralAudio {
     this.engineSrc = src;
   }
 
-  private playEngineStart(kind: 'excavator' | 'truck' | 'bike'): void {
+  private playEngineStart(kind: 'excavator' | 'truck' | 'bike' | 'jeep'): void {
     if (this.muted || !this.ctx || !this.enginePanner || !this.engineBus) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -577,14 +586,16 @@ export class ProceduralAudio {
       this.vehicleSfxPanner.positionZ.setValueAtTime(tele.vehiclePos.z, t);
     }
 
-    const wantedKind: 'off' | 'excavator' | 'truck' | 'bike' =
+    const wantedKind: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep' =
       !tele.isSeated || tele.activeVehicleId === 'player'
         ? 'off'
         : tele.activeVehicleId === 'dirtBike'
           ? 'bike'
-          : tele.activeVehicleId === 'dumpTruck' || tele.activeVehicleId === 'wheelLoader'
-            ? 'truck'
-            : 'excavator';
+          : tele.activeVehicleId === 'jeep'
+            ? 'jeep'
+            : tele.activeVehicleId === 'dumpTruck' || tele.activeVehicleId === 'wheelLoader'
+              ? 'truck'
+              : 'excavator';
 
     this.switchEngineVoice(wantedKind);
 
@@ -614,11 +625,13 @@ export class ProceduralAudio {
         const rate =
           wantedKind === 'bike'
             ? (0.9 + speedNorm * 1.45 + revNorm * 0.45) * toneScale
-            : tele.activeVehicleId === 'wheelLoader'
-              ? 0.94 + speedNorm * 0.85 + revNorm * 0.36 + tele.excavatorHydRate * 0.16
-              : wantedKind === 'truck'
-                ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
-                : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
+            : wantedKind === 'jeep'
+              ? 0.92 + speedNorm * 1.25 + revNorm * 0.42
+              : tele.activeVehicleId === 'wheelLoader'
+                ? 0.94 + speedNorm * 0.85 + revNorm * 0.36 + tele.excavatorHydRate * 0.16
+                : wantedKind === 'truck'
+                  ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
+                  : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
         this.engineSrc.playbackRate.setTargetAtTime(rate * (1 - tele.loadStrain * 0.14), t, 0.06);
       }
 

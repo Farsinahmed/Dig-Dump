@@ -36,6 +36,7 @@ import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
 import { DumpTruck } from './vehicles/dumpTruck';
 import { WheelLoader } from './vehicles/wheelLoader';
+import { OffRoadJeep } from './vehicles/offRoadJeep';
 import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import { HudController, type QualityPreset } from './ui/hud';
@@ -163,6 +164,7 @@ async function bootstrap(): Promise<void> {
   const excavator = new Excavator(device, materials, terrain, particles, textures);
   const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
   const wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
+  const jeep = new OffRoadJeep(device, materials, terrain, particles, wheelBatcher, textures);
   const bikeClearingSpot = new Vec3(-18, 0, -14);
   const dirtBike = new DirtBike(
     device,
@@ -177,6 +179,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(excavator.entity);
   app.root.addChild(dumpTruck.entity);
   app.root.addChild(wheelLoader.entity);
+  app.root.addChild(jeep.entity);
   app.root.addChild(dirtBike.entity);
 
   const saveManager = new SaveManager();
@@ -267,6 +270,7 @@ async function bootstrap(): Promise<void> {
   vehicleManager.register(excavator, false);
   vehicleManager.register(dumpTruck, false);
   vehicleManager.register(wheelLoader, false);
+  vehicleManager.register(jeep, false);
   vehicleManager.register(dirtBike, false);
   vehicleManager.register(player, true);
 
@@ -353,9 +357,11 @@ async function bootstrap(): Promise<void> {
             ? [-6, -14]
             : a.id === 'wheelLoader'
               ? [-2, -23]
-              : a.id === 'dirtBike'
-                ? [-18, -13.2]
-                : [-10, -14];
+              : a.id === 'jeep'
+                ? [8, -14]
+                : a.id === 'dirtBike'
+                  ? [-18, -13.2]
+                  : [-10, -14];
       const pos = a.getTransform().position;
       pos.set(home[0], terrain.sampleHeight(home[0], home[1]), home[1]);
       a.resetUpright(terrain);
@@ -386,6 +392,7 @@ async function bootstrap(): Promise<void> {
       excavator.resetUpright(terrain);
       dumpTruck.resetUpright(terrain);
       wheelLoader.resetUpright(terrain);
+      jeep.resetUpright(terrain);
       dirtBike.resetUpright(terrain);
       saveManager.markDirty();
       void saveManager.saveNow(buildSaveSnapshot);
@@ -402,6 +409,7 @@ async function bootstrap(): Promise<void> {
       dumpTruck.setLoadM3(0);
       wheelLoader.resetUpright(terrain);
       wheelLoader.setBucketM3(0);
+      jeep.resetUpright(terrain);
       dirtBike.resetUpright(terrain);
       dirtBike.setVariant('scrambler');
       dirtMovedM3 = 0;
@@ -622,9 +630,11 @@ async function bootstrap(): Promise<void> {
             ? 2.1
             : active.id === 'dumpTruck' || active.id === 'wheelLoader'
               ? 2.2
-              : active.id === 'player'
-                ? 0.9
-                : 0.42;
+              : active.id === 'jeep'
+                ? 1.55
+                : active.id === 'player'
+                  ? 0.9
+                  : 0.42;
         const trailKind: 'dirt' | 'wet' | 'wake' =
           wDepth > 0.06 ? 'wake' : wetTyreTimer > 0 || wDepth > 0.01 ? 'wet' : 'dirt';
         trails.stamp(
@@ -712,6 +722,7 @@ async function bootstrap(): Promise<void> {
       ...excavator.getDynamicColliders(),
       ...dumpTruck.getDynamicColliders(),
       ...wheelLoader.getDynamicColliders(),
+      ...jeep.getDynamicColliders(),
       ...dirtBike.getDynamicColliders(),
     ]);
     cameraCtrl.update(
@@ -731,6 +742,7 @@ async function bootstrap(): Promise<void> {
     const exAudio = excavator.getAudioState();
     const trAudio = dumpTruck.getAudioState();
     const wlAudio = wheelLoader.getAudioState();
+    const jpAudio = jeep.getAudioState();
     const bkAudio = dirtBike.getAudioState();
     const isSeated = vehicleManager.isVehicleSeated();
     const mudStrain = Math.min(0.55, terrain.sampleLooseDepth(activeTf.position.x, activeTf.position.z) * 0.32);
@@ -784,6 +796,23 @@ async function bootstrap(): Promise<void> {
                 excavatorHydRate: wlAudio.hydRate,
                 excavatorBucketScrape: wlAudio.scraping,
                 excavatorPouring: wlAudio.pouring,
+                truckBedLifting: false,
+                truckDumping: false,
+              }
+            : active.id === 'jeep'
+            ? {
+                activeVehicleId: active.id,
+                vehiclePos: activeTf.position,
+                speedKmh: activeTf.speedKmh,
+                signedSpeedMs: jpAudio.signedSpeed,
+                throttle: jpAudio.throttle,
+                loadStrain: Math.min(1, jpAudio.loadStrain + mudStrain),
+                isBike: false,
+                isReversing: jpAudio.signedSpeed < -0.45,
+                isSeated,
+                excavatorHydRate: 0,
+                excavatorBucketScrape: false,
+                excavatorPouring: false,
                 truckBedLifting: false,
                 truckDumping: false,
               }

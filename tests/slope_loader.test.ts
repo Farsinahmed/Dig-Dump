@@ -273,7 +273,7 @@ describe('Slope physics, parking brake & wheel loader integration', () => {
     expect(Math.abs(shoved - scraped)).toBeLessThan(1e-4);
   });
 
-  it('accepts wheelLoader as a valid saved activeVehicle in SaveManager schema', () => {
+  it('accepts wheelLoader and jeep as valid saved activeVehicles in SaveManager schema', () => {
     const migrated = migrateSaveState({
       schemaVersion: 1,
       savedAt: Date.now(),
@@ -281,11 +281,23 @@ describe('Slope physics, parking brake & wheel loader integration', () => {
       activeVehicle: 'wheelLoader',
       vehicles: {
         wheelLoader: { x: -2, y: 0, z: -23, yaw: 14, extra: { bucketM3: 1.8, parkingBrake: true } },
+        jeep: { x: 8, y: 0, z: -14, yaw: -18, extra: { parkingBrake: false } },
       },
       dirtMovedM3: 12.5,
     });
     expect(migrated).not.toBeNull();
     expect(migrated!.activeVehicle).toBe('wheelLoader');
     expect(migrated!.vehicles.wheelLoader?.extra?.parkingBrake).toBe(true);
+    expect(migrated!.vehicles.jeep?.x).toBe(8);
+
+    const jeepSaved = migrateSaveState({
+      schemaVersion: 1,
+      savedAt: Date.now(),
+      terrain: { cellSize: 2.0, modifiedChunks: [] },
+      activeVehicle: 'jeep',
+      vehicles: { jeep: { x: 10, y: 1, z: -12, yaw: 45, extra: { parkingBrake: true } } },
+    });
+    expect(jeepSaved?.activeVehicle).toBe('jeep');
+    expect(jeepSaved?.vehicles.jeep?.extra?.parkingBrake).toBe(true);
   });
 });

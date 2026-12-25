@@ -264,6 +264,7 @@ export class InputManager {
         if (e.code === 'Digit3') this.selectVehicleId = 'dirtBike';
         if (e.code === 'Digit4') this.selectVehicleId = 'player';
         if (e.code === 'Digit5') this.selectVehicleId = 'wheelLoader';
+        if (e.code === 'Digit6') this.selectVehicleId = 'jeep';
       }
       this.keys.add(e.code);
     });
