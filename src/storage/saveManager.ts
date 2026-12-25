@@ -1,0 +1,206 @@
+import { openDB, type IDBPDatabase } from 'idb';
+import type { VehicleId, VehicleSaveData } from '../vehicles/types';
+import type { MissionProgressSnapshot } from '../world/missions';
+import type { CellResolution } from '../world/terrain';
+import type { QualityPreset } from '../ui/hud';
+
+export const SAVE_DB_NAME = 'desert-excavation-sandbox';
+export const SAVE_DB_VERSION = 1;
+export const SAVE_STORE_NAME = 'saves';
+export const SAVE_SLOT_KEY = 'slot-1';
+export const CURRENT_SCHEMA_VERSION = 1;
+
+export interface SaveStateV1 {
+  schemaVersion: 1;
+  savedAt: number;
+  terrain: {
+    cellSize: CellResolution;
+    baseChunks: Float32Array[];
+    looseChunks: Float32Array[];
+  };
+  activeVehicle: VehicleId;
+  vehicles: Partial<Record<VehicleId, VehicleSaveData>>;
+  missions: Partial<MissionProgressSnapshot>;
+  dirtMovedM3: number;
+  inventory: Record<string, number>;
+  settings: {
+    quality: QualityPreset;
+    muted: boolean;
+  };
+}
+
+function toFloat32Array(val: unknown): Float32Array | null {
+  if (val instanceof Float32Array) return val;
+  if (Array.isArray(val) && val.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    return new Float32Array(val);
+  }
+  return null;
+}
+
+/**
+ * Validates and migrates raw IndexedDB save records. Returns `null` if corrupt
+ * or incompatible so the game safely falls back to a fresh world.
+ */
+export function migrateSaveState(raw: unknown): SaveStateV1 | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  const version = typeof obj.schemaVersion === 'number' ? obj.schemaVersion : 0;
+  if (version > CURRENT_SCHEMA_VERSION) {
+    return null;
+  }
+
+  // Validate terrain chunk arrays
+  const terrainRaw = obj.terrain as Record<string, unknown> | undefined;
+  if (!terrainRaw || typeof terrainRaw !== 'object') return null;
+  const cellSize = terrainRaw.cellSize === 1.5 || terrainRaw.cellSize === 1.0 ? terrainRaw.cellSize : null;
+  if (!cellSize) return null;
+
+  const rawBase = terrainRaw.baseChunks;
+  const rawLoose = terrainRaw.looseChunks;
+  if (!Array.isArray(rawBase) || !Array.isArray(rawLoose) || rawBase.length !== rawLoose.length) {
+    return null;
+  }
+
+  const baseChunks: Float32Array[] = [];
+  const looseChunks: Float32Array[] = [];
+  for (let i = 0; i < rawBase.length; i++) {
+    const b = toFloat32Array(rawBase[i]);
+    const l = toFloat32Array(rawLoose[i]);
+    if (!b || !l || b.length !== l.length) return null;
+    for (let j = 0; j < b.length; j++) {
+      if (!Number.isFinite(b[j]) || !Number.isFinite(l[j]) || l[j] < 0) {
+        return null;
+      }
+    }
+    baseChunks.push(b);
+    looseChunks.push(l);
+  }
+
+  const validVehIds: VehicleId[] = ['excavator', 'dumpTruck', 'dirtBike', 'player'];
+  const activeVehicle: VehicleId = validVehIds.includes(obj.activeVehicle as VehicleId)
+    ? (obj.activeVehicle as VehicleId)
+    : 'player';
+
+  const vehiclesRaw =
+    obj.vehicles && typeof obj.vehicles === 'object'
+      ? (obj.vehicles as Partial<Record<VehicleId, VehicleSaveData>>)
+      : {};
+
+  const missionsRaw =
+    obj.missions && typeof obj.missions === 'object'
+      ? (obj.missions as Partial<MissionProgressSnapshot>)
+      : {};
+
+  const dirtMovedM3 =
+    typeof obj.dirtMovedM3 === 'number' && Number.isFinite(obj.dirtMovedM3) && obj.dirtMovedM3 >= 0
+      ? obj.dirtMovedM3
+      : 0;
+
+  const inventory =
+    obj.inventory && typeof obj.inventory === 'object'
+      ? (obj.inventory as Record<string, number>)
+      : {};
+
+  const settingsRaw =
+    obj.settings && typeof obj.settings === 'object'
+      ? (obj.settings as Record<string, unknown>)
+      : {};
+
+  const quality: QualityPreset = settingsRaw.quality === 'eco' ? 'eco' : 'high';
+  const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : true;
+
+  return {
+    schemaVersion: 1,
+    savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
+    terrain: {
+      cellSize,
+      baseChunks,
+      looseChunks,
+    },
+    activeVehicle,
+    vehicles: vehiclesRaw,
+    missions: missionsRaw,
+    dirtMovedM3,
+    inventory,
+    settings: {
+      quality,
+      muted,
+    },
+  };
+}
+
+/**
+ * IndexedDB persistence manager (`idb`) with dirty-flagged 5s auto-save,
+ * `visibilitychange`/`pagehide` flush, and resilient corruption fallback.
+ */
+export class SaveManager {
+  private dbPromise: Promise<IDBPDatabase> | null = null;
+  private dirty = false;
+  private saving = false;
+
+  private getDb(): Promise<IDBPDatabase> {
+    if (!this.dbPromise) {
+      this.dbPromise = openDB(SAVE_DB_NAME, SAVE_DB_VERSION, {
+        upgrade(db) {
+          if (!db.objectStoreNames.contains(SAVE_STORE_NAME)) {
+            db.createObjectStore(SAVE_STORE_NAME);
+          }
+        },
+      });
+    }
+    return this.dbPromise;
+  }
+
+  markDirty(): void {
+    this.dirty = true;
+  }
+
+  isDirty(): boolean {
+    return this.dirty;
+  }
+
+  async load(): Promise<SaveStateV1 | null> {
+    try {
+      const db = await this.getDb();
+      const raw = await db.get(SAVE_STORE_NAME, SAVE_SLOT_KEY);
+      if (!raw) return null;
+      const migrated = migrateSaveState(raw);
+      if (!migrated) {
+        console.warn('Save data invalid or corrupt; starting fresh.');
+        return null;
+      }
+      return migrated;
+    } catch (err) {
+      console.warn('Failed to read IndexedDB save; starting fresh:', err);
+      return null;
+    }
+  }
+
+  async saveNow(buildSnapshot: () => SaveStateV1): Promise<boolean> {
+    if (this.saving) return false;
+    this.saving = true;
+    try {
+      const db = await this.getDb();
+      const state = buildSnapshot();
+      await db.put(SAVE_STORE_NAME, state, SAVE_SLOT_KEY);
+      this.dirty = false;
+      return true;
+    } catch (err) {
+      console.warn('Failed to write IndexedDB save:', err);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  async clear(): Promise<void> {
+    this.dirty = false;
+    try {
+      const db = await this.getDb();
+      await db.delete(SAVE_STORE_NAME, SAVE_SLOT_KEY);
+    } catch (err) {
+      console.warn('Failed to clear IndexedDB save:', err);
+    }
+  }
+}

@@ -31,6 +31,8 @@ import { DumpTruck } from './vehicles/dumpTruck';
 import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import { HudController, type QualityPreset } from './ui/hud';
+import { SaveManager, type SaveStateV1 } from './storage/saveManager';
+import type { VehicleId, VehicleSaveData } from './vehicles/types';
 
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
@@ -38,6 +40,7 @@ const DRAW_CALL_BUDGET = 80;
 const EXCAVATOR_BRUSH_RADIUS = 2.2;
 const WORKER_BRUSH_RADIUS = 2.8;
 const WORKER_ACTION_REACH = 8.5;
+const AUTO_SAVE_INTERVAL_SEC = 5.0;
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -55,16 +58,6 @@ async function bootstrap(): Promise<void> {
     window.matchMedia('(pointer: coarse)').matches && (navigator.hardwareConcurrency || 4) <= 4
       ? 'eco'
       : 'high';
-
-  const applyQualityPreset = (preset: QualityPreset) => {
-    quality = preset;
-    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
-    particles.setEcoMode(preset === 'eco');
-    if (env.sunLightEntity.light) {
-      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
-    }
-    app.resizeCanvas();
-  };
 
   const options = new AppOptions();
   options.graphicsDevice = device;
@@ -133,9 +126,21 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(dumpTruck.entity);
   app.root.addChild(dirtBike.entity);
 
+  const saveManager = new SaveManager();
   let dirtMovedM3 = 0;
   let muted = true;
+  const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
+
+  const applyQualityPreset = (preset: QualityPreset) => {
+    quality = preset;
+    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    particles.setEcoMode(preset === 'eco');
+    if (env.sunLightEntity.light) {
+      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
+    }
+    app.resizeCanvas();
+  };
 
   excavator.setTransferHost({
     isTruckBedInRange: (x, z) => {
@@ -148,6 +153,7 @@ async function bootstrap(): Promise<void> {
     tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
       const added = dumpTruck.addLoadM3(amountM3);
       if (added > 0) {
+        saveManager.markDirty();
         dumpTruck.getBedWorldCenter(bedCenterScratch);
         particles.emitDirtChunk(
           bx,
@@ -167,6 +173,7 @@ async function bootstrap(): Promise<void> {
     },
     onDirtMoved: (delta) => {
       dirtMovedM3 += delta;
+      saveManager.markDirty();
     },
   });
 
@@ -178,6 +185,7 @@ async function bootstrap(): Promise<void> {
     },
     onTruckDumped: (dumpedM3, insideDropOff) => {
       dirtMovedM3 += dumpedM3;
+      saveManager.markDirty();
       if (insideDropOff) {
         const res = missions.recordDelivery(dumpedM3);
         if (res.completedMission2) {
@@ -192,25 +200,73 @@ async function bootstrap(): Promise<void> {
   vehicleManager.register(dirtBike, false);
   vehicleManager.register(player, true);
 
+  // Restore saved state from IndexedDB if present and valid
+  const saved = await saveManager.load();
+  if (saved) {
+    if (saved.terrain.cellSize === terrain.cellSize) {
+      terrain.importChunks(saved.terrain.baseChunks, saved.terrain.looseChunks);
+      env.repositionProps(terrain);
+    }
+    for (const v of vehicleManager.getAll()) {
+      const vData = saved.vehicles[v.id];
+      if (vData) v.restore(vData);
+    }
+    vehicleManager.switchTo(saved.activeVehicle);
+    missions.restore(saved.missions);
+    dirtMovedM3 = saved.dirtMovedM3;
+    Object.assign(inventory, saved.inventory);
+    quality = saved.settings.quality;
+    muted = saved.settings.muted;
+  }
+
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController(cameraEntity);
 
+  const buildSaveSnapshot = (): SaveStateV1 => {
+    const { baseChunks, looseChunks } = terrain.exportChunks();
+    const vehicles: Partial<Record<VehicleId, VehicleSaveData>> = {};
+    for (const v of vehicleManager.getAll()) {
+      vehicles[v.id] = v.serialize();
+    }
+    return {
+      schemaVersion: 1,
+      savedAt: Date.now(),
+      terrain: {
+        cellSize: terrain.cellSize,
+        baseChunks,
+        looseChunks,
+      },
+      activeVehicle: vehicleManager.getActiveId(),
+      vehicles,
+      missions: missions.getSnapshot(),
+      dirtMovedM3,
+      inventory: { ...inventory },
+      settings: {
+        quality,
+        muted,
+      },
+    };
+  };
+
   const hud = new HudController(hudRoot, input.isTouchCapable, {
     onSelectVehicle: (id) => {
-      vehicleManager.switchTo(id);
+      if (vehicleManager.switchTo(id)) saveManager.markDirty();
     },
     onCycleBike: () => {
       if (dirtBike.isNearBikeStand() || vehicleManager.getActiveId() === 'dirtBike') {
         const cfg = dirtBike.cycleVariant();
+        saveManager.markDirty();
         hud.showToast(`Bike: ${cfg.name} (${cfg.description})`);
       }
     },
     onToggleQuality: () => {
       applyQualityPreset(quality === 'high' ? 'eco' : 'high');
+      saveManager.markDirty();
       hud.showToast(`Quality: ${quality === 'eco' ? 'Eco (Mobile)' : 'High'}`);
     },
     onToggleMute: () => {
       muted = !muted;
+      saveManager.markDirty();
       hud.showToast(muted ? 'Audio muted' : 'Audio on (Phase 8 optional)');
     },
     onConfirmResetTerrain: () => {
@@ -221,6 +277,8 @@ async function bootstrap(): Promise<void> {
       excavator.resetUpright(terrain);
       dumpTruck.resetUpright(terrain);
       dirtBike.resetUpright(terrain);
+      saveManager.markDirty();
+      void saveManager.saveNow(buildSaveSnapshot);
       hud.showToast('Terrain reset');
     },
     onConfirmNewGame: () => {
@@ -238,20 +296,37 @@ async function bootstrap(): Promise<void> {
       env.setActiveCheckpoint(0);
       dirtMovedM3 = 0;
       vehicleManager.switchTo('player');
+      void saveManager.clear();
       hud.showToast('Started new sandbox');
     },
   });
 
-  // Optional audio arrives in Phase 8
   hud.setMuteSupported(false);
   input.attachTouchControls(hud.touchDom);
   applyQualityPreset(quality);
-  cameraCtrl.update(0.016, player.getCameraConfig(), terrain, 0);
+  cameraCtrl.update(0.016, vehicleManager.getActive().getCameraConfig(), terrain, 0);
+  if (saved) {
+    hud.showToast('Restored saved sandbox');
+  }
 
   window.addEventListener('resize', () => {
     device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
     app.resizeCanvas();
   });
+
+  const flushSaveIfDirty = () => {
+    if (saveManager.isDirty()) {
+      void saveManager.saveNow(buildSaveSnapshot);
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      accumulator = 0;
+      flushSaveIfDirty();
+    }
+  });
+  window.addEventListener('pagehide', flushSaveIfDirty);
 
   const rayOrigin = new Vec3();
   const rayEnd = new Vec3();
@@ -261,13 +336,13 @@ async function bootstrap(): Promise<void> {
 
   let accumulator = 0;
   let simTime = 0;
+  let autoSaveTimer = 0;
   let fpsAccum = 0;
   let fpsFrames = 0;
   let telemetryTimer = 0;
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) accumulator = 0;
-  });
+  let lastSavedActivePos = vehicleManager.getActive().getTransform().position.clone();
+  let lastSavedActiveId = vehicleManager.getActiveId();
 
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
@@ -284,14 +359,25 @@ async function bootstrap(): Promise<void> {
       const { statusMessage } = vehicleManager.fixedUpdate(FIXED_DT, stepInput, terrain, collision);
       if (statusMessage) {
         hud.showToast(statusMessage);
+        saveManager.markDirty();
       }
       if (dirtBike.getVariantId() !== prevVariant) {
         const cfg = dirtBike.getConfig();
+        saveManager.markDirty();
         hud.showToast(`Bike: ${cfg.name} — ${cfg.description}`);
       }
 
       const active = vehicleManager.getActive();
       const activeTf = active.getTransform();
+
+      if (active.id !== lastSavedActiveId) {
+        lastSavedActiveId = active.id;
+        lastSavedActivePos.copy(activeTf.position);
+        saveManager.markDirty();
+      } else if (activeTf.position.distance(lastSavedActivePos) > 0.4) {
+        lastSavedActivePos.copy(activeTf.position);
+        saveManager.markDirty();
+      }
 
       if (stepInput.hasPointer) {
         const rect = canvas.getBoundingClientRect();
@@ -354,7 +440,10 @@ async function bootstrap(): Promise<void> {
               stepInput.tapTriggered ? 1.0 : 2.5 * FIXED_DT,
               vehicleManager.getProtectedFootprints(),
             );
-            dirtMovedM3 += dug;
+            if (dug > 0) {
+              dirtMovedM3 += dug;
+              saveManager.markDirty();
+            }
           }
         } else {
           cursorRing.setVisible(false);
@@ -372,6 +461,7 @@ async function bootstrap(): Promise<void> {
           if (res.started) {
             hud.showToast(`Time Trial Started! Hit all ${snap.trialTotalCheckpoints} flags!`);
           } else if (res.finished) {
+            saveManager.markDirty();
             hud.showToast(
               res.beatPar
                 ? `Mission 3 Complete! ${res.finishTimeSec.toFixed(1)}s`
@@ -388,6 +478,14 @@ async function bootstrap(): Promise<void> {
       env.updateFlags(simTime);
       collision.step(FIXED_DT, terrain);
       particles.step(FIXED_DT, terrain);
+
+      // Periodic 5-second dirty-flagged auto-save (never every frame)
+      autoSaveTimer += FIXED_DT;
+      if (autoSaveTimer >= AUTO_SAVE_INTERVAL_SEC) {
+        autoSaveTimer = 0;
+        flushSaveIfDirty();
+      }
+
       accumulator -= FIXED_DT;
     }
 

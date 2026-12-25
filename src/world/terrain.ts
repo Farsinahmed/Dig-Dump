@@ -245,6 +245,97 @@ export class TerrainField {
   }
 
   /**
+   * Exports per-chunk Float32Arrays for `baseHeight` and `looseDepth`.
+   */
+  exportChunks(): { baseChunks: Float32Array[]; looseChunks: Float32Array[] } {
+    const chunkVerts = this.chunkCells + 1;
+    const len = chunkVerts * chunkVerts;
+    const baseChunks: Float32Array[] = [];
+    const looseChunks: Float32Array[] = [];
+
+    for (let cz = 0; cz < this.chunkCountPerSide; cz++) {
+      for (let cx = 0; cx < this.chunkCountPerSide; cx++) {
+        const startIx = cx * this.chunkCells;
+        const startIz = cz * this.chunkCells;
+        const bArr = new Float32Array(len);
+        const lArr = new Float32Array(len);
+        let k = 0;
+        for (let lz = 0; lz < chunkVerts; lz++) {
+          for (let lx = 0; lx < chunkVerts; lx++) {
+            const gIdx = this.gridIndex(startIx + lx, startIz + lz);
+            bArr[k] = this.baseHeight[gIdx];
+            lArr[k] = this.looseDepth[gIdx];
+            k++;
+          }
+        }
+        baseChunks.push(bArr);
+        looseChunks.push(lArr);
+      }
+    }
+    return { baseChunks, looseChunks };
+  }
+
+  /**
+   * Restores per-chunk Float32Arrays if valid; returns false if data is corrupt or mismatched.
+   */
+  importChunks(baseChunks: readonly Float32Array[], looseChunks: readonly Float32Array[]): boolean {
+    const expectedCount = this.chunkCountPerSide * this.chunkCountPerSide;
+    const chunkVerts = this.chunkCells + 1;
+    const expectedLen = chunkVerts * chunkVerts;
+
+    if (
+      !Array.isArray(baseChunks) ||
+      !Array.isArray(looseChunks) ||
+      baseChunks.length !== expectedCount ||
+      looseChunks.length !== expectedCount
+    ) {
+      return false;
+    }
+
+    for (let c = 0; c < expectedCount; c++) {
+      const b = baseChunks[c];
+      const l = looseChunks[c];
+      if (!(b instanceof Float32Array) || !(l instanceof Float32Array)) return false;
+      if (b.length !== expectedLen || l.length !== expectedLen) return false;
+      for (let i = 0; i < expectedLen; i++) {
+        if (!Number.isFinite(b[i]) || !Number.isFinite(l[i]) || l[i] < 0) {
+          return false;
+        }
+      }
+    }
+
+    let cIdx = 0;
+    for (let cz = 0; cz < this.chunkCountPerSide; cz++) {
+      for (let cx = 0; cx < this.chunkCountPerSide; cx++) {
+        const startIx = cx * this.chunkCells;
+        const startIz = cz * this.chunkCells;
+        const b = baseChunks[cIdx];
+        const l = looseChunks[cIdx];
+        let k = 0;
+        for (let lz = 0; lz < chunkVerts; lz++) {
+          for (let lx = 0; lx < chunkVerts; lx++) {
+            const gIdx = this.gridIndex(startIx + lx, startIz + lz);
+            this.baseHeight[gIdx] = b[k];
+            this.looseDepth[gIdx] = l[k];
+            k++;
+          }
+        }
+        cIdx++;
+      }
+    }
+
+    for (const chunk of this.chunks) {
+      chunk.dirty = true;
+    }
+    if (this.device) {
+      this.rebuildDirtyChunks();
+    } else {
+      this.recomputeMasterNormals(0, this.cellsPerSide, 0, this.cellsPerSide);
+    }
+    return true;
+  }
+
+  /**
    * Returns total conserved soil volume across the entire grid in cubic meters.
    */
   getTotalVolumeM3(): number {
