@@ -1,4 +1,5 @@
 import {
+  BUFFER_DYNAMIC,
   BUFFER_STATIC,
   BoundingBox,
   BoxGeometry,
@@ -15,6 +16,7 @@ import {
   RoundedBoxGeometry,
   SHADOW_PCF3_32F,
   SphereGeometry,
+  TorusGeometry,
   Vec3,
   VertexBuffer,
   VertexFormat,
@@ -30,6 +32,7 @@ export interface ZoneMarkers {
   dropOffHalfSize: number;
   bikeStandPos: Vec3;
   digPitCenter: Vec3;
+  trialCheckpoints: Vec3[];
 }
 
 export interface EnvironmentBuildResult {
@@ -37,6 +40,7 @@ export interface EnvironmentBuildResult {
   sunLightEntity: Entity;
   zones: ZoneMarkers;
   updateFlags: (timeSec: number) => void;
+  setActiveCheckpoint: (index: number | null) => void;
   repositionProps: (terrain: TerrainField) => void;
 }
 
@@ -48,10 +52,18 @@ interface PlacedProp {
   yOffset: number;
 }
 
+interface FlagInstanceInfo {
+  x: number;
+  y: number;
+  z: number;
+  poleH: number;
+  scale: number;
+}
+
 /**
  * Builds the desert canyon world: sky dome, single shadow-casting sun, warm horizon fog,
- * merged canyon mesa perimeter, staging/drop-off landmarks, bike stand, waving red flags,
- * and hardware-instanced static shrubs & rocks.
+ * merged canyon mesa perimeter, staging/drop-off landmarks, bike stand, time-trial flag
+ * checkpoints, hardware-instanced waving red flags, and instanced shrubs & rocks.
  */
 export function buildDesertEnvironment(
   device: GraphicsDevice,
@@ -114,7 +126,7 @@ export function buildDesertEnvironment(
     const radius = 66 + ((i % 3) - 1) * 3.5;
     const cx = Math.cos(angle) * radius;
     const cz = Math.sin(angle) * radius;
-    const yawDeg = (-angle * 180) / Math.PI + ((i % 2 === 0 ? 1 : -1) * 8);
+    const yawDeg = (-angle * 180) / Math.PI + (i % 2 === 0 ? 1 : -1) * 8;
     const height = 10 + (i % 4) * 3.6;
     const width = 18 + (i % 3) * 3;
     const depth = 9 + (i % 2) * 3;
@@ -125,7 +137,6 @@ export function buildDesertEnvironment(
       colorHex: i % 2 === 0 ? PALETTE.canyonMesa : PALETTE.shadedRock,
     });
 
-    // Upper mesa cap tier on alternating blocks
     if (i % 2 === 0) {
       const capH = 4.2 + (i % 3) * 1.8;
       canyonParts.push({
@@ -149,23 +160,34 @@ export function buildDesertEnvironment(
   });
   root.addChild(canyonEntity);
 
-  // 5. Merged Static Landmarks: Drop-Off Zone Pad Border, Bike Stand, Signposts, Barriers, Flag Poles
+  // 5. Landmarks, Drop-Off Zone, Bike Stand & Time-Trial Flag Checkpoints
+  const trialCheckpoints = [
+    new Vec3(-8, 0, -8),   // Gate 0 (Start)
+    new Vec3(10, 0, -5),   // Gate 1 (Approach Ramp A)
+    new Vec3(10, 0, 8),    // Gate 2 (Landing Ramp A)
+    new Vec3(24, 0, 6),    // Gate 3 (Landing Ramp B)
+    new Vec3(22, 0, -20),  // Gate 4 (Stepped Terraces top)
+    new Vec3(-2, 0, -22),  // Gate 5 (Finish back at Staging)
+  ];
+
   const zones: ZoneMarkers = {
     dropOffCenter: new Vec3(-4, 0, 32),
     dropOffHalfSize: 6.5,
     bikeStandPos: new Vec3(-18, 0, -14),
     digPitCenter: new Vec3(-24, 0, 14),
+    trialCheckpoints,
   };
 
   const landmarkParts: GeometryPart[] = [];
-  const flagLocations: { x: number; z: number; poleH: number }[] = [
-    { x: -11, z: -25, poleH: 6.2 }, // Staging yard
-    { x: -24, z: 26, poleH: 6.4 },  // Dig pit rim
-    { x: -10.5, z: 38.5, poleH: 7.0 }, // Drop-off corner A
-    { x: 2.5, z: 38.5, poleH: 7.0 },   // Drop-off corner B
-    { x: -18, z: -17, poleH: 5.8 },    // Bike stand
-    { x: 22, z: -20, poleH: 6.5 },     // Stepped terraces
-    { x: 31, z: 20, poleH: 6.8 },      // Rocky climb peak
+  const flagInfos: FlagInstanceInfo[] = [];
+
+  const landmarkFlagCoords: { x: number; z: number; poleH: number; scale: number }[] = [
+    { x: -11, z: -25, poleH: 6.2, scale: 1.0 },   // Staging yard
+    { x: -24, z: 26, poleH: 6.4, scale: 1.0 },    // Dig pit rim
+    { x: -10.5, z: 38.5, poleH: 7.0, scale: 1.1 }, // Drop-off corner A
+    { x: 2.5, z: 38.5, poleH: 7.0, scale: 1.1 },   // Drop-off corner B
+    { x: -18, z: -17, poleH: 5.8, scale: 1.0 },   // Bike stand
+    { x: 31, z: 20, poleH: 6.8, scale: 1.05 },    // Rocky climb peak
   ];
 
   // Drop-off zone painted corner curbs
@@ -242,12 +264,20 @@ export function buildDesertEnvironment(
       },
       {
         geometry: new CylinderGeometry({ radius: 0.08, height: 1.0, capSegments: 8 }),
-        transform: trsMatrix(bx - Math.cos((yawDeg * Math.PI) / 180) * 1.1, by + 0.5, bz + Math.sin((yawDeg * Math.PI) / 180) * 1.1),
+        transform: trsMatrix(
+          bx - Math.cos((yawDeg * Math.PI) / 180) * 1.1,
+          by + 0.5,
+          bz + Math.sin((yawDeg * Math.PI) / 180) * 1.1,
+        ),
         colorHex: PALETTE.tyreRubber,
       },
       {
         geometry: new CylinderGeometry({ radius: 0.08, height: 1.0, capSegments: 8 }),
-        transform: trsMatrix(bx + Math.cos((yawDeg * Math.PI) / 180) * 1.1, by + 0.5, bz - Math.sin((yawDeg * Math.PI) / 180) * 1.1),
+        transform: trsMatrix(
+          bx + Math.cos((yawDeg * Math.PI) / 180) * 1.1,
+          by + 0.5,
+          bz - Math.sin((yawDeg * Math.PI) / 180) * 1.1,
+        ),
         colorHex: PALETTE.tyreRubber,
       },
     );
@@ -262,16 +292,9 @@ export function buildDesertEnvironment(
     });
   }
 
-  // Flag poles merged into landmarks mesh
-  const flagPivots: Entity[] = [];
-  const flagMesh = Mesh.fromGeometry(
-    device,
-    new RoundedBoxGeometry({ halfExtents: new Vec3(1.05, 0.5, 0.04), radius: 0.02 }),
-  );
-  const flagMat = materials.getToonMaterial({ color: PALETTE.flagRed });
-
-  for (let i = 0; i < flagLocations.length; i++) {
-    const f = flagLocations[i];
+  // Add landmark flag poles + time-trial checkpoint flag poles into merged landmarks mesh
+  for (let i = 0; i < landmarkFlagCoords.length; i++) {
+    const f = landmarkFlagCoords[i];
     const fy = terrain.sampleHeight(f.x, f.z);
     landmarkParts.push({
       geometry: new CylinderGeometry({ radius: 0.11, height: f.poleH, capSegments: 8 }),
@@ -285,19 +308,19 @@ export function buildDesertEnvironment(
       z: f.z,
       radius: 0.35,
     });
+    flagInfos.push({ x: f.x, y: fy, z: f.z, poleH: f.poleH, scale: f.scale });
+  }
 
-    const pivot = new Entity(`FlagPivot_${i}`);
-    pivot.setPosition(f.x, fy + f.poleH - 0.55, f.z);
-    const leaf = new Entity(`FlagLeaf_${i}`);
-    leaf.addComponent('render', {
-      meshInstances: [new MeshInstance(flagMesh, flagMat)],
-      castShadows: false, // saves shadow draw calls while keeping flags vibrant
-      receiveShadows: false,
+  for (let i = 0; i < trialCheckpoints.length; i++) {
+    const cp = trialCheckpoints[i];
+    cp.y = terrain.sampleHeight(cp.x, cp.z);
+    const poleH = 4.6;
+    landmarkParts.push({
+      geometry: new CylinderGeometry({ radius: 0.09, height: poleH, capSegments: 8 }),
+      transform: trsMatrix(cp.x + 2.4, cp.y + poleH * 0.5, cp.z),
+      colorHex: i === 0 ? PALETTE.excavatorTeal : PALETTE.creamWhite,
     });
-    leaf.setLocalPosition(1.05, 0, 0);
-    pivot.addChild(leaf);
-    root.addChild(pivot);
-    flagPivots.push(pivot);
+    flagInfos.push({ x: cp.x + 2.4, y: cp.y, z: cp.z, poleH, scale: 0.9 });
   }
 
   const landmarksEntity = new Entity('LandmarksAndPads');
@@ -309,6 +332,52 @@ export function buildDesertEnvironment(
     receiveShadows: true,
   });
   root.addChild(landmarksEntity);
+
+  // Hardware-instanced waving red flag leaves (1 draw call for all 12 flags!)
+  const flagGeo = new RoundedBoxGeometry({ halfExtents: new Vec3(1.05, 0.48, 0.04), radius: 0.02 });
+  // Shift flag origin to pole attachment edge (+X)
+  for (let v = 0; v < flagGeo.positions.length; v += 3) {
+    flagGeo.positions[v] += 1.05;
+  }
+  const flagMesh = Mesh.fromGeometry(device, flagGeo);
+  const flagMat = materials.getToonMaterial({ color: PALETTE.flagRed });
+  const flagMatrices = new Float32Array(flagInfos.length * 16);
+  const flagVb = new VertexBuffer(device, VertexFormat.getDefaultInstancingFormat(device), flagInfos.length, {
+    data: flagMatrices.buffer as ArrayBuffer,
+    usage: BUFFER_DYNAMIC,
+  });
+  const flagMi = new MeshInstance(flagMesh, flagMat);
+  flagMi.setInstancing(flagVb, true);
+  flagMi.instancingCount = flagInfos.length;
+  const flagsEntity = new Entity('InstancedWavingFlags');
+  flagsEntity.addComponent('render', {
+    meshInstances: [flagMi],
+    castShadows: false,
+    receiveShadows: false,
+  });
+  if (flagsEntity.render) {
+    flagsEntity.render.customAabb = new BoundingBox(new Vec3(0, 5, 0), new Vec3(62, 16, 62));
+  }
+  root.addChild(flagsEntity);
+
+  // Active Time Trial checkpoint ground beacon ring (1 unlit draw call when visible)
+  const cpRingEntity = new Entity('CheckpointBeaconRing');
+  const cpRingMesh = Mesh.fromGeometry(
+    device,
+    new TorusGeometry({ tubeRadius: 0.14, ringRadius: 2.8, segments: 24, sides: 8 }),
+  );
+  const cpRingMat = materials.getToonMaterial({
+    color: PALETTE.excavatorTeal,
+    emissive: PALETTE.excavatorTeal,
+    emissiveIntensity: 0.8,
+  });
+  cpRingEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(cpRingMesh, cpRingMat)],
+    castShadows: false,
+    receiveShadows: false,
+  });
+  cpRingEntity.setPosition(trialCheckpoints[0].x, trialCheckpoints[0].y + 0.22, trialCheckpoints[0].z);
+  root.addChild(cpRingEntity);
 
   // 6. Hardware-Instanced Static Rocks (#9E3F18) + Circle Colliders
   const rockPlacements: PlacedProp[] = [
@@ -331,8 +400,10 @@ export function buildDesertEnvironment(
       radius: 1.35 * r.scale,
     });
   }
-  const rockGeo = new ConeGeometry({ baseRadius: 1.4, height: 2.0, capSegments: 6 });
-  const rockMesh = Mesh.fromGeometry(device, rockGeo);
+  const rockMesh = Mesh.fromGeometry(
+    device,
+    new ConeGeometry({ baseRadius: 1.4, height: 2.0, capSegments: 6 }),
+  );
   const rockMat = materials.getToonMaterial({ color: PALETTE.shadedRock, flatShading: true });
   const rockMatrices = new Float32Array(rockPlacements.length * 16);
   const rockVb = createInstancedBuffer(device, rockPlacements, terrain, rockMatrices);
@@ -363,8 +434,10 @@ export function buildDesertEnvironment(
     { x: -42, z: 8, rotY: 42, scale: 1.1, yOffset: 0.36 },
     { x: -36, z: 24, rotY: 88, scale: 0.95, yOffset: 0.32 },
   ];
-  const shrubGeo = new SphereGeometry({ radius: 0.65, latitudeBands: 6, longitudeBands: 8 });
-  const shrubMesh = Mesh.fromGeometry(device, shrubGeo);
+  const shrubMesh = Mesh.fromGeometry(
+    device,
+    new SphereGeometry({ radius: 0.65, latitudeBands: 6, longitudeBands: 8 }),
+  );
   const shrubMat = materials.getToonMaterial({ color: PALETTE.shrubSage, flatShading: true });
   const shrubMatrices = new Float32Array(shrubPlacements.length * 16);
   const shrubVb = createInstancedBuffer(device, shrubPlacements, terrain, shrubMatrices);
@@ -382,25 +455,50 @@ export function buildDesertEnvironment(
   }
   root.addChild(shrubsEntity);
 
-  // Place knock-over cones & barrels on terrain height
   collision.syncInstanceBuffers(terrain);
+
+  const fMat = new Mat4();
+  const fPos = new Vec3();
+  const fRot = new Quat();
+  const fScale = new Vec3();
 
   return {
     root,
     sunLightEntity,
     zones,
     updateFlags(timeSec: number) {
-      for (let i = 0; i < flagPivots.length; i++) {
+      for (let i = 0; i < flagInfos.length; i++) {
+        const f = flagInfos[i];
         const phase = timeSec * 4.5 + i * 0.9;
-        flagPivots[i].setLocalEulerAngles(0, Math.sin(phase) * 16, Math.cos(phase * 0.7) * 5);
+        fPos.set(f.x, f.y + f.poleH - 0.52, f.z);
+        fRot.setFromEulerAngles(0, Math.sin(phase) * 16, Math.cos(phase * 0.7) * 5);
+        fScale.set(f.scale, f.scale, f.scale);
+        fMat.setTRS(fPos, fRot, fScale);
+        flagMatrices.set(fMat.data, i * 16);
       }
+      const locked = flagVb.lock() as ArrayBuffer;
+      new Float32Array(locked).set(flagMatrices);
+      flagVb.unlock();
+    },
+    setActiveCheckpoint(index: number | null) {
+      if (index === null || index < 0 || index >= trialCheckpoints.length) {
+        cpRingEntity.enabled = false;
+        return;
+      }
+      cpRingEntity.enabled = true;
+      const cp = trialCheckpoints[index];
+      cpRingEntity.setPosition(cp.x, cp.y + 0.24, cp.z);
     },
     repositionProps(nextTerrain: TerrainField) {
       updateInstancedBuffer(rockVb, rockPlacements, nextTerrain, rockMatrices);
       updateInstancedBuffer(shrubVb, shrubPlacements, nextTerrain, shrubMatrices);
-      for (let i = 0; i < flagLocations.length; i++) {
-        const f = flagLocations[i];
-        flagPivots[i].setPosition(f.x, nextTerrain.sampleHeight(f.x, f.z) + f.poleH - 0.55, f.z);
+      for (let i = 0; i < landmarkFlagCoords.length; i++) {
+        flagInfos[i].y = nextTerrain.sampleHeight(flagInfos[i].x, flagInfos[i].z);
+      }
+      for (let i = 0; i < trialCheckpoints.length; i++) {
+        const cp = trialCheckpoints[i];
+        cp.y = nextTerrain.sampleHeight(cp.x, cp.z);
+        flagInfos[landmarkFlagCoords.length + i].y = cp.y;
       }
       collision.syncInstanceBuffers(nextTerrain);
     },

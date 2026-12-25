@@ -9,6 +9,7 @@ export interface TouchControlsDom {
   btnJump: HTMLButtonElement;
   btnReset: HTMLButtonElement;
   btnSwitch: HTMLButtonElement;
+  btnBikeVariant?: HTMLButtonElement;
 }
 
 const TAP_MAX_DIST_PX = 10;
@@ -131,6 +132,11 @@ export class InputManager {
     this.bindTapButton(btnSwitch, () => {
       this.cycleVehicleQueued = true;
     });
+    if (dom.btnBikeVariant) {
+      this.bindTapButton(dom.btnBikeVariant, () => {
+        this.bikeVariantQueued = true;
+      });
+    }
   }
 
   private bindHoldButton(btn: HTMLButtonElement, onHoldChange: (held: boolean) => void): void {
