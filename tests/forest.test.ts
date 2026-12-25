@@ -26,6 +26,13 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     for (let i = 1; i < pts.length; i++) {
       expect(pts[i].surfaceY).toBeLessThanOrEqual(pts[i - 1].surfaceY + 1e-6);
       expect(pts[i].flowSpeed).toBeGreaterThan(0.2);
+
+      // Midpoint between consecutive spline nodes must remain underwater (no scalloped dry pinches)
+      const midX = (pts[i - 1].x + pts[i].x) * 0.5;
+      const midZ = (pts[i - 1].z + pts[i].z) * 0.5;
+      if (Math.hypot(midX - FOREST_BRIDGE.x, midZ - FOREST_BRIDGE.z) > 20) {
+        expect(terrain.sampleWaterDepth(midX, midZ)).toBeGreaterThan(0.15);
+      }
     }
 
     // Bridge deck supports vehicles above river without soaking them

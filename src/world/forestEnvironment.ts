@@ -2,6 +2,7 @@ import {
   BUFFER_DYNAMIC,
   BoundingBox,
   BoxGeometry,
+  CULLFACE_NONE,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -35,6 +36,7 @@ import {
   FOREST_HALF_SIZE,
   FOREST_STREAM_RADIUS,
   ForestTerrain,
+  LAKE_CENTER,
   WATERFALL_POS,
   getClosestRiverPoint,
   getRiverPathPoints,
@@ -295,14 +297,16 @@ export function buildForestEnvironment(
     });
   }
 
-  // 5. Monotonic Downhill River & Lake Mesh (depth-colored: clear pale shallows -> deep blue pools)
+  // 5. Monotonic Downhill River & Circular Terminal Lake Mesh (depth-colored: pale shallows -> deep blue)
   const pts = getRiverPathPoints();
-  const riverVerts = pts.length * 3; // Left bank, Center thalweg, Right bank
+  const LAKE_SEGS = 24;
+  const riverRibbonVerts = pts.length * 3;
+  const riverVerts = riverRibbonVerts + 1 + LAKE_SEGS;
   const riverPos = new Float32Array(riverVerts * 3);
   const riverNorm = new Float32Array(riverVerts * 3);
   const riverUv = new Float32Array(riverVerts * 2);
   const riverColors = new Uint8Array(riverVerts * 4);
-  const riverIdx = new Uint16Array((pts.length - 1) * 12);
+  const riverIdx = new Uint16Array((pts.length - 1) * 12 + LAKE_SEGS * 3);
 
   const shallowCol = new Color().fromString('#7CEBFF');
   const midCol = new Color().fromString('#3BC4E2');
@@ -358,20 +362,55 @@ export function buildForestEnvironment(
     const b0 = a0 + 3;
     const b1 = a0 + 4;
     const b2 = a0 + 5;
-    // Left half + right half quads
+    // CCW winding with +Y upward front face: edge1=(a1-a0)=-right, edge2=(b0-a0)=+dir -> (-right x dir)=+Y
     riverIdx[rIi++] = a0;
-    riverIdx[rIi++] = b0;
-    riverIdx[rIi++] = a1;
     riverIdx[rIi++] = a1;
     riverIdx[rIi++] = b0;
+    riverIdx[rIi++] = a1;
     riverIdx[rIi++] = b1;
+    riverIdx[rIi++] = b0;
 
     riverIdx[rIi++] = a1;
-    riverIdx[rIi++] = b1;
-    riverIdx[rIi++] = a2;
     riverIdx[rIi++] = a2;
     riverIdx[rIi++] = b1;
+    riverIdx[rIi++] = a2;
     riverIdx[rIi++] = b2;
+    riverIdx[rIi++] = b1;
+  }
+
+  // Add full circular Terminal Lake water disc at (LAKE_CENTER.x, LAKE_CENTER.z)
+  const lakeCenterIdx = riverRibbonVerts;
+  riverPos[lakeCenterIdx * 3] = LAKE_CENTER.x;
+  riverPos[lakeCenterIdx * 3 + 1] = LAKE_CENTER.surfaceY;
+  riverPos[lakeCenterIdx * 3 + 2] = LAKE_CENTER.z;
+  riverNorm[lakeCenterIdx * 3 + 1] = 1;
+  riverUv[lakeCenterIdx * 2] = 0.5;
+  riverUv[lakeCenterIdx * 2 + 1] = 0.5;
+  riverColors[lakeCenterIdx * 4] = Math.round(deepCol.r * 255);
+  riverColors[lakeCenterIdx * 4 + 1] = Math.round(deepCol.g * 255);
+  riverColors[lakeCenterIdx * 4 + 2] = Math.round(deepCol.b * 255);
+  riverColors[lakeCenterIdx * 4 + 3] = 235;
+
+  const lakeRad = LAKE_CENTER.radius + 6;
+  for (let s = 0; s < LAKE_SEGS; s++) {
+    const ang = (s / LAKE_SEGS) * Math.PI * 2;
+    const vi = lakeCenterIdx + 1 + s;
+    riverPos[vi * 3] = LAKE_CENTER.x + Math.cos(ang) * lakeRad;
+    riverPos[vi * 3 + 1] = LAKE_CENTER.surfaceY;
+    riverPos[vi * 3 + 2] = LAKE_CENTER.z + Math.sin(ang) * lakeRad;
+    riverNorm[vi * 3 + 1] = 1;
+    riverUv[vi * 2] = Math.cos(ang) * 4;
+    riverUv[vi * 2 + 1] = Math.sin(ang) * 4;
+    riverColors[vi * 4] = Math.round(shallowCol.r * 255);
+    riverColors[vi * 4 + 1] = Math.round(shallowCol.g * 255);
+    riverColors[vi * 4 + 2] = Math.round(shallowCol.b * 255);
+    riverColors[vi * 4 + 3] = 175;
+  }
+  for (let s = 0; s < LAKE_SEGS; s++) {
+    const next = (s + 1) % LAKE_SEGS;
+    riverIdx[rIi++] = lakeCenterIdx;
+    riverIdx[rIi++] = lakeCenterIdx + 1 + next;
+    riverIdx[rIi++] = lakeCenterIdx + 1 + s;
   }
 
   const riverMesh = new Mesh(device);
@@ -392,6 +431,8 @@ export function buildForestEnvironment(
     depthWrite: false,
     keyTag: textures ? 'forest-river-tex-v2' : 'forest-river-v2',
   });
+  waterMat.cull = CULLFACE_NONE;
+  waterMat.update();
   const riverEntity = new Entity('ForestRiverAndLake');
   riverEntity.addComponent('render', {
     meshInstances: [new MeshInstance(riverMesh, waterMat)],

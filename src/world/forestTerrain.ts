@@ -238,31 +238,56 @@ export function getRiverPathPoints(): readonly RiverPathPoint[] {
 }
 
 export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathPoint & { dist: number } {
-  let bestIdx = 0;
+  let bestSeg = 0;
+  let bestS = 0;
   let bestDistSq = Infinity;
-  // Coarse scan every 4th point, then refine local window
+
+  // Coarse scan every 4th node, then test continuous line segments around local window
+  let coarseIdx = 0;
+  let coarseD2 = Infinity;
   for (let i = 0; i <= RIVER_STEPS; i += 4) {
     const p = RIVER_TABLE[i];
     const d2 = (worldX - p.x) ** 2 + (worldZ - p.z) ** 2;
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestIdx = i;
-    }
-  }
-  const lo = Math.max(0, bestIdx - 5);
-  const hi = Math.min(RIVER_STEPS, bestIdx + 5);
-  for (let i = lo; i <= hi; i++) {
-    const p = RIVER_TABLE[i];
-    const d2 = (worldX - p.x) ** 2 + (worldZ - p.z) ** 2;
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestIdx = i;
+    if (d2 < coarseD2) {
+      coarseD2 = d2;
+      coarseIdx = i;
     }
   }
 
-  const chosen = RIVER_TABLE[bestIdx];
+  const lo = Math.max(0, coarseIdx - 5);
+  const hi = Math.min(RIVER_STEPS - 1, coarseIdx + 5);
+  for (let i = lo; i <= hi; i++) {
+    const p0 = RIVER_TABLE[i];
+    const p1 = RIVER_TABLE[i + 1];
+    const sx = p1.x - p0.x;
+    const sz = p1.z - p0.z;
+    const lenSq = sx * sx + sz * sz || 1;
+    const s = clamp(((worldX - p0.x) * sx + (worldZ - p0.z) * sz) / lenSq, 0, 1);
+    const cx = p0.x + sx * s;
+    const cz = p0.z + sz * s;
+    const d2 = (worldX - cx) ** 2 + (worldZ - cz) ** 2;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestSeg = i;
+      bestS = s;
+    }
+  }
+
+  const a = RIVER_TABLE[bestSeg];
+  const b = RIVER_TABLE[bestSeg + 1];
+  const dirX = lerp(a.dirX, b.dirX, bestS);
+  const dirZ = lerp(a.dirZ, b.dirZ, bestS);
+  const dLen = Math.hypot(dirX, dirZ) || 1;
   return {
-    ...chosen,
+    t: lerp(a.t, b.t, bestS),
+    x: lerp(a.x, b.x, bestS),
+    z: lerp(a.z, b.z, bestS),
+    dirX: dirX / dLen,
+    dirZ: dirZ / dLen,
+    surfaceY: lerp(a.surfaceY, b.surfaceY, bestS),
+    halfWidth: lerp(a.halfWidth, b.halfWidth, bestS),
+    bedDepth: lerp(a.bedDepth, b.bedDepth, bestS),
+    flowSpeed: lerp(a.flowSpeed, b.flowSpeed, bestS),
     dist: Math.sqrt(bestDistSq),
   };
 }
