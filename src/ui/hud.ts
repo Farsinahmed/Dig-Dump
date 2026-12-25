@@ -1,5 +1,7 @@
 import type { TouchControlsDom } from '../input/inputManager';
 import type { AudioBus, AudioVolumeSettings } from '../core/audio';
+import type { PhotoFilterId, PhotoSettings } from '../core/photoMode';
+import type { RainGrade } from '../world/weatherSystem';
 import type { VehicleId } from '../vehicles/types';
 import { BUILD_VERSION } from '../version';
 import { renderWorldMapCanvas, type MapVehicleMarker } from './mapRenderer';
@@ -16,6 +18,9 @@ export interface HudCallbacks {
   onVolumeChange: (bus: AudioBus, value: number) => void;
   onConfirmResetTerrain: () => void;
   onConfirmNewGame: () => void;
+  onTogglePhotoMode: () => void;
+  onPhotoSettingsChange: (partial: Partial<PhotoSettings>) => void;
+  onPhotoCapturePng: () => void;
 }
 
 export type MinimapMarker = MapVehicleMarker;
@@ -92,6 +97,17 @@ export class HudController {
   private readonly toastEl: HTMLElement;
   private readonly underwaterEl: HTMLElement;
   private readonly rainLensEl: HTMLElement;
+  private readonly hudTopEl: HTMLElement;
+  private readonly hudBottomEl: HTMLElement;
+  private readonly photoDofEl: HTMLElement;
+  private readonly photoPanelEl: HTMLElement;
+  private readonly photoTimeEl: HTMLInputElement;
+  private readonly photoRainEl: HTMLSelectElement;
+  private readonly photoFogEl: HTMLInputElement;
+  private readonly photoFovEl: HTMLInputElement;
+  private readonly photoDofElInput: HTMLInputElement;
+  private readonly photoDofRowEl: HTMLElement;
+  private readonly photoFilterEl: HTMLSelectElement;
   private readonly fullMapOverlay: HTMLElement;
   private readonly fullMapCanvas: HTMLCanvasElement;
   private readonly fullMapCtx: CanvasRenderingContext2D | null;
@@ -149,6 +165,7 @@ export class HudController {
             <button type="button" class="hud-btn" id="btn-quality">High</button>
             <button type="button" class="hud-btn" id="btn-mute">Sound</button>
             <button type="button" class="hud-btn" id="btn-mixer" title="Volume sliders">Mix</button>
+            <button type="button" class="hud-btn" id="btn-photo" title="Photo Mode (P)">Photo (P)</button>
             <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch</button>
             <button type="button" class="hud-btn warn" id="btn-reset-terrain">Reset Terrain</button>
             <button type="button" class="hud-btn warn" id="btn-new-game">New Game</button>
@@ -164,6 +181,7 @@ export class HudController {
 
       <div class="hud-underwater-tint" id="hud-underwater-tint" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle, rgba(28,148,184,0.32), rgba(10,68,96,0.62));opacity:0;transition:opacity 0.22s ease;z-index:1;"></div>
       <div id="hud-rain-lens" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at 18% 22%, rgba(220,244,255,0.22) 0 4px, transparent 5px),radial-gradient(circle at 78% 18%, rgba(220,244,255,0.2) 0 3px, transparent 4px),radial-gradient(circle at 86% 74%, rgba(220,244,255,0.22) 0 4px, transparent 5px),radial-gradient(circle at 12% 78%, rgba(220,244,255,0.18) 0 3px, transparent 4px);opacity:0;transition:opacity 0.35s ease;z-index:2;"></div>
+      <div id="hud-photo-dof"></div>
       <div class="hud-status-toast" id="hud-toast"></div>
 
       <div class="hud-bottom">
@@ -191,6 +209,7 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
             <button type="button" class="touch-btn" id="tbtn-cam">Cam (C)</button>
             <button type="button" class="touch-btn" id="tbtn-map">Map (X)</button>
+            <button type="button" class="touch-btn" id="tbtn-photo">Photo (P)</button>
             <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
             <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
           </div>
@@ -225,6 +244,39 @@ export class HudController {
             <span><i style="background:#ffffff"></i>On Foot</span>
           </div>
         </div>
+      </div>
+
+      <div class="photo-panel" id="photo-panel" aria-label="Photo mode controls">
+        <div class="photo-panel-head">
+          <strong>Photo Mode</strong>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="hud-btn active" id="photo-snap-btn">Snap PNG</button>
+            <button type="button" class="hud-btn warn" id="photo-exit-btn">Exit (P)</button>
+          </div>
+        </div>
+        <label class="photo-row">Time of Day <input type="range" id="photo-time" min="0" max="1000" value="390" /></label>
+        <label class="photo-row">Rain
+          <select id="photo-rain">
+            <option value="clear">Clear</option>
+            <option value="drizzle">Drizzle</option>
+            <option value="normal">Normal</option>
+            <option value="heavy">Heavy Storm</option>
+          </select>
+        </label>
+        <label class="photo-row">Morning Fog <input type="range" id="photo-fog" min="0" max="100" value="0" /></label>
+        <label class="photo-row">FOV <input type="range" id="photo-fov" min="28" max="86" value="54" /></label>
+        <label class="photo-row" id="photo-dof-row">Depth of Field <input type="range" id="photo-dof" min="0" max="100" value="0" /></label>
+        <label class="photo-row">Filter
+          <select id="photo-filter">
+            <option value="none">Natural</option>
+            <option value="warmGold">Warm Gold</option>
+            <option value="crispNoon">Crisp Noon</option>
+            <option value="vintage">Vintage Film</option>
+            <option value="coolMist">Cool Mist</option>
+            <option value="vivid">Vivid</option>
+          </select>
+        </label>
+        <div class="photo-hint">WASD move &bull; E/Q or Space/Shift up/down &bull; Drag orbit &bull; Scroll FOV &bull; P/Esc exit</div>
       </div>
 
       <dialog id="hud-confirm-dialog" aria-labelledby="confirm-title">
@@ -359,6 +411,44 @@ export class HudController {
     this.toastEl = document.getElementById('hud-toast')!;
     this.underwaterEl = document.getElementById('hud-underwater-tint')!;
     this.rainLensEl = document.getElementById('hud-rain-lens')!;
+    this.hudTopEl = root.querySelector('.hud-top') as HTMLElement;
+    this.hudBottomEl = root.querySelector('.hud-bottom') as HTMLElement;
+    this.photoDofEl = document.getElementById('hud-photo-dof')!;
+    this.photoPanelEl = document.getElementById('photo-panel')!;
+    this.photoTimeEl = document.getElementById('photo-time') as HTMLInputElement;
+    this.photoRainEl = document.getElementById('photo-rain') as HTMLSelectElement;
+    this.photoFogEl = document.getElementById('photo-fog') as HTMLInputElement;
+    this.photoFovEl = document.getElementById('photo-fov') as HTMLInputElement;
+    this.photoDofElInput = document.getElementById('photo-dof') as HTMLInputElement;
+    this.photoDofRowEl = document.getElementById('photo-dof-row')!;
+    this.photoFilterEl = document.getElementById('photo-filter') as HTMLSelectElement;
+
+    document.getElementById('btn-photo')?.addEventListener('click', callbacks.onTogglePhotoMode);
+    document.getElementById('tbtn-photo')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      callbacks.onTogglePhotoMode();
+    });
+    document.getElementById('photo-exit-btn')?.addEventListener('click', callbacks.onTogglePhotoMode);
+    document.getElementById('photo-snap-btn')?.addEventListener('click', callbacks.onPhotoCapturePng);
+    this.photoTimeEl.addEventListener('input', () => {
+      callbacks.onPhotoSettingsChange({ timeOfDay: Number(this.photoTimeEl.value) / 1000 });
+    });
+    this.photoRainEl.addEventListener('change', () => {
+      callbacks.onPhotoSettingsChange({ rain: this.photoRainEl.value as RainGrade });
+    });
+    this.photoFogEl.addEventListener('input', () => {
+      callbacks.onPhotoSettingsChange({ fog: Number(this.photoFogEl.value) / 100 });
+    });
+    this.photoFovEl.addEventListener('input', () => {
+      callbacks.onPhotoSettingsChange({ fov: Number(this.photoFovEl.value) });
+    });
+    this.photoDofElInput.addEventListener('input', () => {
+      callbacks.onPhotoSettingsChange({ dof: Number(this.photoDofElInput.value) / 100 });
+    });
+    this.photoFilterEl.addEventListener('change', () => {
+      callbacks.onPhotoSettingsChange({ filter: this.photoFilterEl.value as PhotoFilterId });
+    });
     this.fullMapOverlay = document.getElementById('full-map-overlay')!;
     this.fullMapCanvas = document.getElementById('full-map-canvas') as HTMLCanvasElement;
     this.fullMapCtx = this.fullMapCanvas.getContext('2d');
@@ -445,6 +535,28 @@ export class HudController {
     this.fullMapOverlay.classList.toggle('open', open);
     if (!open) {
       this.fullMapFollowMe = false;
+    }
+  }
+
+  setPhotoModeUi(open: boolean, settings: PhotoSettings, quality: QualityPreset): void {
+    this.hudTopEl.style.display = open ? 'none' : 'flex';
+    this.hudBottomEl.style.display = open ? 'none' : 'flex';
+    this.photoPanelEl.classList.toggle('open', open);
+    if (open) {
+      this.photoTimeEl.value = String(Math.round(settings.timeOfDay * 1000));
+      this.photoRainEl.value = settings.rain;
+      this.photoFogEl.value = String(Math.round(settings.fog * 100));
+      this.photoFovEl.value = String(Math.round(settings.fov));
+      this.photoDofElInput.value = String(Math.round(settings.dof * 100));
+      this.photoFilterEl.value = settings.filter;
+      const dofAllowed = quality === 'high';
+      this.photoDofRowEl.style.display = dofAllowed ? 'flex' : 'none';
+      const blurPx = dofAllowed ? settings.dof * 5.5 : 0;
+      this.photoDofEl.style.backdropFilter = blurPx > 0.1 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+      this.photoDofEl.style.opacity = blurPx > 0.1 ? '1' : '0';
+    } else {
+      this.photoDofEl.style.backdropFilter = 'none';
+      this.photoDofEl.style.opacity = '0';
     }
   }
 

@@ -20,6 +20,11 @@ import { PALETTE, hexColor } from './core/palette';
 import { ToonMaterialFactory } from './core/toonMaterial';
 import { ProceduralTextureBank } from './core/textureAtlas';
 import { CameraController } from './core/cameraController';
+import {
+  PHOTO_FILTER_CSS,
+  PhotoModeController,
+  exportCanvasSnapshotPng,
+} from './core/photoMode';
 import { ParticlePool } from './core/particlePool';
 import { ProceduralAudio } from './core/audio';
 import { InputManager } from './input/inputManager';
@@ -327,6 +332,64 @@ async function bootstrap(): Promise<void> {
 
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController(cameraEntity);
+  const photoMode = new PhotoModeController();
+  let morningFogOverride: number | null = null;
+  let prePhotoWeatherOverride = weather.getOverride();
+  let prePhotoTimeOfDay = timeOfDay;
+
+  const syncPhotoVisualEffects = () => {
+    if (photoMode.isActive()) {
+      const s = photoMode.getSettings();
+      canvas.style.filter = PHOTO_FILTER_CSS[s.filter] ?? 'none';
+      hud.setPhotoModeUi(true, s, quality);
+    } else {
+      canvas.style.filter = 'none';
+      hud.setPhotoModeUi(false, photoMode.getSettings(), quality);
+    }
+  };
+
+  const togglePhotoMode = () => {
+    if (!photoMode.isActive()) {
+      const wSt = weather.getState();
+      prePhotoWeatherOverride = weather.getOverride();
+      prePhotoTimeOfDay = timeOfDay;
+      const curFog = morningFogOverride ?? 0;
+      const anchor = vehicleManager.getActive().getTransform().position;
+      photoMode.enter(
+        cameraEntity,
+        anchor,
+        cameraCtrl.getYawDeg(),
+        cameraCtrl.getPitchDeg(),
+        timeOfDay,
+        wSt.phase,
+        curFog,
+        prePhotoWeatherOverride,
+        morningFogOverride,
+      );
+      input.setAllowLeftDragOrbit(true);
+      syncPhotoVisualEffects();
+      hud.showToast('Photo Mode: Paused');
+    } else {
+      const snap = photoMode.exit(cameraEntity);
+      if (snap) {
+        timeOfDay = prePhotoTimeOfDay;
+        weather.setOverride(prePhotoWeatherOverride);
+        morningFogOverride = snap.morningFogOverride;
+      }
+      syncPhotoVisualEffects();
+    }
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open], .full-map-overlay.open')) return;
+    if (e.code === 'KeyP' && !e.repeat) {
+      e.preventDefault();
+      togglePhotoMode();
+    } else if (e.code === 'Escape' && photoMode.isActive()) {
+      e.preventDefault();
+      togglePhotoMode();
+    }
+  });
 
   const buildSaveSnapshot = (): SaveStateV1 => {
     const modifiedChunks = terrain.exportModifiedChunks();
@@ -444,6 +507,32 @@ async function bootstrap(): Promise<void> {
       void saveManager.clear();
       hud.showToast('Started new forest sandbox');
     },
+    onTogglePhotoMode: () => togglePhotoMode(),
+    onPhotoSettingsChange: (partial) => {
+      photoMode.updateSettings(partial);
+      const s = photoMode.getSettings();
+      if (partial.timeOfDay !== undefined) timeOfDay = s.timeOfDay;
+      if (partial.rain !== undefined) weather.setOverride(s.rain);
+      if (partial.fog !== undefined) morningFogOverride = s.fog;
+      if (partial.fov !== undefined && cameraEntity.camera) cameraEntity.camera.fov = s.fov;
+      syncPhotoVisualEffects();
+    },
+    onPhotoCapturePng: () => {
+      const s = photoMode.getSettings();
+      const dofBlur = quality === 'high' ? s.dof : 0;
+      const runCapture = () => {
+        void exportCanvasSnapshotPng(canvas, PHOTO_FILTER_CSS[s.filter] ?? 'none', dofBlur).then(
+          (how) => {
+            hud.showToast(how === 'shared' ? 'Photo shared!' : 'Saved PNG snapshot');
+          },
+          () => {
+            hud.showToast('Could not save PNG snapshot');
+          },
+        );
+      };
+      // Capture immediately after PlayCanvas finishes the frame render pass
+      app.once('postrender', runCapture);
+    },
   });
 
   hud.setMuteSupported(true);
@@ -512,6 +601,57 @@ async function bootstrap(): Promise<void> {
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
     const clampedDt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
+
+    if (photoMode.isActive()) {
+      const photoAnchorTf = vehicleManager.getActive().getTransform();
+      const stepInput = input.consumeStepInput(cameraCtrl.getYawRad());
+      const vertMove =
+        (input.isKeyHeld('Space') || input.isKeyHeld('KeyE') || stepInput.bucketLiftHeld > 0 ? 1 : 0) -
+        (input.isKeyHeld('ShiftLeft') || input.isKeyHeld('KeyQ') || stepInput.bucketLiftHeld < 0 ? 1 : 0);
+      photoMode.stepFreeCamera(
+        clampedDt,
+        cameraEntity,
+        terrain,
+        stepInput.moveX,
+        stepInput.moveZ,
+        vertMove,
+        stepInput.orbitDeltaX,
+        stepInput.orbitDeltaY,
+        stepInput.zoomDelta,
+      );
+      if (Math.abs(stepInput.zoomDelta) > 0.001) {
+        hud.setPhotoModeUi(true, photoMode.getSettings(), quality);
+      }
+
+      const freePos = photoMode.getFreePos();
+      weather.step(
+        clampedDt,
+        freePos.x,
+        freePos.y,
+        freePos.z,
+        terrain,
+        photoAnchorTf.position.x,
+        photoAnchorTf.position.z,
+      );
+      const pWeather = weather.getState();
+      terrain.setWeatherState(pWeather.intensity, pWeather.wetness);
+      const activeWater = terrain.sampleWaterState(freePos.x, freePos.z);
+      atmosphere.update(
+        photoMode.getSettings().timeOfDay,
+        pWeather.intensity,
+        morningFogOverride,
+        freePos.x,
+        freePos.y,
+        freePos.z,
+        cameraEntity.getEulerAngles().y,
+        false,
+        activeWater.distToRiver,
+        Math.max(8, 12),
+      );
+      hud.tickToast(rawDt);
+      return;
+    }
+
     accumulator += clampedDt;
 
     while (accumulator >= FIXED_DT) {
@@ -797,7 +937,7 @@ async function bootstrap(): Promise<void> {
     const atmoSample = atmosphere.update(
       timeOfDay,
       weatherNow.intensity,
-      null,
+      morningFogOverride,
       activeTf.position.x,
       activeTf.position.y,
       activeTf.position.z,

@@ -6,6 +6,7 @@ import {
 } from '../src/world/atmosphere';
 import { ForestTerrain, FOREST_FORD_CENTER } from '../src/world/forestTerrain';
 import { isInsideWorkstationRoof } from '../src/world/weatherSystem';
+import { clampCameraToBounds } from '../src/core/photoMath';
 import { migrateSaveState } from '../src/storage/saveManager';
 
 describe('Day/Night cycle, morning fog, and clock persistence', () => {
@@ -67,5 +68,12 @@ describe('Day/Night cycle, morning fog, and clock persistence', () => {
     expect(drizzleFord.depth).toBeLessThan(0.7); // Light rain keeps crossing usable for bikes!
     expect(heavyFord.flowSpeed).toBeGreaterThan(dryFord.flowSpeed * 1.3);
     expect(terrain.getWeatherGripFactor()).toBeLessThan(0.75);
+  });
+
+  it('clamps Photo Mode free camera radius and keeps it above ground surface', () => {
+    const terrain = new ForestTerrain();
+    const res = clampCameraToBounds(400, -100, 400, 0, 0, 95, terrain);
+    expect(Math.hypot(res.x, res.z)).toBeLessThanOrEqual(95.01);
+    expect(res.y).toBeGreaterThan(terrain.sampleHeight(res.x, res.z));
   });
 });

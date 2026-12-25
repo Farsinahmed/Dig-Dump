@@ -489,3 +489,80 @@ dialog p {
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.5);
 }
+
+#hud-photo-dof {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  backdrop-filter: blur(0px);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 28%, rgba(0, 0, 0, 0.95) 82%);
+  mask-image: radial-gradient(circle at center, transparent 28%, rgba(0, 0, 0, 0.95) 82%);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.photo-panel {
+  position: fixed;
+  inset-block-end: 14px;
+  inset-inline-end: 14px;
+  z-index: 25;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  inline-size: min(92vw, 310px);
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(20, 24, 28, 0.84);
+  border: 2px solid rgba(255, 255, 255, 0.36);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  pointer-events: auto;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.photo-panel.open {
+  display: flex;
+}
+
+.photo-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.88rem;
+}
+
+.photo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.photo-row input[type='range'],
+.photo-row select {
+  inline-size: 138px;
+  accent-color: #19c8c8;
+  border-radius: 8px;
+}
+
+.photo-row select {
+  padding: 3px 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  font-family: inherit;
+  font-weight: 700;
+}
+
+.photo-row select option {
+  color: #111111;
+}
+
+.photo-hint {
+  font-size: 0.7rem;
+  opacity: 0.82;
+}

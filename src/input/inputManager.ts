@@ -97,6 +97,10 @@ export class InputManager {
     this.allowLeftDragOrbit = allow;
   }
 
+  isKeyHeld(code: string): boolean {
+    return this.keys.has(code);
+  }
+
   attachTouchControls(dom: TouchControlsDom): void {
     this.touchDom = dom;
 

@@ -45,6 +45,10 @@ export class CameraController {
     return this.yawDeg;
   }
 
+  getPitchDeg(): number {
+    return this.pitchDeg;
+  }
+
   getYawRad(): number {
     return (this.yawDeg * Math.PI) / 180;
   }
