@@ -775,7 +775,7 @@ export class DumpTruck implements IVehicle {
     const vx = fwdX * this.speed;
     const vz = fwdZ * this.speed;
 
-    if (Math.abs(this.speed) > 0.03) {
+    if (Math.abs(this.speed) > 0.03 || Math.abs(steerInput) > 0.04) {
       const prevX = this.pos.x;
       const prevZ = this.pos.z;
       const res = collision.resolveSweptObbMotion(
@@ -800,16 +800,17 @@ export class DumpTruck implements IVehicle {
       }
     }
 
-    // 4-corner spring-damper suspension sampling
+    // 4-corner spring-damper suspension sampling (prevent center belly sinking into crests)
     const rightX = Math.cos(yawRad);
     const rightZ = -Math.sin(yawRad);
     const hFL = terrain.sampleHeight(this.pos.x + fwdX * 1.95 - rightX * 1.35, this.pos.z + fwdZ * 1.95 - rightZ * 1.35);
     const hFR = terrain.sampleHeight(this.pos.x + fwdX * 1.95 + rightX * 1.35, this.pos.z + fwdZ * 1.95 + rightZ * 1.35);
     const hRL = terrain.sampleHeight(this.pos.x - fwdX * 1.75 - rightX * 1.35, this.pos.z - fwdZ * 1.75 - rightZ * 1.35);
     const hRR = terrain.sampleHeight(this.pos.x - fwdX * 1.75 + rightX * 1.35, this.pos.z - fwdZ * 1.75 + rightZ * 1.35);
+    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
 
     const cargoSag = loadFrac * 0.18;
-    const targetGroundY = (hFL + hFR + hRL + hRR) * 0.25 - cargoSag;
+    const targetGroundY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerY - 0.18) - cargoSag;
 
     if (this.pos.y > targetGroundY + 0.08) {
       this.verticalVel -= 21 * dt;

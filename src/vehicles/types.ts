@@ -40,6 +40,8 @@ export interface ControlInput {
   resetJustPressed: boolean;
   /** Edge-triggered C / Reset camera behind me press. */
   resetCameraJustPressed: boolean;
+  /** Edge-triggered B / Toggle collider wireframe debug view. */
+  debugCollidersJustPressed: boolean;
   /** Edge-triggered Q / Bike variant switch press. */
   bikeVariantJustPressed: boolean;
   /** Edge-triggered Tab / Switch vehicle press. */

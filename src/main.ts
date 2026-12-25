@@ -28,6 +28,7 @@ import { ForestTerrain } from './world/forestTerrain';
 import type { RaycastHit } from './world/terrainTypes';
 import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
+import { ColliderDebugVisualizer } from './world/colliderDebug';
 import { buildForestEnvironment } from './world/forestEnvironment';
 import { TrailBatcher } from './world/trailBatcher';
 import { VehicleManager } from './vehicles/vehicleManager';
@@ -145,6 +146,9 @@ async function bootstrap(): Promise<void> {
 
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
+
+  const colliderDebug = new ColliderDebugVisualizer(device);
+  app.root.addChild(colliderDebug.entity);
 
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain, textures);
@@ -442,6 +446,10 @@ async function bootstrap(): Promise<void> {
         const camCfg = vehicleManager.getActive().getCameraConfig();
         cameraCtrl.resetBehindTarget(camCfg.followYawDeg, camCfg.pitchDeg);
       }
+      if (stepInput.debugCollidersJustPressed) {
+        const on = colliderDebug.toggle();
+        hud.showToast(`Colliders Debug (B): ${on ? 'ON' : 'OFF'}`);
+      }
 
       const prevVariant = dirtBike.getVariantId();
       const { statusMessage } = vehicleManager.fixedUpdate(FIXED_DT, stepInput, terrain, collision);
@@ -589,6 +597,12 @@ async function bootstrap(): Promise<void> {
     const activeTf = active.getTransform();
     vehicleManager.updateVisuals(rawDt, terrain);
     wheelBatcher.flush();
+    colliderDebug.update(collision, terrain, [
+      ...player.getDynamicColliders(),
+      ...excavator.getDynamicColliders(),
+      ...dumpTruck.getDynamicColliders(),
+      ...dirtBike.getDynamicColliders(),
+    ]);
     cameraCtrl.update(
       rawDt,
       active.getCameraConfig(),

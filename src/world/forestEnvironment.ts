@@ -249,14 +249,14 @@ export function buildForestEnvironment(
   });
   root.addChild(bridgeEntity);
 
-  // Bridge side guardrail OBBs keep vehicles/player safely on the deck & block river pier collisions
+  // Bridge side guardrail OBBs + river pier cylinder colliders
   collision.addStaticObstacle({
     id: 'bridge-rail-north',
     kind: 'obb',
     x: FOREST_BRIDGE.x,
     z: FOREST_BRIDGE.z - FOREST_BRIDGE.halfZ - 0.15,
-    halfWidth: FOREST_BRIDGE.halfX,
-    halfLength: 0.35,
+    halfWidth: FOREST_BRIDGE.halfX + 0.5,
+    halfLength: 0.38,
     yawRad: 0,
     minY: FOREST_BRIDGE.deckY - 0.5,
     maxY: FOREST_BRIDGE.deckY + 2.2,
@@ -266,12 +266,32 @@ export function buildForestEnvironment(
     kind: 'obb',
     x: FOREST_BRIDGE.x,
     z: FOREST_BRIDGE.z + FOREST_BRIDGE.halfZ + 0.15,
-    halfWidth: FOREST_BRIDGE.halfX,
-    halfLength: 0.35,
+    halfWidth: FOREST_BRIDGE.halfX + 0.5,
+    halfLength: 0.38,
     yawRad: 0,
     minY: FOREST_BRIDGE.deckY - 0.5,
     maxY: FOREST_BRIDGE.deckY + 2.2,
   });
+  for (const px of [-14, -7, 0, 7, 14]) {
+    collision.addStaticObstacle({
+      id: `bridge-pier-n-${px}`,
+      kind: 'circle',
+      x: FOREST_BRIDGE.x + px,
+      z: FOREST_BRIDGE.z - 2.6,
+      radius: 0.44,
+      minY: -3.0,
+      maxY: FOREST_BRIDGE.deckY - 0.25,
+    });
+    collision.addStaticObstacle({
+      id: `bridge-pier-s-${px}`,
+      kind: 'circle',
+      x: FOREST_BRIDGE.x + px,
+      z: FOREST_BRIDGE.z + 2.6,
+      radius: 0.44,
+      minY: -3.0,
+      maxY: FOREST_BRIDGE.deckY - 0.25,
+    });
+  }
 
   // 5. Flowing River Water Ribbon (streamed vertically along playerZ ± 220m in 1 draw call)
   const RIVER_SEGMENTS = 44;

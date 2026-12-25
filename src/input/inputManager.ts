@@ -62,6 +62,7 @@ export class InputManager {
   private enterExitQueued = false;
   private resetQueued = false;
   private resetCameraQueued = false;
+  private debugCollidersQueued = false;
   private bikeVariantQueued = false;
   private cycleVehicleQueued = false;
   private selectVehicleId: VehicleId | null = null;
@@ -233,6 +234,7 @@ export class InputManager {
         if (e.code === 'KeyF') this.enterExitQueued = true;
         if (e.code === 'KeyR') this.resetQueued = true;
         if (e.code === 'KeyC') this.resetCameraQueued = true;
+        if (e.code === 'KeyB') this.debugCollidersQueued = true;
         if (e.code === 'KeyQ') this.bikeVariantQueued = true;
         if (e.code === 'Digit1') this.selectVehicleId = 'excavator';
         if (e.code === 'Digit2') this.selectVehicleId = 'dumpTruck';
@@ -471,6 +473,7 @@ export class InputManager {
       enterExitJustPressed: this.enterExitQueued,
       resetJustPressed: this.resetQueued,
       resetCameraJustPressed: this.resetCameraQueued,
+      debugCollidersJustPressed: this.debugCollidersQueued,
       bikeVariantJustPressed: this.bikeVariantQueued,
       cycleVehicleJustPressed: this.cycleVehicleQueued,
       selectVehicleId: this.selectVehicleId,
@@ -492,6 +495,7 @@ export class InputManager {
     this.enterExitQueued = false;
     this.resetQueued = false;
     this.resetCameraQueued = false;
+    this.debugCollidersQueued = false;
     this.bikeVariantQueued = false;
     this.cycleVehicleQueued = false;
     this.selectVehicleId = null;

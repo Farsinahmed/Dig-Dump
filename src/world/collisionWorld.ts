@@ -477,8 +477,8 @@ export class CollisionWorld {
 
     let cx = startX;
     let cz = startZ;
-    const stepX = dx / steps;
-    const stepZ = dz / steps;
+    let stepX = dx / steps;
+    let stepZ = dz / steps;
 
     let anyCollided = false;
     let nxOut = 0;
@@ -488,7 +488,7 @@ export class CollisionWorld {
     for (let s = 0; s < steps; s++) {
       cx += stepX;
       cz += stepZ;
-      for (const sign of [-1, 1]) {
+      for (const sign of [-1, 0, 1]) {
         const sx = cx + fwdX * offset * sign;
         const sz = cz + fwdZ * offset * sign;
         const res = this.resolveCircleMotion(
@@ -509,6 +509,13 @@ export class CollisionWorld {
           nxOut = res.normalX;
           nzOut = res.normalZ;
           hitTag = res.hitTag;
+
+          // Slide remaining step vector tangentially along contact normal
+          const vn = stepX * nxOut + stepZ * nzOut;
+          if (vn < 0) {
+            stepX -= vn * nxOut;
+            stepZ -= vn * nzOut;
+          }
         }
       }
     }

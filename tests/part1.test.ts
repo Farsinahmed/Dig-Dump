@@ -24,6 +24,7 @@ function makeInput(overrides: Partial<ControlInput> = {}): ControlInput {
     enterExitJustPressed: false,
     resetJustPressed: false,
     resetCameraJustPressed: false,
+    debugCollidersJustPressed: false,
     bikeVariantJustPressed: false,
     cycleVehicleJustPressed: false,
     selectVehicleId: null,
@@ -357,5 +358,23 @@ describe('Part 1 collisions and boarding state machine', () => {
     }
     expect(vm.getBoardingState()).toBe('seated');
     expect(bike.recoveredOnMount).toBe(true);
+  });
+
+  it('blocks narrow trunks along full OBB waist and enforces height-bounded bridge rails vs river piers', () => {
+    const world = new CollisionWorld(100);
+    world.addStaticObstacle({ id: 'thin-birch', kind: 'circle', x: 0, z: 3, radius: 0.35, minY: 0, maxY: 6 });
+    world.addStaticObstacle({ id: 'bridge-pier', kind: 'circle', x: 20, z: 0, radius: 0.45, minY: -3, maxY: 2.1 });
+
+    // OBB waist check catches thin tree even when moving laterally/perpendicularly
+    const treeHit = world.resolveSweptObbMotion(0, 0, 0, 6, 1.55, 2.75, Math.PI * 0.5, 0, 12, [], 'dumpTruck', 0, 2.8);
+    expect(treeHit.collided).toBe(true);
+    expect(treeHit.hitTag).toBe('thin-birch');
+
+    // Vehicle crossing ON bridge deck clears underwater pier; low river crossing is blocked!
+    const onDeck = world.resolveSweptObbMotion(18, 0, 22, 0, 1.5, 2.5, Math.PI * 0.5, 10, 0, [], 'dumpTruck', 2.35, 5.1);
+    expect(onDeck.collided).toBe(false);
+    const underDeck = world.resolveSweptCircleMotion(18, 0, 22, 0, 0.9, 10, 0, [], 'dirtBike', -0.5, 1.1);
+    expect(underDeck.collided).toBe(true);
+    expect(underDeck.hitTag).toBe('bridge-pier');
   });
 });

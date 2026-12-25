@@ -725,7 +725,7 @@ export class Excavator implements IVehicle {
       Math.abs(throttle) > 0.04 ? throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow : 0;
     this.speed = moveToward(this.speed, targetSpeed, (Math.abs(targetSpeed) > 0.05 ? 14 : 18) * dt);
 
-    if (Math.abs(this.speed) > 0.02) {
+    if (Math.abs(this.speed) > 0.02 || Math.abs(turn) > 0.04) {
       const vx = fwdX * this.speed;
       const vz = fwdZ * this.speed;
       const prevX = this.pos.x;
@@ -1046,7 +1046,8 @@ export class Excavator implements IVehicle {
     const hRL = terrain.sampleHeight(this.pos.x - fwdX * hz - rightX * hx, this.pos.z - fwdZ * hz - rightZ * hx);
     const hRR = terrain.sampleHeight(this.pos.x - fwdX * hz + rightX * hx, this.pos.z - fwdZ * hz + rightZ * hx);
 
-    const avgY = (hFL + hFR + hRL + hRR) * 0.25;
+    const centerH = terrain.sampleHeight(this.pos.x, this.pos.z);
+    const avgY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerH - 0.14);
     this.pos.y += (avgY - this.pos.y) * alpha;
 
     const frontY = (hFL + hFR) * 0.5;

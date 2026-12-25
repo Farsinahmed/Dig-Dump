@@ -411,7 +411,7 @@ export class DirtBike implements IVehicle {
     const b = terrain.halfSize - 7;
     this.pos.x = clamp(this.pos.x, -b, b);
     this.pos.z = clamp(this.pos.z, -b, b);
-    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.12;
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
@@ -473,7 +473,7 @@ export class DirtBike implements IVehicle {
         this.pos.z = res.z;
         if (res.collided) this.speed *= -0.25;
       }
-      this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.12;
+      this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.26;
       this.pitchDeg *= Math.exp(-6 * dt);
       this.leanDeg *= Math.exp(-6 * dt);
       return;
@@ -590,7 +590,8 @@ export class DirtBike implements IVehicle {
       this.pos.x - fwdX * WHEEL_BASE_HALF,
       this.pos.z - fwdZ * WHEEL_BASE_HALF,
     );
-    const wheelGroundY = (frontY + rearY) * 0.5;
+    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
+    const wheelGroundY = Math.max((frontY + rearY) * 0.5, centerY - 0.08);
     const terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
 
     if (this.grounded) {
