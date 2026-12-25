@@ -30,6 +30,11 @@ import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
 import { ColliderDebugVisualizer } from './world/colliderDebug';
 import { buildForestEnvironment } from './world/forestEnvironment';
+import {
+  AtmosphereController,
+  DEFAULT_TIME_OF_DAY,
+  GAME_DAY_REAL_SECONDS,
+} from './world/atmosphere';
 import { TrailBatcher } from './world/trailBatcher';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
@@ -144,6 +149,15 @@ async function bootstrap(): Promise<void> {
   const env = buildForestEnvironment(device, app.scene, materials, terrain, collision, textures);
   app.root.addChild(env.root);
 
+  const atmosphere = new AtmosphereController(
+    app.root,
+    env.sunLightEntity,
+    env.skyEntity,
+    env.skyMaterial,
+    app.scene,
+    materials,
+  );
+
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
 
@@ -185,6 +199,7 @@ async function bootstrap(): Promise<void> {
   const saveManager = new SaveManager();
   const audio = new ProceduralAudio();
   let dirtMovedM3 = 0;
+  let timeOfDay = DEFAULT_TIME_OF_DAY;
   let muted = false;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
@@ -290,6 +305,9 @@ async function bootstrap(): Promise<void> {
       const startPos = vehicleManager.getActive().getTransform().position;
       env.update(0, 0, startPos.x, startPos.z, particles);
       dirtMovedM3 = saved.dirtMovedM3;
+      if (typeof saved.timeOfDay === 'number') {
+        timeOfDay = saved.timeOfDay;
+      }
       Object.assign(inventory, saved.inventory);
       quality = saved.settings.quality;
       muted = saved.settings.muted;
@@ -320,6 +338,7 @@ async function bootstrap(): Promise<void> {
       activeVehicle: vehicleManager.getActiveId(),
       vehicles,
       dirtMovedM3,
+      timeOfDay,
       inventory: { ...inventory },
       settings: {
         quality,
@@ -413,6 +432,7 @@ async function bootstrap(): Promise<void> {
       dirtBike.resetUpright(terrain);
       dirtBike.setVariant('scrambler');
       dirtMovedM3 = 0;
+      timeOfDay = DEFAULT_TIME_OF_DAY;
       vehicleManager.switchImmediate('player');
       env.update(0, 0, 0, 0, particles);
       void saveManager.clear();
@@ -490,6 +510,7 @@ async function bootstrap(): Promise<void> {
 
     while (accumulator >= FIXED_DT) {
       simTime += FIXED_DT;
+      timeOfDay = (timeOfDay + FIXED_DT / GAME_DAY_REAL_SECONDS) % 1;
 
       const stepInput = input.consumeStepInput(cameraCtrl.getYawRad());
       cameraCtrl.applyUserLook(
@@ -734,6 +755,19 @@ async function bootstrap(): Promise<void> {
       vehicleManager.getOtherDynamicColliders(active.id),
       active.id,
     );
+    const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
+    const atmoSample = atmosphere.update(
+      timeOfDay,
+      0,
+      null,
+      activeTf.position.x,
+      activeTf.position.y,
+      activeTf.position.z,
+      activeTf.yaw,
+      vehicleManager.isVehicleSeated(),
+      activeWater.distToRiver,
+      Math.max(8, 12),
+    );
     const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
     audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
     audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
@@ -872,7 +906,6 @@ async function bootstrap(): Promise<void> {
       });
       const camPos = cameraEntity.getPosition();
       const camWater = terrain.sampleWaterState(camPos.x, camPos.z);
-      const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
       const underwater =
         (camWater.depth > 0.2 && camPos.y < camWater.surfaceY + 0.1) ||
         (activeWater.depth > 0.85 && activeTf.position.y + 0.9 < activeWater.surfaceY);
@@ -904,6 +937,8 @@ async function bootstrap(): Promise<void> {
         quality,
         muted,
         volumes: audio.getVolumes(),
+        clockText: atmoSample.clockText,
+        phaseIcon: atmoSample.phaseIcon,
         camLookYawDeg: cameraCtrl.getYawDeg() + 180,
         markers,
       });

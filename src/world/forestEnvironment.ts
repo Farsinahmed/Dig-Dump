@@ -16,6 +16,7 @@ import {
   Quat,
   RoundedBoxGeometry,
   SHADOW_PCF3_32F,
+  ShaderMaterial,
   SphereGeometry,
   Vec2,
   Vec3,
@@ -47,6 +48,8 @@ import {
 export interface ForestEnvironment {
   root: Entity;
   sunLightEntity: Entity;
+  skyEntity: Entity;
+  skyMaterial: ShaderMaterial;
   bridgeCenter: Vec3;
   fordCenter: Vec3;
   waterfallPos: Vec3;
@@ -157,12 +160,13 @@ export function buildForestEnvironment(
 
   // 3. Sky Dome
   const skyEntity = new Entity('SkyDome');
+  const skyMaterial = materials.createSkyDomeMaterial(sunDir);
   const skyMesh = Mesh.fromGeometry(
     device,
     new SphereGeometry({ radius: 360, latitudeBands: 16, longitudeBands: 24 }),
   );
   skyEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(skyMesh, materials.createSkyDomeMaterial(sunDir))],
+    meshInstances: [new MeshInstance(skyMesh, skyMaterial)],
     castShadows: false,
     receiveShadows: false,
   });
@@ -1409,6 +1413,8 @@ export function buildForestEnvironment(
   return {
     root,
     sunLightEntity,
+    skyEntity,
+    skyMaterial,
     bridgeCenter: new Vec3(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z),
     fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
     waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),

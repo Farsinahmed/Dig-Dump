@@ -22,6 +22,7 @@ export interface SaveStateV1 {
   activeVehicle: VehicleId;
   vehicles: Partial<Record<VehicleId, VehicleSaveData>>;
   dirtMovedM3: number;
+  timeOfDay?: number;
   inventory: Record<string, number>;
   settings: {
     quality: QualityPreset;
@@ -112,6 +113,10 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     typeof obj.dirtMovedM3 === 'number' && Number.isFinite(obj.dirtMovedM3) && obj.dirtMovedM3 >= 0
       ? obj.dirtMovedM3
       : 0;
+  const timeOfDay =
+    typeof obj.timeOfDay === 'number' && Number.isFinite(obj.timeOfDay)
+      ? ((obj.timeOfDay % 1) + 1) % 1
+      : undefined;
 
   const inventory =
     obj.inventory && typeof obj.inventory === 'object'
@@ -146,6 +151,7 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     activeVehicle,
     vehicles: vehiclesRaw,
     dirtMovedM3,
+    ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     inventory,
     settings: {
       quality,

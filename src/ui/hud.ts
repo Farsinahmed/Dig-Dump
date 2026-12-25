@@ -43,6 +43,9 @@ export interface HudViewState {
   quality: QualityPreset;
   muted: boolean;
   volumes: AudioVolumeSettings;
+  clockText: string;
+  phaseIcon: string;
+  weatherText?: string;
   camLookYawDeg: number;
   markers: readonly MinimapMarker[];
 }
@@ -78,6 +81,7 @@ export class HudController {
   private readonly dcTotalEl: HTMLElement;
   private readonly dcBreakEl: HTMLElement;
   private readonly movedM3El: HTMLElement;
+  private readonly clockEl: HTMLElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
   private readonly loadWrapEl: HTMLElement;
   private readonly loadLabelEl: HTMLElement;
@@ -132,6 +136,7 @@ export class HudController {
         <div class="hud-group hud-right-stack">
           <div class="hud-controls-row">
             <canvas id="hud-minimap" width="96" height="96" title="Click or press X for Full Map" style="border-radius:14px;border:2px solid rgba(255,255,255,0.65);background:#29552b;pointer-events:auto;cursor:pointer" aria-label="Rotating forest mini-map"></canvas>
+            <div class="hud-badge" id="hud-clock">09:20 Day</div>
             <div class="hud-badge" id="hud-version">${BUILD_VERSION}</div>
             <div class="hud-badge hud-telemetry" id="draw-telemetry">
               FPS <strong id="hud-fps">60</strong>
@@ -340,6 +345,7 @@ export class HudController {
     this.dcTotalEl = document.getElementById('hud-dc-total')!;
     this.dcBreakEl = document.getElementById('hud-dc-breakdown')!;
     this.movedM3El = document.getElementById('hud-moved-m3')!;
+    this.clockEl = document.getElementById('hud-clock')!;
     const miniCanvas = document.getElementById('hud-minimap') as HTMLCanvasElement | null;
     this.minimapCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     this.loadWrapEl = document.getElementById('hud-load-wrap')!;
@@ -480,6 +486,9 @@ export class HudController {
     this.dcTotalEl.classList.toggle('budget-warn', state.totalDc >= state.drawCallBudget);
     this.dcBreakEl.textContent = `(M:${state.forwardDc}+S:${state.shadowDc}/${state.drawCallBudget})`;
     this.movedM3El.textContent = state.movedM3.toFixed(1);
+    this.clockEl.textContent = state.weatherText
+      ? `${state.clockText} ${state.phaseIcon} • ${state.weatherText}`
+      : `${state.clockText} ${state.phaseIcon}`;
     this.speedValEl.textContent = String(Math.round(state.speedKmh));
     this.hintEl.textContent = state.hint;
 

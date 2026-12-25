@@ -167,6 +167,16 @@ export class ToonMaterialFactory {
     });
   }
 
+  /** Adjusts emissive intensity on all cached glowing lamps (headlights, workstation bulbs, tail lights). */
+  setLampBrightnessMultiplier(mult: number): void {
+    for (const [k, mat] of this.cache.entries()) {
+      if (k.includes('glow-')) {
+        mat.emissiveIntensity = 1.15 * mult;
+        mat.update();
+      }
+    }
+  }
+
   /**
    * Builds the unlit gradient sky dome shader matching PlayCanvas v2 tone mapping and gamma.
    */
@@ -176,7 +186,7 @@ export class ToonMaterialFactory {
     const warmGlowLinear = new Color().linear(hexColor(PALETTE.fogWarm));
 
     const material = new ShaderMaterial({
-      uniqueName: 'DesertSkyDome',
+      uniqueName: 'ForestDayNightSkyDome',
       attributes: {
         aPosition: SEMANTIC_POSITION,
       },
@@ -200,6 +210,15 @@ export class ToonMaterialFactory {
         uniform vec3 uHorizonColor;
         uniform vec3 uSunGlowColor;
         uniform vec3 uSunDir;
+        uniform vec3 uMoonDir;
+        uniform float uStarIntensity;
+        uniform float uRainDarkness;
+
+        float skyHash(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
 
         void main(void) {
           vec3 dir = normalize(vLocalDir);
@@ -207,10 +226,33 @@ export class ToonMaterialFactory {
           float skyFactor = pow(elev, 0.55);
           vec3 sky = mix(uHorizonColor, uZenithColor, skyFactor);
 
+          // Procedural overcast storm cloud bands during rain
+          if (uRainDarkness > 0.01) {
+            float cloudBand = 0.5 + 0.5 * sin(dir.x * 7.5 + dir.z * 6.2) * cos(dir.z * 9.0 - dir.x * 4.0);
+            vec3 stormCol = mix(vec3(0.08, 0.10, 0.13), vec3(0.24, 0.27, 0.31), cloudBand);
+            sky = mix(sky, stormCol, uRainDarkness * 0.78);
+          }
+
+          // Twinkling night stars above horizon
+          if (uStarIntensity > 0.01 && elev > 0.05) {
+            float cell = skyHash(floor(dir * 165.0));
+            float starMask = smoothstep(0.992, 0.9985, cell) * smoothstep(0.05, 0.28, elev);
+            sky += vec3(0.9, 0.95, 1.0) * (starMask * uStarIntensity * (1.0 - uRainDarkness * 0.85));
+          }
+
+          // Sun halo + crisp disc
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float sunHalo = smoothstep(0.75, 0.995, sunDot) * 0.25;
-          float sunDisc = smoothstep(0.997, 0.9992, sunDot) * 0.85;
-          sky = mix(sky, uSunGlowColor, clamp(sunHalo + sunDisc, 0.0, 1.0));
+          float sunHalo = smoothstep(0.75, 0.995, sunDot) * 0.28;
+          float sunDisc = smoothstep(0.997, 0.9992, sunDot) * 0.9;
+          float sunFade = smoothstep(-0.08, 0.14, normalize(uSunDir).y) * (1.0 - uRainDarkness * 0.85);
+          sky = mix(sky, uSunGlowColor, clamp((sunHalo + sunDisc) * sunFade, 0.0, 1.0));
+
+          // Moonlight disc + cool halo
+          float moonDot = max(dot(dir, normalize(uMoonDir)), 0.0);
+          float moonHalo = smoothstep(0.92, 0.995, moonDot) * 0.18;
+          float moonDisc = smoothstep(0.9982, 0.9994, moonDot) * 0.95;
+          float moonFade = smoothstep(-0.05, 0.18, normalize(uMoonDir).y) * (1.0 - uRainDarkness * 0.75);
+          sky += vec3(0.78, 0.88, 1.0) * ((moonHalo + moonDisc) * moonFade);
 
           gl_FragColor = vec4(gammaCorrectOutput(toneMap(sky)), 1.0);
         }
@@ -224,6 +266,9 @@ export class ToonMaterialFactory {
     material.setParameter('uHorizonColor', [horizonLinear.r, horizonLinear.g, horizonLinear.b]);
     material.setParameter('uSunGlowColor', [warmGlowLinear.r, warmGlowLinear.g, warmGlowLinear.b]);
     material.setParameter('uSunDir', [sunDirection.x, sunDirection.y, sunDirection.z]);
+    material.setParameter('uMoonDir', [-sunDirection.x, -sunDirection.y, -sunDirection.z]);
+    material.setParameter('uStarIntensity', 0);
+    material.setParameter('uRainDarkness', 0);
     material.update();
     return material;
   }
