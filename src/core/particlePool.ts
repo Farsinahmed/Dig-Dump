@@ -1,0 +1,295 @@
+import {
+  BUFFER_DYNAMIC,
+  BoundingBox,
+  Entity,
+  GraphicsDevice,
+  Mat4,
+  Mesh,
+  MeshInstance,
+  Quat,
+  SphereGeometry,
+  Vec3,
+  VertexBuffer,
+  VertexFormat,
+} from 'playcanvas';
+import { PALETTE } from './palette';
+import { ToonMaterialFactory } from './toonMaterial';
+import type { TerrainField } from '../world/terrain';
+
+interface DustParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  startScale: number;
+  maxScale: number;
+}
+
+interface DirtParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  age: number;
+  life: number;
+  scale: number;
+}
+
+const MAX_DUST = 96;
+const MAX_DIRT = 64;
+
+/**
+ * Hardware-instanced particle pool for cotton-puff dust (#FFC078) and
+ * tumbling excavated dirt chunks (#9E3F18). Uses 1 draw call per pool.
+ */
+export class ParticlePool {
+  readonly root: Entity;
+
+  private readonly dustList: DustParticle[] = [];
+  private readonly dirtList: DirtParticle[] = [];
+
+  private readonly dustMatrices = new Float32Array(MAX_DUST * 16);
+  private readonly dirtMatrices = new Float32Array(MAX_DIRT * 16);
+  private readonly dustVb: VertexBuffer;
+  private readonly dirtVb: VertexBuffer;
+  private readonly dustMi: MeshInstance;
+  private readonly dirtMi: MeshInstance;
+
+  private maxActiveDust = MAX_DUST;
+  private maxActiveDirt = MAX_DIRT;
+
+  private readonly scratchMat = new Mat4();
+  private readonly scratchPos = new Vec3();
+  private readonly scratchQuat = new Quat();
+  private readonly scratchScale = new Vec3();
+
+  constructor(device: GraphicsDevice, materials: ToonMaterialFactory) {
+    this.root = new Entity('ParticlePoolRoot');
+    const vbFormat = VertexFormat.getDefaultInstancingFormat(device);
+
+    // 1. Dust puffs (#FFC078, unlit/soft toon, castShadows: false)
+    const dustMesh = Mesh.fromGeometry(
+      device,
+      new SphereGeometry({ radius: 0.45, latitudeBands: 7, longitudeBands: 8 }),
+    );
+    const dustMat = materials.getToonMaterial({
+      color: PALETTE.dust,
+      emissive: PALETTE.dust,
+      emissiveIntensity: 0.25,
+    });
+    this.dustVb = new VertexBuffer(device, vbFormat, MAX_DUST, {
+      data: this.dustMatrices.buffer as ArrayBuffer,
+      usage: BUFFER_DYNAMIC,
+    });
+    this.dustMi = new MeshInstance(dustMesh, dustMat);
+    this.dustMi.setInstancing(this.dustVb, true);
+    this.dustMi.instancingCount = 0;
+
+    const dustEntity = new Entity('DustInstancePool');
+    dustEntity.addComponent('render', {
+      meshInstances: [this.dustMi],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    if (dustEntity.render) {
+      dustEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(65, 22, 65));
+    }
+    this.root.addChild(dustEntity);
+
+    // 2. Tumbling dirt chunks (#9E3F18, castShadows: false)
+    const dirtMesh = Mesh.fromGeometry(
+      device,
+      new SphereGeometry({ radius: 0.22, latitudeBands: 4, longitudeBands: 5 }),
+    );
+    const dirtMat = materials.getToonMaterial({
+      color: PALETTE.shadedRock,
+      flatShading: true,
+    });
+    this.dirtVb = new VertexBuffer(device, vbFormat, MAX_DIRT, {
+      data: this.dirtMatrices.buffer as ArrayBuffer,
+      usage: BUFFER_DYNAMIC,
+    });
+    this.dirtMi = new MeshInstance(dirtMesh, dirtMat);
+    this.dirtMi.setInstancing(this.dirtVb, true);
+    this.dirtMi.instancingCount = 0;
+
+    const dirtEntity = new Entity('DirtInstancePool');
+    dirtEntity.addComponent('render', {
+      meshInstances: [this.dirtMi],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    if (dirtEntity.render) {
+      dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(65, 22, 65));
+    }
+    this.root.addChild(dirtEntity);
+  }
+
+  setEcoMode(eco: boolean): void {
+    this.maxActiveDust = eco ? 48 : MAX_DUST;
+    this.maxActiveDirt = eco ? 32 : MAX_DIRT;
+  }
+
+  emitDust(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startScale = 0.5,
+    maxScale = 1.35,
+    life = 0.75,
+  ): void {
+    if (this.dustList.length >= this.maxActiveDust) {
+      this.dustList.shift();
+    }
+    this.dustList.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      age: 0,
+      life,
+      startScale,
+      maxScale,
+    });
+  }
+
+  emitDirtChunk(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    scale = 1.0,
+    life = 1.05,
+  ): void {
+    if (this.dirtList.length >= this.maxActiveDirt) {
+      this.dirtList.shift();
+    }
+    this.dirtList.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      rx: Math.random() * 180,
+      ry: Math.random() * 180,
+      rz: Math.random() * 180,
+      vrx: (Math.random() - 0.5) * 420,
+      vry: (Math.random() - 0.5) * 420,
+      age: 0,
+      life,
+      scale,
+    });
+  }
+
+  step(dt: number, terrain: TerrainField): void {
+    // Update dust puffs
+    for (let i = this.dustList.length - 1; i >= 0; i--) {
+      const p = this.dustList[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.dustList.splice(i, 1);
+        continue;
+      }
+      const drag = Math.exp(-3.0 * dt);
+      p.vx *= drag;
+      p.vz *= drag;
+      p.vy += 0.65 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+    }
+
+    // Update tumbling dirt chunks
+    for (let i = this.dirtList.length - 1; i >= 0; i--) {
+      const c = this.dirtList[i];
+      c.age += dt;
+      if (c.age >= c.life) {
+        this.dirtList.splice(i, 1);
+        continue;
+      }
+      c.vy -= 21 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.z += c.vz * dt;
+      c.rx += c.vrx * dt;
+      c.ry += c.vry * dt;
+
+      const gy = terrain.sampleHeight(c.x, c.z) + 0.14 * c.scale;
+      if (c.y < gy) {
+        c.y = gy;
+        c.vy = Math.abs(c.vy) * 0.25;
+        c.vx *= 0.55;
+        c.vz *= 0.55;
+      }
+    }
+
+    this.flushBuffers();
+  }
+
+  private flushBuffers(): void {
+    const dustCount = this.dustList.length;
+    this.dustMi.instancingCount = dustCount;
+    if (dustCount > 0) {
+      for (let i = 0; i < dustCount; i++) {
+        const p = this.dustList[i];
+        const t = p.age / p.life;
+        // Expand quickly over first 30%, then shrink cleanly to 0
+        const s =
+          t < 0.3
+            ? p.startScale + (p.maxScale - p.startScale) * (t / 0.3)
+            : p.maxScale * (1 - (t - 0.3) / 0.7);
+        this.scratchPos.set(p.x, p.y, p.z);
+        this.scratchQuat.set(0, 0, 0, 1);
+        this.scratchScale.set(s, s * 0.85, s);
+        this.scratchMat.setTRS(this.scratchPos, this.scratchQuat, this.scratchScale);
+        this.dustMatrices.set(this.scratchMat.data, i * 16);
+      }
+      const locked = this.dustVb.lock() as ArrayBuffer;
+      new Float32Array(locked).set(this.dustMatrices.subarray(0, dustCount * 16));
+      this.dustVb.unlock();
+    }
+
+    const dirtCount = this.dirtList.length;
+    this.dirtMi.instancingCount = dirtCount;
+    if (dirtCount > 0) {
+      for (let i = 0; i < dirtCount; i++) {
+        const c = this.dirtList[i];
+        const t = c.age / c.life;
+        const s = c.scale * (t > 0.7 ? (1 - t) / 0.3 : 1);
+        this.scratchPos.set(c.x, c.y, c.z);
+        this.scratchQuat.setFromEulerAngles(c.rx, c.ry, c.rz);
+        this.scratchScale.set(s, s * 0.8, s);
+        this.scratchMat.setTRS(this.scratchPos, this.scratchQuat, this.scratchScale);
+        this.dirtMatrices.set(this.scratchMat.data, i * 16);
+      }
+      const locked = this.dirtVb.lock() as ArrayBuffer;
+      new Float32Array(locked).set(this.dirtMatrices.subarray(0, dirtCount * 16));
+      this.dirtVb.unlock();
+    }
+  }
+
+  destroy(): void {
+    this.dustVb.destroy();
+    this.dirtVb.destroy();
+    this.root.destroy();
+  }
+}

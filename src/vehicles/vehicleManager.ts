@@ -109,13 +109,17 @@ export class VehicleManager {
       | undefined;
     if (player) {
       const sideRad = ((aTf.yaw + 90) * Math.PI) / 180;
-      const px = aTf.position.x + Math.sin(sideRad) * 3.0;
-      const pz = aTf.position.z + Math.cos(sideRad) * 3.0;
+      const px = aTf.position.x + Math.sin(sideRad) * 3.2;
+      const pz = aTf.position.z + Math.cos(sideRad) * 3.2;
       player.placeBeside?.(px, pz, terrain);
       this.switchTo('player');
       return 'Exited to On Foot';
     }
     return null;
+  }
+
+  getAll(): readonly IVehicle[] {
+    return Array.from(this.vehicles.values());
   }
 
   fixedUpdate(

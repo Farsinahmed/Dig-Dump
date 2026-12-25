@@ -17,6 +17,7 @@ import {
 import { PALETTE, hexColor } from './core/palette';
 import { ToonMaterialFactory } from './core/toonMaterial';
 import { CameraController } from './core/cameraController';
+import { ParticlePool } from './core/particlePool';
 import { InputManager, type TouchControlsDom } from './input/inputManager';
 import { DEFAULT_CELL_SIZE, TerrainField, type RaycastHit } from './world/terrain';
 import { CursorRing } from './world/cursorRing';
@@ -24,18 +25,20 @@ import { CollisionWorld } from './world/collisionWorld';
 import { buildDesertEnvironment } from './world/environment';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
+import { Excavator } from './vehicles/excavator';
+import { WheelBatcher } from './vehicles/wheelBatcher';
+import type { VehicleId } from './vehicles/types';
 
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
 const DRAW_CALL_BUDGET = 80;
-const BRUSH_RADIUS = 2.8;
+const EXCAVATOR_BRUSH_RADIUS = 2.2;
+const WORKER_BRUSH_RADIUS = 2.8;
 const WORKER_ACTION_REACH = 8.5;
 
-type TestBrushMode = 'dig' | 'dump';
-
-function buildPhase3Hud(
+function buildPhase4Hud(
   touchDefault: boolean,
-  onSetBrushMode: (mode: TestBrushMode) => void,
+  onSelectVehicle: (id: VehicleId) => void,
   onResetTerrain: () => void,
 ) {
   const root = document.getElementById('hud-root');
@@ -44,22 +47,23 @@ function buildPhase3Hud(
   root.innerHTML = `
     <div class="hud-top">
       <div class="hud-group">
-        <div class="hud-badge">
-          <span>Phase 3</span>
-          <strong id="hud-vehicle-label">On Foot</strong>
+        <button type="button" class="hud-btn" data-veh="excavator">1 Excavator</button>
+        <button type="button" class="hud-btn active" data-veh="player">4 On Foot</button>
+        <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
+          <span id="hud-load-label">Bucket 0%</span>
+          <div class="hud-meter-track"><div class="hud-meter-fill" id="hud-load-fill"></div></div>
         </div>
-        <button type="button" class="hud-btn active" id="btn-mode-dig">E: Dig</button>
-        <button type="button" class="hud-btn" id="btn-mode-dump">E: Dump</button>
-        <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch UI</button>
-        <button type="button" class="hud-btn warn" id="btn-reset">Reset Terrain</button>
+        <div class="hud-badge">Moved <strong id="hud-moved-m3">0.0</strong> m&sup3;</div>
       </div>
-      <div class="hud-badge hud-telemetry" id="draw-telemetry">
-        FPS <strong id="hud-fps">60</strong>
-        <span>|</span>
-        DC <strong id="hud-dc-total">0</strong>
-        <span id="hud-dc-breakdown">(M:0+S:0/${DRAW_CALL_BUDGET})</span>
-        <span>|</span>
-        Pool <strong id="hud-pool-m3">0.0</strong> m&sup3;
+      <div class="hud-group">
+        <div class="hud-badge hud-telemetry" id="draw-telemetry">
+          FPS <strong id="hud-fps">60</strong>
+          <span>|</span>
+          DC <strong id="hud-dc-total">0</strong>
+          <span id="hud-dc-breakdown">(M:0+S:0/${DRAW_CALL_BUDGET})</span>
+        </div>
+        <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch UI</button>
+        <button type="button" class="hud-btn warn" id="btn-reset">Reset</button>
       </div>
     </div>
 
@@ -68,7 +72,7 @@ function buildPhase3Hud(
     <div class="hud-bottom">
       <div class="hud-bottom-bar">
         <div class="hud-hint" id="hud-hint">
-          WASD/Arrows to run &bull; Space jump &bull; E/Tap dig/dump &bull; F board/exit &bull; R unstuck &bull; Right-drag orbit
+          WASD/Joystick move &bull; F board/exit &bull; 1/4/Tab switch &bull; E/Click dig &bull; R unstuck
         </div>
         <div class="hud-speed">
           <span class="hud-speed-value" id="hud-speed-val">0</span>
@@ -91,23 +95,18 @@ function buildPhase3Hud(
     </div>
   `;
 
-  const btnDig = document.getElementById('btn-mode-dig') as HTMLButtonElement;
-  const btnDump = document.getElementById('btn-mode-dump') as HTMLButtonElement;
+  const vehButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-veh]'));
+  for (const btn of vehButtons) {
+    btn.addEventListener('click', () => {
+      onSelectVehicle(btn.dataset.veh as VehicleId);
+    });
+  }
+
   const btnTouch = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
   const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
   const touchLayer = document.getElementById('touch-layer')!;
 
   let touchVisible = touchDefault;
-  btnDig.addEventListener('click', () => {
-    btnDig.classList.add('active');
-    btnDump.classList.remove('active');
-    onSetBrushMode('dig');
-  });
-  btnDump.addEventListener('click', () => {
-    btnDump.classList.add('active');
-    btnDig.classList.remove('active');
-    onSetBrushMode('dump');
-  });
   btnTouch.addEventListener('click', () => {
     touchVisible = !touchVisible;
     touchLayer.classList.toggle('visible', touchVisible);
@@ -129,9 +128,11 @@ function buildPhase3Hud(
   const fpsEl = document.getElementById('hud-fps')!;
   const dcTotalEl = document.getElementById('hud-dc-total')!;
   const dcBreakEl = document.getElementById('hud-dc-breakdown')!;
-  const poolM3El = document.getElementById('hud-pool-m3')!;
+  const movedM3El = document.getElementById('hud-moved-m3')!;
+  const loadWrapEl = document.getElementById('hud-load-wrap')!;
+  const loadLabelEl = document.getElementById('hud-load-label')!;
+  const loadFillEl = document.getElementById('hud-load-fill')!;
   const speedValEl = document.getElementById('hud-speed-val')!;
-  const vehicleLabelEl = document.getElementById('hud-vehicle-label')!;
   const hintEl = document.getElementById('hud-hint')!;
   const toastEl = document.getElementById('hud-toast')!;
   let toastTimer = 0;
@@ -156,19 +157,32 @@ function buildPhase3Hud(
       totalDc: number,
       forwardDc: number,
       shadowDc: number,
-      poolM3: number,
-      vehicleLabel: string,
+      movedM3: number,
+      activeId: VehicleId,
       speedKmh: number,
+      loadPercent: number | null,
+      loadLabel: string | null,
       hint: string,
     ) {
       fpsEl.textContent = String(Math.round(fps));
       dcTotalEl.textContent = String(totalDc);
       dcTotalEl.classList.toggle('budget-warn', totalDc >= DRAW_CALL_BUDGET);
       dcBreakEl.textContent = `(M:${forwardDc}+S:${shadowDc}/${DRAW_CALL_BUDGET})`;
-      poolM3El.textContent = poolM3.toFixed(1);
-      vehicleLabelEl.textContent = vehicleLabel;
+      movedM3El.textContent = movedM3.toFixed(1);
       speedValEl.textContent = String(Math.round(speedKmh));
       hintEl.textContent = hint;
+
+      for (const btn of vehButtons) {
+        btn.classList.toggle('active', btn.dataset.veh === activeId);
+      }
+
+      if (loadPercent !== null && loadLabel) {
+        loadWrapEl.style.display = 'inline-flex';
+        loadLabelEl.textContent = loadLabel;
+        loadFillEl.style.width = `${Math.max(0, Math.min(100, loadPercent))}%`;
+      } else {
+        loadWrapEl.style.display = 'none';
+      }
     },
   };
 }
@@ -215,7 +229,6 @@ async function bootstrap(): Promise<void> {
     vertexColors: true,
   });
 
-  // Terrain cell size locked at 1.5 m (80 x 80 cells, 16 chunks)
   const terrain = new TerrainField({ cellSize: DEFAULT_CELL_SIZE }, device, terrainMat);
   app.root.addChild(terrain.getRootEntity()!);
 
@@ -225,36 +238,52 @@ async function bootstrap(): Promise<void> {
   const env = buildDesertEnvironment(device, app.scene, materials, terrain, collision);
   app.root.addChild(env.root);
 
+  const particles = new ParticlePool(device, materials);
+  app.root.addChild(particles.root);
+
+  const wheelBatcher = new WheelBatcher(device, materials);
+  app.root.addChild(wheelBatcher.entity);
+
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
 
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain);
+  const excavator = new Excavator(device, materials, terrain, particles);
   app.root.addChild(player.entity);
+  app.root.addChild(excavator.entity);
+
+  let dirtMovedM3 = 0;
+  excavator.setTransferHost({
+    tryLoadNearbyTruck: () => 0,
+    isTruckBedInRange: () => false,
+    onDirtMoved: (delta) => {
+      dirtMovedM3 += delta;
+    },
+  });
+
+  vehicleManager.register(excavator, false);
   vehicleManager.register(player, true);
 
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController(cameraEntity);
 
-  let brushMode: TestBrushMode = 'dig';
-  let dirtPoolM3 = 12.0;
-
-  const hud = buildPhase3Hud(
+  const hud = buildPhase4Hud(
     input.isTouchCapable,
-    (mode) => {
-      brushMode = mode;
+    (id) => {
+      vehicleManager.switchTo(id);
     },
     () => {
       terrain.reset();
       collision.resetProps(terrain);
       player.resetUpright(terrain);
-      dirtPoolM3 = 12.0;
-      hud.showToast('Terrain & props reset');
+      excavator.resetUpright(terrain);
+      excavator.setBucketM3(0);
+      dirtMovedM3 = 0;
+      hud.showToast('Terrain & vehicles reset');
     },
   );
   input.attachTouchControls(hud.touchDom);
-
-  // Sync initial camera pose immediately
   cameraCtrl.update(0.016, player.getCameraConfig(), terrain, 0);
 
   window.addEventListener('resize', () => {
@@ -294,8 +323,9 @@ async function bootstrap(): Promise<void> {
         hud.showToast(statusMessage);
       }
 
-      // Raycast cursor onto terrain from mouse or last touch tap
-      const activeTf = vehicleManager.getActive().getTransform();
+      const active = vehicleManager.getActive();
+      const activeTf = active.getTransform();
+
       if (stepInput.hasPointer) {
         const rect = canvas.getBoundingClientRect();
         const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
@@ -305,41 +335,62 @@ async function bootstrap(): Promise<void> {
         rayDir.sub2(rayEnd, rayOrigin).normalize();
         terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
       } else {
-        // Fallback target 2.6 m ahead of worker when using touch buttons without tapping terrain
         const yawRad = (activeTf.yaw * Math.PI) / 180;
-        cursorHit.x = activeTf.position.x + Math.sin(yawRad) * 2.6;
-        cursorHit.z = activeTf.position.z + Math.cos(yawRad) * 2.6;
+        const reachFallback = active.id === 'excavator' ? 5.2 : 2.6;
+        cursorHit.x = activeTf.position.x + Math.sin(yawRad) * reachFallback;
+        cursorHit.z = activeTf.position.z + Math.cos(yawRad) * reachFallback;
         cursorHit.y = terrain.sampleHeight(cursorHit.x, cursorHit.z);
         terrain.sampleNormal(cursorHit.x, cursorHit.z, normalScratch);
         cursorHit.normal.copy(normalScratch);
         cursorHit.hit = true;
       }
 
-      if (cursorHit.hit) {
-        const dist = Math.hypot(cursorHit.x - activeTf.position.x, cursorHit.z - activeTf.position.z);
-        const inReach = dist <= WORKER_ACTION_REACH;
-        cursorRing.updatePose(
-          cursorHit.x,
-          cursorHit.y,
-          cursorHit.z,
-          cursorHit.normal,
-          inReach,
-          BRUSH_RADIUS,
+      if (active.id === 'excavator') {
+        excavator.setTargetPoint(cursorHit.x, cursorHit.y, cursorHit.z, cursorHit.hit);
+        const msg = excavator.handleAction(
+          FIXED_DT,
+          stepInput,
+          terrain,
+          vehicleManager.getProtectedFootprints(),
         );
+        if (msg) hud.showToast(msg);
 
-        // Preserve Phase 2 terrain brush & footprint protection testing via E / tap
-        if (inReach && (stepInput.tapTriggered || stepInput.actionHeld)) {
-          const footprints = vehicleManager.getProtectedFootprints();
-          const rate = stepInput.tapTriggered ? 1.8 : 4.5 * FIXED_DT;
-          if (brushMode === 'dig') {
-            dirtPoolM3 += terrain.digBrush(cursorHit.x, cursorHit.z, BRUSH_RADIUS, rate, footprints);
-          } else {
-            const want = Math.min(rate, dirtPoolM3);
-            if (want > 0.005) {
-              const added = terrain.dumpBrush(cursorHit.x, cursorHit.z, BRUSH_RADIUS, want, footprints);
-              dirtPoolM3 = Math.max(0, dirtPoolM3 - added);
-            }
+        if (cursorHit.hit) {
+          cursorRing.updatePose(
+            cursorHit.x,
+            cursorHit.y,
+            cursorHit.z,
+            cursorHit.normal,
+            excavator.isTargetInReach(),
+            EXCAVATOR_BRUSH_RADIUS,
+          );
+        } else {
+          cursorRing.setVisible(false);
+        }
+      } else if (active.id === 'player') {
+        if (cursorHit.hit) {
+          const dist = Math.hypot(cursorHit.x - activeTf.position.x, cursorHit.z - activeTf.position.z);
+          const inReach = dist <= WORKER_ACTION_REACH;
+          cursorRing.updatePose(
+            cursorHit.x,
+            cursorHit.y,
+            cursorHit.z,
+            cursorHit.normal,
+            inReach,
+            WORKER_BRUSH_RADIUS,
+          );
+          if (inReach && (stepInput.tapTriggered || stepInput.actionHeld)) {
+            const dug = terrain.digBrush(
+              cursorHit.x,
+              cursorHit.z,
+              WORKER_BRUSH_RADIUS,
+              stepInput.tapTriggered ? 1.0 : 2.5 * FIXED_DT,
+              vehicleManager.getProtectedFootprints(),
+            );
+            dirtMovedM3 += dug;
           }
+        } else {
+          cursorRing.setVisible(false);
         }
       } else {
         cursorRing.setVisible(false);
@@ -347,12 +398,14 @@ async function bootstrap(): Promise<void> {
 
       env.updateFlags(simTime);
       collision.step(FIXED_DT, terrain);
+      particles.step(FIXED_DT, terrain);
       accumulator -= FIXED_DT;
     }
 
     const active = vehicleManager.getActive();
     const activeTf = active.getTransform();
     vehicleManager.updateVisuals(rawDt);
+    wheelBatcher.flush();
     cameraCtrl.update(rawDt, active.getCameraConfig(), terrain, activeTf.speedKmh);
     hud.tickToast(rawDt);
 
@@ -368,9 +421,11 @@ async function bootstrap(): Promise<void> {
         dc.total,
         dc.forward,
         dc.shadow,
-        dirtPoolM3,
-        hudState.label,
+        dirtMovedM3,
+        hudState.id,
         hudState.speedKmh,
+        hudState.loadPercent,
+        hudState.loadLabel,
         hudState.hint,
       );
       fpsAccum = 0;
