@@ -848,18 +848,22 @@ export function buildForestEnvironment(
             continue;
           }
 
-          if (proc.clearingFactor > 0.6 || proc.riverDist < proc.riverHalfW + 2.5 || proc.waterfallBlocked) continue;
-          if (Math.abs(wz) < 6 && wx > 35 && wx < 112) continue;
+          if (proc.clearingFactor > 0.6 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
+          if (Math.abs(wz) < 6.5 && wx > 32 && wx < 116) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
+          if (wy <= proc.waterSurfaceY + 0.16) continue;
+          terrain.sampleNormal(wx, wz, tmpNorm);
+          if (tmpNorm.y < 0.85) continue;
+
           const scl = 0.75 + hash2d(cx, cz, 260 + i) * 0.6;
-          tmpPos.set(wx, wy - 0.08, wz);
+          tmpPos.set(wx, wy - 0.14, wz);
           tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 290 + i) * 360, 0);
           tmpScl.set(scl, scl, scl);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
           if (nGrass < MAX_GRASS) grass.matrices.set(tmpMat.data, nGrass++ * 16);
 
-          if (i < 6 && proc.clearingFactor < 0.3 && nBush < MAX_BUSHES) {
+          if (i < 6 && proc.clearingFactor < 0.3 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
             bushes.matrices.set(tmpMat.data, nBush++ * 16);
           }
         }

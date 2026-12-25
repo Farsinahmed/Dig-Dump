@@ -100,10 +100,17 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     expect(t2.sampleHeight(-14, 14)).toBeCloseTo(t1.sampleHeight(-14, 14), 5);
   });
 
-  it('streams chunks seamlessly when travelling across the forest', () => {
+  it('streams chunks seamlessly without seams across the full 2.4 km forest', () => {
     const terrain = new ForestTerrain();
     expect(terrain.updateStreamingCenter(950, -850)).toBe(true);
     const hFar = terrain.sampleHeight(950, -850);
     expect(Number.isFinite(hFar)).toBe(true);
+
+    // Check seam continuity across chunk boundaries after digging right on a 48m chunk border
+    const borderX = -1200 + 24 * 48; // cx = 24 border (x = -48)
+    terrain.digBrush(borderX, -24, 3.0, 2.0);
+    const hLeft = terrain.sampleRawGroundHeight(borderX - 0.001, -24);
+    const hRight = terrain.sampleRawGroundHeight(borderX + 0.001, -24);
+    expect(Math.abs(hLeft - hRight)).toBeLessThan(0.01);
   });
 });

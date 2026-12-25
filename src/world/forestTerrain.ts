@@ -474,7 +474,11 @@ export class ForestTerrain implements TerrainSurface {
   private readonly modifiedChunks = new Map<string, SparseChunkData>();
   private readonly chunkPool: PooledChunkMesh[] = [];
   private readonly rootEntity: Entity | null;
-  private readonly horizonEntity: Entity | null = null;
+  private horizonEntity: Entity | null = null;
+  private horizonMesh: Mesh | null = null;
+  private horizonPos: Float32Array | null = null;
+  private horizonNorm: Float32Array | null = null;
+  private horizonColors: Uint8Array | null = null;
   private readonly device: GraphicsDevice | null;
 
   private streamCenterCx = Math.floor(FOREST_HALF_SIZE / FOREST_CHUNK_WORLD);
@@ -1229,52 +1233,37 @@ export class ForestTerrain implements TerrainSurface {
   }
 
   private buildHorizonSkirt(device: GraphicsDevice, material: StandardMaterial): Entity {
-    const segs = 36;
-    const rings = [115, 220, 480, 900, 1280];
-    const vertCount = segs * rings.length;
+    const PER_EDGE = 12; // Exact perimeter segments per side -> 48 perimeter nodes
+    const PERIM_COUNT = PER_EDGE * 4;
+    const RING_COUNT = 4; // 0 = exact active chunk grid outer seam, 1..3 flare outward to +/-1480m
+    const vertCount = PERIM_COUNT * RING_COUNT;
     const positions = new Float32Array(vertCount * 3);
     const normals = new Float32Array(vertCount * 3);
     const uvs = new Float32Array(vertCount * 2);
     const colors = new Uint8Array(vertCount * 4);
-    const triCount = (rings.length - 1) * segs * 2;
-    const indices = new Uint16Array(triCount * 3);
+    const indices = new Uint16Array((RING_COUNT - 1) * PERIM_COUNT * 6);
 
-    for (let rIdx = 0; rIdx < rings.length; rIdx++) {
-      const rad = rings[rIdx];
-      for (let s = 0; s < segs; s++) {
-        const ang = (s / segs) * Math.PI * 2;
-        const wx = Math.cos(ang) * rad;
-        const wz = Math.sin(ang) * rad;
-        const sample = sampleProceduralForest(wx, wz);
-        const y = rIdx === 0 ? sample.base - 1.2 : Math.max(-12.0, sample.base);
-
-        const idx = rIdx * segs + s;
-        positions[idx * 3] = wx;
-        positions[idx * 3 + 1] = y;
-        positions[idx * 3 + 2] = wz;
-        normals[idx * 3] = 0;
-        normals[idx * 3 + 1] = 1;
-        normals[idx * 3 + 2] = 0;
-        uvs[idx * 2] = wx / 24;
-        uvs[idx * 2 + 1] = wz / 24;
-        lerpColorBytes(COLOR_GRASS_LUSH, COLOR_GRASS_HIGH, clamp(y / 14, 0, 1), colors, idx * 4);
-      }
+    for (let i = 0; i < vertCount; i++) {
+      normals[i * 3 + 1] = 1;
+      uvs[i * 2] = (i % PERIM_COUNT) / PER_EDGE;
+      uvs[i * 2 + 1] = Math.floor(i / PERIM_COUNT) * 3;
     }
 
     let ii = 0;
-    for (let rIdx = 0; rIdx < rings.length - 1; rIdx++) {
-      for (let s = 0; s < segs; s++) {
-        const nextS = (s + 1) % segs;
-        const a = rIdx * segs + s;
-        const b = rIdx * segs + nextS;
-        const c = (rIdx + 1) * segs + s;
-        const d = (rIdx + 1) * segs + nextS;
+    for (let rIdx = 0; rIdx < RING_COUNT - 1; rIdx++) {
+      for (let s = 0; s < PERIM_COUNT; s++) {
+        const nextS = (s + 1) % PERIM_COUNT;
+        const a = rIdx * PERIM_COUNT + s;
+        const b = rIdx * PERIM_COUNT + nextS;
+        const c = (rIdx + 1) * PERIM_COUNT + s;
+        const d = (rIdx + 1) * PERIM_COUNT + nextS;
+        // Clockwise XZ perimeter -> (b-a) x (c-a) = tangent x outward = +Y upward
         indices[ii++] = a;
-        indices[ii++] = c;
-        indices[ii++] = b;
         indices[ii++] = b;
         indices[ii++] = c;
+        indices[ii++] = b;
         indices[ii++] = d;
+        indices[ii++] = c;
       }
     }
 
@@ -1284,7 +1273,12 @@ export class ForestTerrain implements TerrainSurface {
     mesh.setUvs(0, uvs);
     mesh.setColors32(colors);
     mesh.setIndices(indices);
-    mesh.update(PRIMITIVE_TRIANGLES);
+    mesh.update(PRIMITIVE_TRIANGLES, false);
+
+    this.horizonMesh = mesh;
+    this.horizonPos = positions;
+    this.horizonNorm = normals;
+    this.horizonColors = colors;
 
     const ent = new Entity('ForestHorizonSkirt');
     ent.addComponent('render', {
@@ -1293,9 +1287,102 @@ export class ForestTerrain implements TerrainSurface {
       receiveShadows: true,
     });
     if (ent.render) {
-      ent.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1350, 60, 1350));
+      ent.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1600, 90, 1600));
     }
     return ent;
+  }
+
+  /**
+   * Aligns the horizon skirt inner ring to the exact active 5x5 chunk perimeter so
+   * zero skirt triangles ever overlap or poke up above active terrain chunks anywhere
+   * across the 2.4 km x 2.4 km map.
+   */
+  private updateHorizonSkirtGeometry(): void {
+    if (!this.horizonMesh || !this.horizonPos || !this.horizonNorm || !this.horizonColors) return;
+    const minCx = this.streamCenterCx - FOREST_STREAM_RADIUS;
+    const maxCx = this.streamCenterCx + FOREST_STREAM_RADIUS;
+    const minCz = this.streamCenterCz - FOREST_STREAM_RADIUS;
+    const maxCz = this.streamCenterCz + FOREST_STREAM_RADIUS;
+
+    const boxMinX = -this.halfSize + minCx * FOREST_CHUNK_WORLD;
+    const boxMaxX = -this.halfSize + (maxCx + 1) * FOREST_CHUNK_WORLD;
+    const boxMinZ = -this.halfSize + minCz * FOREST_CHUNK_WORLD;
+    const boxMaxZ = -this.halfSize + (maxCz + 1) * FOREST_CHUNK_WORLD;
+    const boxCx = (boxMinX + boxMaxX) * 0.5;
+    const boxCz = (boxMinZ + boxMaxZ) * 0.5;
+
+    const PER_EDGE = 12;
+    const PERIM_COUNT = PER_EDGE * 4;
+    const outDistances = [0, 90, 320, 1400];
+
+    for (let rIdx = 0; rIdx < outDistances.length; rIdx++) {
+      const expand = outDistances[rIdx];
+      const minX = boxMinX - expand;
+      const maxX = boxMaxX + expand;
+      const minZ = boxMinZ - expand;
+      const maxZ = boxMaxZ + expand;
+
+      for (let s = 0; s < PERIM_COUNT; s++) {
+        const edge = Math.floor(s / PER_EDGE);
+        const u = (s % PER_EDGE) / PER_EDGE;
+        let wx: number;
+        let wz: number;
+        // Clockwise walk in (X, Z): North(-Z)->East(+X)->South(+Z)->West(-X)
+        if (edge === 0) {
+          wx = lerp(minX, maxX, u);
+          wz = minZ;
+        } else if (edge === 1) {
+          wx = maxX;
+          wz = lerp(minZ, maxZ, u);
+        } else if (edge === 2) {
+          wx = lerp(maxX, minX, u);
+          wz = maxZ;
+        } else {
+          wx = minX;
+          wz = lerp(maxZ, minZ, u);
+        }
+
+        let wy: number;
+        if (rIdx === 0) {
+          // Exact grid-border height so chunk-to-skirt seam has zero gap & zero spike
+          wy = this.sampleRawGroundHeight(wx, wz);
+        } else {
+          const cxClamped = clamp(wx, -this.halfSize, this.halfSize);
+          const czClamped = clamp(wz, -this.halfSize, this.halfSize);
+          const baseY = sampleProceduralForest(cxClamped, czClamped).base;
+          // Push outer skirt strictly below nearby active river water & avoid floating spikes
+          const radOffset = rIdx === 1 ? -0.45 : rIdx === 2 ? -0.85 : -1.5;
+          wy = Math.max(-14.0, baseY + radOffset);
+        }
+
+        // Prevent horizon skirt chords from ever dipping inside [boxMinX, boxMaxX]
+        if (rIdx > 0) {
+          const dx = wx - boxCx;
+          const dz = wz - boxCz;
+          const dLen = Math.hypot(dx, dz) || 1;
+          if (wx > boxMinX && wx < boxMaxX && wz > boxMinZ && wz < boxMaxZ) {
+            wx = boxCx + (dx / dLen) * 160;
+            wz = boxCz + (dz / dLen) * 160;
+          }
+        }
+
+        const vIdx = rIdx * PERIM_COUNT + s;
+        this.horizonPos[vIdx * 3] = wx;
+        this.horizonPos[vIdx * 3 + 1] = wy;
+        this.horizonPos[vIdx * 3 + 2] = wz;
+
+        const proc = sampleProceduralForest(clamp(wx, -this.halfSize, this.halfSize), clamp(wz, -this.halfSize, this.halfSize));
+        if (proc.riverDist < proc.riverHalfW + 4) {
+          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_GRASS_LUSH, smoothstep(proc.riverHalfW, proc.riverHalfW + 4, proc.riverDist), this.horizonColors, vIdx * 4);
+        } else {
+          lerpColorBytes(COLOR_GRASS_LUSH, COLOR_GRASS_HIGH, clamp(wy / 16, 0, 1), this.horizonColors, vIdx * 4);
+        }
+      }
+    }
+
+    this.horizonMesh.setPositions(this.horizonPos);
+    this.horizonMesh.setColors32(this.horizonColors);
+    this.horizonMesh.update(PRIMITIVE_TRIANGLES, false);
   }
 
   private rebuildVisiblePool(forceAll = false): void {
@@ -1340,6 +1427,7 @@ export class ForestTerrain implements TerrainSurface {
       rebuilt++;
     }
 
+    this.updateHorizonSkirtGeometry();
     this.lastRebuildMs = performance.now() - t0;
     this.lastDirtyChunks = rebuilt;
   }
@@ -1357,6 +1445,7 @@ export class ForestTerrain implements TerrainSurface {
         rebuilt++;
       }
     }
+    this.updateHorizonSkirtGeometry();
     this.lastRebuildMs = performance.now() - t0;
     this.lastDirtyChunks = rebuilt;
   }
@@ -1445,6 +1534,7 @@ export class ForestTerrain implements TerrainSurface {
       slot.mesh.destroy();
     }
     this.chunkPool.length = 0;
+    this.horizonMesh?.destroy();
     this.horizonEntity?.destroy();
     this.rootEntity?.destroy();
   }
