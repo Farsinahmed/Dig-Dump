@@ -1,5 +1,5 @@
 import { Quat, Vec3 } from 'playcanvas';
-import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { WorkerPlayer } from './player';
 import type { BoardingState, ControlInput, IVehicle, VehicleId } from './types';
@@ -150,7 +150,7 @@ export class VehicleManager {
   /**
    * Requests boarding/switching to `id` via walk -> climb-in -> seated (or exit to on-foot).
    */
-  switchTo(id: VehicleId, terrain?: TerrainField, collision?: CollisionWorld): boolean {
+  switchTo(id: VehicleId, terrain?: TerrainSurface, collision?: CollisionWorld): boolean {
     if (!this.vehicles.has(id)) return false;
     if (id === this.activeId && this.boardingState !== 'exiting') return false;
 
@@ -190,7 +190,7 @@ export class VehicleManager {
     return false;
   }
 
-  cycleNext(terrain?: TerrainField, collision?: CollisionWorld): VehicleId {
+  cycleNext(terrain?: TerrainSurface, collision?: CollisionWorld): VehicleId {
     if (this.order.length <= 1) return this.activeId;
     const baseId = this.targetVehicleId ?? this.activeId;
     const idx = this.order.indexOf(baseId);
@@ -202,7 +202,7 @@ export class VehicleManager {
   /**
    * Handles `F`: if on foot, walk to & board nearest vehicle; if in a vehicle, climb out onto clear ground.
    */
-  handleEnterExit(terrain: TerrainField, collision: CollisionWorld): string | null {
+  handleEnterExit(terrain: TerrainSurface, collision: CollisionWorld): string | null {
     if (this.boardingState === 'seated' && this.activeId !== 'player') {
       this.beginExiting(terrain, collision);
       return null;
@@ -235,7 +235,7 @@ export class VehicleManager {
     return null;
   }
 
-  private beginEntering(target: IVehicle, terrain: TerrainField): void {
+  private beginEntering(target: IVehicle, terrain: TerrainSurface): void {
     const player = this.getWorkerPlayer();
     if (!player || !target.getBoardingMountInfo) {
       this.switchImmediate(target.id);
@@ -253,7 +253,7 @@ export class VehicleManager {
     player.setClimbingPose(0);
   }
 
-  private beginExiting(terrain: TerrainField, collision: CollisionWorld): void {
+  private beginExiting(terrain: TerrainSurface, collision: CollisionWorld): void {
     const active = this.getActive();
     const player = this.getWorkerPlayer();
     if (!player || !active.getBoardingMountInfo) {
@@ -283,7 +283,7 @@ export class VehicleManager {
 
   private findClearExitSpot(
     vehicle: IVehicle,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
   ): Vec3 {
     const mount = vehicle.getBoardingMountInfo?.(terrain);
@@ -310,9 +310,10 @@ export class VehicleManager {
       [tf.position.x + rightX * 3.8, tf.position.z + rightZ * 3.8],
     );
 
+    const maxB = terrain.halfSize - 5;
     for (const [rx, rz] of candidates) {
-      const cx = clamp(rx, -55, 55);
-      const cz = clamp(rz, -55, 55);
+      const cx = clamp(rx, -maxB, maxB);
+      const cz = clamp(rz, -maxB, maxB);
       const gy = terrain.sampleHeight(cx, cz);
       terrain.sampleNormal(cx, cz, this.walkNormalScratch);
       if (this.walkNormalScratch.y < 0.56) continue;
@@ -321,15 +322,15 @@ export class VehicleManager {
       }
     }
 
-    const fallbackX = clamp(mount ? mount.entryPos.x : tf.position.x - rightX * 2.6, -54, 54);
-    const fallbackZ = clamp(mount ? mount.entryPos.z : tf.position.z - rightZ * 2.6, -54, 54);
+    const fallbackX = clamp(mount ? mount.entryPos.x : tf.position.x - rightX * 2.6, -maxB, maxB);
+    const fallbackZ = clamp(mount ? mount.entryPos.z : tf.position.z - rightZ * 2.6, -maxB, maxB);
     return new Vec3(fallbackX, terrain.sampleHeight(fallbackX, fallbackZ), fallbackZ);
   }
 
   fixedUpdate(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
   ): { statusMessage: string | null } {
     let statusMessage: string | null = null;
@@ -446,7 +447,7 @@ export class VehicleManager {
     return { statusMessage };
   }
 
-  updateVisuals(dt: number, terrain?: TerrainField): void {
+  updateVisuals(dt: number, terrain?: TerrainSurface): void {
     for (const v of this.vehicles.values()) {
       v.updateVisuals(dt);
     }

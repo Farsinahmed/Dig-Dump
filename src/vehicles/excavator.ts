@@ -12,7 +12,7 @@ import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
-import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type {
   BoardingMountInfo,
@@ -147,7 +147,7 @@ export class Excavator implements IVehicle {
   constructor(
     device: GraphicsDevice,
     materials: ToonMaterialFactory,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     particles: ParticlePool,
     textures?: ProceduralTextureBank,
   ) {
@@ -561,13 +561,14 @@ export class Excavator implements IVehicle {
     return this.cursorInReach;
   }
 
-  getBoardingMountInfo(terrain: TerrainField): BoardingMountInfo {
+  getBoardingMountInfo(terrain: TerrainSurface): BoardingMountInfo {
     this.syncTransforms();
     const cabWorldYawRad = ((this.yawDeg + this.cabLocalYawDeg) * Math.PI) / 180;
     const rightX = Math.cos(cabWorldYawRad);
     const rightZ = -Math.sin(cabWorldYawRad);
-    const ex = clamp(this.pos.x - rightX * 2.35, -54, 54);
-    const ez = clamp(this.pos.z - rightZ * 2.35, -54, 54);
+    const b = terrain.halfSize - 6;
+    const ex = clamp(this.pos.x - rightX * 2.35, -b, b);
+    const ez = clamp(this.pos.z - rightZ * 2.35, -b, b);
     this.mountEntryScratch.set(ex, terrain.sampleHeight(ex, ez), ez);
     this.mountSeatScratch.copy(this.seatAnchor.getPosition());
     return {
@@ -680,9 +681,10 @@ export class Excavator implements IVehicle {
     this.cyclePhase = 'idleAim';
   }
 
-  resetUpright(terrain: TerrainField): void {
-    this.pos.x = clamp(this.pos.x, -53, 53);
-    this.pos.z = clamp(this.pos.z, -53, 53);
+  resetUpright(terrain: TerrainSurface): void {
+    const b = terrain.halfSize - 7;
+    this.pos.x = clamp(this.pos.x, -b, b);
+    this.pos.z = clamp(this.pos.z, -b, b);
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
     this.pitchDeg = 0;
     this.rollDeg = 0;
@@ -699,7 +701,7 @@ export class Excavator implements IVehicle {
   fixedUpdate(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
@@ -788,7 +790,7 @@ export class Excavator implements IVehicle {
   handleAction(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     protectedFootprints: readonly ProtectedFootprint[],
   ): string | null {
     if (!this.isActive) return null;
@@ -1029,7 +1031,7 @@ export class Excavator implements IVehicle {
     );
   }
 
-  private updateTrackTilt(terrain: TerrainField, alpha: number): void {
+  private updateTrackTilt(terrain: TerrainSurface, alpha: number): void {
     const yawRad = (this.yawDeg * Math.PI) / 180;
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);

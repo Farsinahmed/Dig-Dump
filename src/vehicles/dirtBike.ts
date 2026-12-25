@@ -13,7 +13,7 @@ import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
-import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { WheelBatcher } from './wheelBatcher';
 import {
@@ -100,7 +100,7 @@ export class DirtBike implements IVehicle {
   constructor(
     device: GraphicsDevice,
     materials: ToonMaterialFactory,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     particles: ParticlePool,
     wheelBatcher: WheelBatcher,
     bikeStandPos: Vec3,
@@ -287,12 +287,13 @@ export class DirtBike implements IVehicle {
     };
   }
 
-  getBoardingMountInfo(terrain: TerrainField): BoardingMountInfo {
+  getBoardingMountInfo(terrain: TerrainSurface): BoardingMountInfo {
     const yawRad = (this.yawDeg * Math.PI) / 180;
     const rightX = Math.cos(yawRad);
     const rightZ = -Math.sin(yawRad);
-    const ex = clamp(this.pos.x - rightX * 1.18, -54, 54);
-    const ez = clamp(this.pos.z - rightZ * 1.18, -54, 54);
+    const b = terrain.halfSize - 6;
+    const ex = clamp(this.pos.x - rightX * 1.18, -b, b);
+    const ez = clamp(this.pos.z - rightZ * 1.18, -b, b);
     this.mountEntryScratch.set(ex, terrain.sampleHeight(ex, ez), ez);
     this.mountSeatScratch.copy(this.seatAnchor.getPosition());
     return {
@@ -342,9 +343,10 @@ export class DirtBike implements IVehicle {
     this.wheelieDeg = 0;
   }
 
-  resetUpright(terrain: TerrainField): void {
-    this.pos.x = clamp(this.pos.x, -53, 53);
-    this.pos.z = clamp(this.pos.z, -53, 53);
+  resetUpright(terrain: TerrainSurface): void {
+    const b = terrain.halfSize - 7;
+    this.pos.x = clamp(this.pos.x, -b, b);
+    this.pos.z = clamp(this.pos.z, -b, b);
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.12;
     this.speed = 0;
     this.verticalVel = 0;
@@ -362,7 +364,7 @@ export class DirtBike implements IVehicle {
   fixedUpdate(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {

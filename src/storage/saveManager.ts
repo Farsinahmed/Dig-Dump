@@ -2,7 +2,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { MissionProgressSnapshot } from '../world/missions';
-import type { CellResolution } from '../world/terrain';
+import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { QualityPreset } from '../ui/hud';
 
 export const SAVE_DB_NAME = 'desert-excavation-sandbox';
@@ -16,8 +16,9 @@ export interface SaveStateV1 {
   savedAt: number;
   terrain: {
     cellSize: CellResolution;
-    baseChunks: Float32Array[];
-    looseChunks: Float32Array[];
+    baseChunks?: Float32Array[];
+    looseChunks?: Float32Array[];
+    modifiedChunks?: ModifiedTerrainChunkRecord[];
   };
   activeVehicle: VehicleId;
   vehicles: Partial<Record<VehicleId, VehicleSaveData>>;
@@ -52,31 +53,51 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     return null;
   }
 
-  // Validate terrain chunk arrays
+  // Validate terrain chunk arrays (supports legacy 120m chunks OR 2.4km sparse modified chunks)
   const terrainRaw = obj.terrain as Record<string, unknown> | undefined;
   if (!terrainRaw || typeof terrainRaw !== 'object') return null;
-  const cellSize = terrainRaw.cellSize === 1.5 || terrainRaw.cellSize === 1.0 ? terrainRaw.cellSize : null;
+  const cellSize =
+    terrainRaw.cellSize === 1.5 || terrainRaw.cellSize === 1.0 || terrainRaw.cellSize === 2.0
+      ? (terrainRaw.cellSize as CellResolution)
+      : null;
   if (!cellSize) return null;
-
-  const rawBase = terrainRaw.baseChunks;
-  const rawLoose = terrainRaw.looseChunks;
-  if (!Array.isArray(rawBase) || !Array.isArray(rawLoose) || rawBase.length !== rawLoose.length) {
-    return null;
-  }
 
   const baseChunks: Float32Array[] = [];
   const looseChunks: Float32Array[] = [];
-  for (let i = 0; i < rawBase.length; i++) {
-    const b = toFloat32Array(rawBase[i]);
-    const l = toFloat32Array(rawLoose[i]);
-    if (!b || !l || b.length !== l.length) return null;
-    for (let j = 0; j < b.length; j++) {
-      if (!Number.isFinite(b[j]) || !Number.isFinite(l[j]) || l[j] < 0) {
-        return null;
+  const modifiedChunks: ModifiedTerrainChunkRecord[] = [];
+
+  if (Array.isArray(terrainRaw.modifiedChunks)) {
+    for (const rawRec of terrainRaw.modifiedChunks) {
+      if (!rawRec || typeof rawRec !== 'object') return null;
+      const r = rawRec as Record<string, unknown>;
+      if (typeof r.cx !== 'number' || typeof r.cz !== 'number') return null;
+      const b = toFloat32Array(r.base);
+      const l = toFloat32Array(r.loose);
+      if (!b || !l || b.length !== l.length) return null;
+      for (let j = 0; j < b.length; j++) {
+        if (!Number.isFinite(b[j]) || !Number.isFinite(l[j]) || l[j] < 0) return null;
       }
+      modifiedChunks.push({ cx: r.cx, cz: r.cz, base: b, loose: l });
     }
-    baseChunks.push(b);
-    looseChunks.push(l);
+  } else {
+    const rawBase = terrainRaw.baseChunks;
+    const rawLoose = terrainRaw.looseChunks;
+    if (!Array.isArray(rawBase) || !Array.isArray(rawLoose) || rawBase.length !== rawLoose.length) {
+      return null;
+    }
+
+    for (let i = 0; i < rawBase.length; i++) {
+      const b = toFloat32Array(rawBase[i]);
+      const l = toFloat32Array(rawLoose[i]);
+      if (!b || !l || b.length !== l.length) return null;
+      for (let j = 0; j < b.length; j++) {
+        if (!Number.isFinite(b[j]) || !Number.isFinite(l[j]) || l[j] < 0) {
+          return null;
+        }
+      }
+      baseChunks.push(b);
+      looseChunks.push(l);
+    }
   }
 
   const validVehIds: VehicleId[] = ['excavator', 'dumpTruck', 'dirtBike', 'player'];
@@ -126,8 +147,8 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
     terrain: {
       cellSize,
-      baseChunks,
-      looseChunks,
+      ...(baseChunks.length > 0 ? { baseChunks, looseChunks } : {}),
+      ...(Array.isArray(terrainRaw.modifiedChunks) ? { modifiedChunks } : {}),
     },
     activeVehicle,
     vehicles: vehiclesRaw,

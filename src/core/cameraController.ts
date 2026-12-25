@@ -1,5 +1,5 @@
 import { Entity, Vec3 } from 'playcanvas';
-import type { TerrainField } from '../world/terrain';
+import type { TerrainSurface } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { CameraTargetConfig } from '../vehicles/types';
 
@@ -101,7 +101,7 @@ export class CameraController {
   update(
     dt: number,
     config: CameraTargetConfig,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     speedKmh: number,
     collision?: CollisionWorld,
     dynamicColliders?: readonly DynamicVehicleCollider[],
@@ -237,8 +237,9 @@ export class CameraController {
     const focusY = this.smoothedTarget.y + config.height * 0.55;
     const focusZ = this.smoothedTarget.z;
 
-    const rawCamX = clamp(focusX + Math.sin(yawRad) * horiz, -57.5, 57.5);
-    const rawCamZ = clamp(focusZ + Math.cos(yawRad) * horiz, -57.5, 57.5);
+    const maxBound = terrain.halfSize - 2.5;
+    const rawCamX = clamp(focusX + Math.sin(yawRad) * horiz, -maxBound, maxBound);
+    const rawCamZ = clamp(focusZ + Math.cos(yawRad) * horiz, -maxBound, maxBound);
     const rawCamY = this.smoothedTarget.y + config.height + Math.sin(pitchRad) * this.currentDist;
 
     // Prevent camera from clipping through terrain ridges, canyon walls/trees, or other vehicles

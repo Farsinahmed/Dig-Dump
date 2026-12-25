@@ -93,7 +93,7 @@ export class WheelBatcher {
       receiveShadows: true,
     });
     if (this.entity.render) {
-      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 3, 0), new Vec3(65, 22, 65));
+      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
     }
   }
 

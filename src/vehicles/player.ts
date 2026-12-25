@@ -10,7 +10,7 @@ import {
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
-import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type {
   CameraTargetConfig,
@@ -79,7 +79,7 @@ export class WorkerPlayer implements IVehicle {
   private readonly camTarget = new Vec3();
   private readonly rotScratch = new Quat();
 
-  constructor(device: GraphicsDevice, materials: ToonMaterialFactory, terrain: TerrainField) {
+  constructor(device: GraphicsDevice, materials: ToonMaterialFactory, terrain: TerrainSurface) {
     this.entity = new Entity('WorkerPlayer');
     this.hipPivot = new Entity('WorkerHip');
     this.torsoPivot = new Entity('WorkerTorso');
@@ -287,9 +287,10 @@ export class WorkerPlayer implements IVehicle {
     this.speedKmh = 0;
   }
 
-  placeAt(x: number, z: number, yawDeg: number, terrain: TerrainField): void {
-    const cx = clamp(x, -56, 56);
-    const cz = clamp(z, -56, 56);
+  placeAt(x: number, z: number, yawDeg: number, terrain: TerrainSurface): void {
+    const b = terrain.halfSize - 4;
+    const cx = clamp(x, -b, b);
+    const cz = clamp(z, -b, b);
     this.pos.set(cx, terrain.sampleHeight(cx, cz), cz);
     this.yawDeg = yawDeg;
     this.vel.set(0, 0, 0);
@@ -301,9 +302,10 @@ export class WorkerPlayer implements IVehicle {
     this.entity.setEulerAngles(0, this.yawDeg, 0);
   }
 
-  resetUpright(terrain: TerrainField): void {
-    this.pos.x = clamp(this.pos.x, -54, 54);
-    this.pos.z = clamp(this.pos.z, -54, 54);
+  resetUpright(terrain: TerrainSurface): void {
+    const b = terrain.halfSize - 6;
+    this.pos.x = clamp(this.pos.x, -b, b);
+    this.pos.z = clamp(this.pos.z, -b, b);
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.15;
     this.vel.set(0, 0, 0);
     this.grounded = true;
@@ -319,7 +321,7 @@ export class WorkerPlayer implements IVehicle {
     targetX: number,
     targetZ: number,
     dt: number,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): boolean {
@@ -376,7 +378,7 @@ export class WorkerPlayer implements IVehicle {
   fixedUpdate(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {

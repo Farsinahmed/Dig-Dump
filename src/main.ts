@@ -23,11 +23,14 @@ import { CameraController } from './core/cameraController';
 import { ParticlePool } from './core/particlePool';
 import { ProceduralAudio } from './core/audio';
 import { InputManager } from './input/inputManager';
-import { DEFAULT_CELL_SIZE, TerrainField, type RaycastHit } from './world/terrain';
+import { DEFAULT_CELL_SIZE } from './world/terrain';
+import { ForestTerrain } from './world/forestTerrain';
+import type { RaycastHit } from './world/terrainTypes';
 import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
-import { buildDesertEnvironment } from './world/environment';
-import { MISSION_3_PAR_SEC, MissionManager } from './world/missions';
+import { buildForestEnvironment } from './world/forestEnvironment';
+import { TrailBatcher } from './world/trailBatcher';
+import { MissionManager } from './world/missions';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
@@ -123,17 +126,20 @@ async function bootstrap(): Promise<void> {
     keyTag: 'terrain-anti-tile',
   });
 
-  const terrain = new TerrainField({ cellSize: DEFAULT_CELL_SIZE }, device, terrainMat);
+  const terrain = new ForestTerrain(device, terrainMat);
   app.root.addChild(terrain.getRootEntity()!);
 
-  const collision = new CollisionWorld(56.5, device, materials);
+  const collision = new CollisionWorld(terrain.halfSize - 6, device, materials, true);
   app.root.addChild(collision.getRootEntity()!);
 
-  const env = buildDesertEnvironment(device, app.scene, materials, terrain, collision, textures);
+  const env = buildForestEnvironment(device, app.scene, materials, terrain, collision, textures);
   app.root.addChild(env.root);
 
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
+
+  const trails = new TrailBatcher(device, materials);
+  app.root.addChild(trails.entity);
 
   const wheelBatcher = new WheelBatcher(device, materials, textures);
   app.root.addChild(wheelBatcher.entity);
@@ -141,18 +147,19 @@ async function bootstrap(): Promise<void> {
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
 
-  const missions = new MissionManager(env.zones.trialCheckpoints.length);
+  const missions = new MissionManager(1);
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
   const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
+  const bikeClearingSpot = new Vec3(-18, 0, -14);
   const dirtBike = new DirtBike(
     device,
     materials,
     terrain,
     particles,
     wheelBatcher,
-    env.zones.bikeStandPos,
+    bikeClearingSpot,
     textures,
   );
   app.root.addChild(player.entity);
@@ -224,22 +231,11 @@ async function bootstrap(): Promise<void> {
   });
 
   dumpTruck.setDeliveryHost({
-    isInsideDropOffZone: (x, z) => {
-      const dc = env.zones.dropOffCenter;
-      const hs = env.zones.dropOffHalfSize;
-      return Math.abs(x - dc.x) <= hs && Math.abs(z - dc.z) <= hs;
-    },
-    onTruckDumped: (dumpedM3, insideDropOff) => {
+    isInsideDropOffZone: () => false,
+    onTruckDumped: (dumpedM3) => {
       dirtMovedM3 += dumpedM3;
       audio.playDumpRattle();
       saveManager.markDirty();
-      if (insideDropOff) {
-        const res = missions.recordDelivery(dumpedM3);
-        if (res.completedMission2) {
-          audio.playMissionChime();
-          hud.showToast('Mission 2 Complete: Drop-Off Delivered!');
-        }
-      }
     },
   });
 
@@ -251,9 +247,8 @@ async function bootstrap(): Promise<void> {
   // Restore saved state from IndexedDB if present and valid
   const saved = await saveManager.load();
   if (saved) {
-    if (saved.terrain.cellSize === terrain.cellSize) {
-      terrain.importChunks(saved.terrain.baseChunks, saved.terrain.looseChunks);
-      env.repositionProps(terrain);
+    if (saved.terrain.cellSize === terrain.cellSize && saved.terrain.modifiedChunks) {
+      terrain.importModifiedChunks(saved.terrain.modifiedChunks);
     }
     for (const v of vehicleManager.getAll()) {
       const vData = saved.vehicles[v.id];
@@ -261,6 +256,8 @@ async function bootstrap(): Promise<void> {
     }
     vehicleManager.switchImmediate(saved.activeVehicle);
     vehicleManager.updateVisuals(0, terrain);
+    const startPos = vehicleManager.getActive().getTransform().position;
+    env.update(0, startPos.x, startPos.z);
     missions.restore(saved.missions);
     dirtMovedM3 = saved.dirtMovedM3;
     Object.assign(inventory, saved.inventory);
@@ -275,7 +272,7 @@ async function bootstrap(): Promise<void> {
   const cameraCtrl = new CameraController(cameraEntity);
 
   const buildSaveSnapshot = (): SaveStateV1 => {
-    const { baseChunks, looseChunks } = terrain.exportChunks();
+    const modifiedChunks = terrain.exportModifiedChunks();
     const vehicles: Partial<Record<VehicleId, VehicleSaveData>> = {};
     for (const v of vehicleManager.getAll()) {
       vehicles[v.id] = v.serialize();
@@ -284,9 +281,8 @@ async function bootstrap(): Promise<void> {
       schemaVersion: 1,
       savedAt: Date.now(),
       terrain: {
-        cellSize: terrain.cellSize,
-        baseChunks,
-        looseChunks,
+        cellSize: DEFAULT_CELL_SIZE === 1.5 ? terrain.cellSize : 2.0,
+        modifiedChunks,
       },
       activeVehicle: vehicleManager.getActiveId(),
       vehicles,
@@ -330,8 +326,8 @@ async function bootstrap(): Promise<void> {
     },
     onConfirmResetTerrain: () => {
       terrain.reset();
+      trails.clear();
       collision.resetProps(terrain);
-      env.repositionProps(terrain);
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       dumpTruck.resetUpright(terrain);
@@ -342,8 +338,8 @@ async function bootstrap(): Promise<void> {
     },
     onConfirmNewGame: () => {
       terrain.reset();
+      trails.clear();
       collision.resetProps(terrain);
-      env.repositionProps(terrain);
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       excavator.setBucketM3(0);
@@ -352,11 +348,11 @@ async function bootstrap(): Promise<void> {
       dirtBike.resetUpright(terrain);
       dirtBike.setVariant('scrambler');
       missions.resetAll();
-      env.setActiveCheckpoint(0);
       dirtMovedM3 = 0;
       vehicleManager.switchImmediate('player');
+      env.update(0, 0, 0);
       void saveManager.clear();
-      hud.showToast('Started new sandbox');
+      hud.showToast('Started new forest sandbox');
     },
   });
 
@@ -371,7 +367,9 @@ async function bootstrap(): Promise<void> {
 
   const unlockFirstGesture = () => {
     audio.unlock();
-    audio.setRiverPosition(env.zones.waterCenter.x, env.zones.waterCenter.y, env.zones.waterCenter.z);
+    const pos = vehicleManager.getActive().getTransform().position;
+    const riverPt = env.getNearestRiverPoint(pos.x, pos.z);
+    audio.setRiverPosition(riverPt.x, riverPt.y, riverPt.z);
   };
   window.addEventListener('pointerdown', unlockFirstGesture, { passive: true });
   window.addEventListener('keydown', unlockFirstGesture, { passive: true });
@@ -416,6 +414,7 @@ async function bootstrap(): Promise<void> {
   let prevWaterDepth = 0;
   let waterSplashTimer = 0;
   let prevStepSpeedMs = 0;
+  const lastTrailPos = vehicleManager.getActive().getTransform().position.clone();
 
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
@@ -516,31 +515,29 @@ async function bootstrap(): Promise<void> {
         cursorRing.setVisible(false);
       }
 
-      if (active.id === 'dirtBike') {
-        const snap = missions.getSnapshot();
-        const targetCpIdx = snap.trialActive ? snap.trialCheckpointsHit : 0;
-        const cp = env.zones.trialCheckpoints[targetCpIdx];
-        if (cp && Math.hypot(activeTf.position.x - cp.x, activeTf.position.z - cp.z) <= 3.8) {
-          const res = missions.advanceTrialCheckpoint(targetCpIdx);
-          if (res.started) {
-            hud.showToast(`Time Trial Started! Hit all ${snap.trialTotalCheckpoints} flags!`);
-          } else if (res.finished) {
-            saveManager.markDirty();
-            if (res.beatPar) audio.playMissionChime();
-            hud.showToast(
-              res.beatPar
-                ? `Mission 3 Complete! ${res.finishTimeSec.toFixed(1)}s`
-                : `Trial Finished in ${res.finishTimeSec.toFixed(1)}s (Par < ${MISSION_3_PAR_SEC}s)`,
-            );
-          }
-        }
+      // Stream terrain chunks, river water & forest props around active vehicle + stamp tyre trails
+      env.update(simTime, activeTf.position.x, activeTf.position.z);
+
+      const movedTrailDist = Math.hypot(
+        activeTf.position.x - lastTrailPos.x,
+        activeTf.position.z - lastTrailPos.z,
+      );
+      if (movedTrailDist > 1.25 && active.id !== 'player') {
+        lastTrailPos.copy(activeTf.position);
+        const w = active.id === 'excavator' ? 2.1 : active.id === 'dumpTruck' ? 2.2 : 0.42;
+        trails.stamp(
+          activeTf.position.x,
+          activeTf.position.z,
+          activeTf.yaw,
+          w,
+          1.35,
+          terrain,
+          terrain.sampleWaterDepth(activeTf.position.x, activeTf.position.z) > 0.02,
+        );
       }
 
-      const nextSnap = missions.getSnapshot();
-      env.setActiveCheckpoint(nextSnap.trialActive ? nextSnap.trialCheckpointsHit : 0);
-
-      // Sample shallow water crossing drag, splashes, footsteps & hard collision impacts
-      const wDepth = env.zones.sampleWaterDepth(activeTf.position.x, activeTf.position.z);
+      // Sample river/ford water crossing drag, splashes, footsteps & hard collision impacts
+      const wDepth = terrain.sampleWaterDepth(activeTf.position.x, activeTf.position.z);
       if (active.id === 'excavator') excavator.setWaterDepth(wDepth);
       if (active.id === 'dumpTruck') dumpTruck.setWaterDepth(wDepth);
       if (active.id === 'dirtBike') dirtBike.setWaterDepth(wDepth);
@@ -568,7 +565,7 @@ async function bootstrap(): Promise<void> {
       prevStepSpeedMs = curSpeedMs;
 
       missions.step(FIXED_DT);
-      env.updateFlags(simTime);
+      trails.stepAndFlush(FIXED_DT);
       collision.step(FIXED_DT, terrain);
       particles.step(FIXED_DT, terrain);
 
@@ -595,7 +592,8 @@ async function bootstrap(): Promise<void> {
       vehicleManager.getOtherDynamicColliders(active.id),
       active.id,
     );
-    audio.setRiverPosition(env.zones.waterCenter.x, env.zones.waterCenter.y, env.zones.waterCenter.z);
+    const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
+    audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
     audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);
 
     const exAudio = excavator.getAudioState();

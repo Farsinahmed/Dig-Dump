@@ -15,7 +15,7 @@ import {
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
-import type { TerrainField, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrain';
+import type { TerrainSurface, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrainTypes';
 
 export interface StaticCircleObstacle extends CircleFootprint {
   id: string;
@@ -91,6 +91,7 @@ function overlapsY(
 export class CollisionWorld {
   readonly basinLimit: number;
   private readonly staticObstacles: StaticObstacle[] = [];
+  private streamedObstacles: readonly StaticObstacle[] = [];
   private readonly knockProps: KnockOverProp[] = [];
   private readonly cones: KnockOverProp[] = [];
   private readonly barrels: KnockOverProp[] = [];
@@ -114,11 +115,12 @@ export class CollisionWorld {
     basinLimit = 56.5,
     device: GraphicsDevice | null = null,
     materials: ToonMaterialFactory | null = null,
+    skipDefaultProps = false,
   ) {
     this.basinLimit = basinLimit;
     this.rootEntity = device ? new Entity('KnockOverPropsRoot') : null;
 
-    if (device && materials) {
+    if (device && materials && !skipDefaultProps) {
       this.setupDefaultProps();
       this.initInstancedRendering(device, materials);
     }
@@ -132,7 +134,16 @@ export class CollisionWorld {
     this.staticObstacles.push(obstacle);
   }
 
-  addKnockOverProp(kind: KnockOverKind, x: number, z: number, terrain?: TerrainField): void {
+  setStreamedObstacles(obstacles: readonly StaticObstacle[]): void {
+    this.streamedObstacles = obstacles;
+  }
+
+  getDebugStaticObstacles(): readonly StaticObstacle[] {
+    if (this.streamedObstacles.length === 0) return this.staticObstacles;
+    return [...this.staticObstacles, ...this.streamedObstacles];
+  }
+
+  addKnockOverProp(kind: KnockOverKind, x: number, z: number, terrain?: TerrainSurface): void {
     const prop: KnockOverProp = {
       kind,
       x,
@@ -155,7 +166,7 @@ export class CollisionWorld {
     else this.barrels.push(prop);
   }
 
-  resetProps(terrain: TerrainField): void {
+  resetProps(terrain: TerrainSurface): void {
     for (const p of this.knockProps) {
       p.x = p.homeX;
       p.z = p.homeZ;
@@ -270,11 +281,13 @@ export class CollisionWorld {
     if (x < -maxCoord || x > maxCoord || z < -maxCoord || z > maxCoord) {
       return false;
     }
-    for (let i = 0; i < this.staticObstacles.length; i++) {
-      const obs = this.staticObstacles[i];
-      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
-      if (this.pushOutFromFootprint(x, z, radius, obs).hit) {
-        return false;
+    for (const list of [this.staticObstacles, this.streamedObstacles]) {
+      for (let i = 0; i < list.length; i++) {
+        const obs = list[i];
+        if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+        if (this.pushOutFromFootprint(x, z, radius, obs).hit) {
+          return false;
+        }
       }
     }
     for (let i = 0; i < dynamicColliders.length; i++) {
@@ -332,17 +345,19 @@ export class CollisionWorld {
       hitTag = 'wall';
     }
 
-    for (let i = 0; i < this.staticObstacles.length; i++) {
-      const obs = this.staticObstacles[i];
-      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
-      const res = this.pushOutFromFootprint(rx, rz, radius, obs);
-      if (res.hit) {
-        rx = res.x;
-        rz = res.z;
-        collided = true;
-        nxOut = res.nx;
-        nzOut = res.nz;
-        hitTag = obs.id;
+    for (const list of [this.staticObstacles, this.streamedObstacles]) {
+      for (let i = 0; i < list.length; i++) {
+        const obs = list[i];
+        if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+        const res = this.pushOutFromFootprint(rx, rz, radius, obs);
+        if (res.hit) {
+          rx = res.x;
+          rz = res.z;
+          collided = true;
+          nxOut = res.nx;
+          nzOut = res.nz;
+          hitTag = obs.id;
+        }
       }
     }
 
@@ -543,7 +558,7 @@ export class CollisionWorld {
     }
   }
 
-  step(dt: number, terrain: TerrainField): void {
+  step(dt: number, terrain: TerrainSurface): void {
     let anyActive = false;
 
     for (let i = 0; i < this.knockProps.length; i++) {
@@ -555,13 +570,15 @@ export class CollisionWorld {
         p.x = clamp(p.x + p.vx * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
         p.z = clamp(p.z + p.vz * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
 
-        for (let o = 0; o < this.staticObstacles.length; o++) {
-          const res = this.pushOutFromFootprint(p.x, p.z, p.radius, this.staticObstacles[o]);
-          if (res.hit) {
-            p.x = res.x;
-            p.z = res.z;
-            p.vx *= -0.35;
-            p.vz *= -0.35;
+        for (const list of [this.staticObstacles, this.streamedObstacles]) {
+          for (let o = 0; o < list.length; o++) {
+            const res = this.pushOutFromFootprint(p.x, p.z, p.radius, list[o]);
+            if (res.hit) {
+              p.x = res.x;
+              p.z = res.z;
+              p.vx *= -0.35;
+              p.vz *= -0.35;
+            }
           }
         }
 
@@ -595,7 +612,7 @@ export class CollisionWorld {
     }
   }
 
-  syncInstanceBuffers(terrain?: TerrainField): void {
+  syncInstanceBuffers(terrain?: TerrainSurface): void {
     if (terrain) {
       for (const p of this.knockProps) {
         p.y = terrain.sampleHeight(p.x, p.z);
@@ -728,7 +745,7 @@ export class CollisionWorld {
     endX: number,
     endY: number,
     endZ: number,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     dynamicColliders: readonly DynamicVehicleCollider[] = [],
     selfId?: string,
   ): number {
@@ -749,20 +766,23 @@ export class CollisionWorld {
         break;
       }
 
-      // Static obstacles (canyon pillars, boulders, trees, barriers)
+      // Static & streamed obstacles (bridge rails, trees, boulders, logs)
       let hit = false;
-      for (const obs of this.staticObstacles) {
-        const minY = obs.minY ?? -2;
-        const maxY =
-          obs.maxY ??
-          (terrain.sampleHeight(obs.x, obs.z) +
-            (obs.kind === 'circle' ? Math.max(2.0, obs.radius * 2.5) : 1.4));
-        if (py + 0.3 < minY || py - 0.3 > maxY) continue;
+      for (const list of [this.staticObstacles, this.streamedObstacles]) {
+        for (const obs of list) {
+          const minY = obs.minY ?? -2;
+          const maxY =
+            obs.maxY ??
+            (terrain.sampleHeight(obs.x, obs.z) +
+              (obs.kind === 'circle' ? Math.max(2.0, obs.radius * 2.5) : 1.4));
+          if (py + 0.3 < minY || py - 0.3 > maxY) continue;
 
-        if (this.pushOutFromFootprint(px, pz, camRadius, obs).hit) {
-          hit = true;
-          break;
+          if (this.pushOutFromFootprint(px, pz, camRadius, obs).hit) {
+            hit = true;
+            break;
+          }
         }
+        if (hit) break;
       }
 
       // Other vehicles (plus excavator boom/stick/bucket & truck bed)

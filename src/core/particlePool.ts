@@ -14,7 +14,7 @@ import {
 } from 'playcanvas';
 import { PALETTE } from './palette';
 import { ToonMaterialFactory } from './toonMaterial';
-import type { TerrainField } from '../world/terrain';
+import type { TerrainSurface } from '../world/terrainTypes';
 
 interface DustParticle {
   x: number;
@@ -103,7 +103,7 @@ export class ParticlePool {
       receiveShadows: false,
     });
     if (dustEntity.render) {
-      dustEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(65, 22, 65));
+      dustEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
     }
     this.root.addChild(dustEntity);
 
@@ -131,7 +131,7 @@ export class ParticlePool {
       receiveShadows: true,
     });
     if (dirtEntity.render) {
-      dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(65, 22, 65));
+      dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
     }
     this.root.addChild(dirtEntity);
   }
@@ -200,7 +200,7 @@ export class ParticlePool {
     });
   }
 
-  step(dt: number, terrain: TerrainField): void {
+  step(dt: number, terrain: TerrainSurface): void {
     // Update dust puffs
     for (let i = this.dustList.length - 1; i >= 0; i--) {
       const p = this.dustList[i];

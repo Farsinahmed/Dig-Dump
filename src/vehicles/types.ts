@@ -1,5 +1,5 @@
 import type { Entity, Vec3 } from 'playcanvas';
-import type { TerrainField, ProtectedFootprint } from '../world/terrain';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 
 export type VehicleId = 'excavator' | 'dumpTruck' | 'dirtBike' | 'player';
@@ -114,14 +114,14 @@ export interface IVehicle {
   readonly label: string;
   getCollider(): ProtectedFootprint;
   getDynamicColliders(): readonly DynamicVehicleCollider[];
-  getBoardingMountInfo?(terrain: TerrainField): BoardingMountInfo;
+  getBoardingMountInfo?(terrain: TerrainSurface): BoardingMountInfo;
   enter(): void;
   exit(): void;
-  resetUpright(terrain: TerrainField): void;
+  resetUpright(terrain: TerrainSurface): void;
   fixedUpdate(
     dt: number,
     input: ControlInput,
-    terrain: TerrainField,
+    terrain: TerrainSurface,
     collision: CollisionWorld,
     otherColliders: readonly DynamicVehicleCollider[],
   ): void;
