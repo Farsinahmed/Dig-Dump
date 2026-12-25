@@ -23,6 +23,8 @@ export interface ToonMaterialOptions {
   emissiveIntensity?: number;
   diffuseMap?: Texture;
   diffuseDetailMap?: Texture;
+  normalMap?: Texture;
+  bumpiness?: number;
   tiling?: readonly [number, number];
   detailTiling?: readonly [number, number];
   detailOffset?: readonly [number, number];
@@ -103,6 +105,13 @@ export class ToonMaterialFactory {
       material.diffuseMap = options.diffuseMap;
       if (options.tiling) {
         material.diffuseMapTiling = new Vec2(options.tiling[0], options.tiling[1]);
+      }
+    }
+    if (options.normalMap) {
+      material.normalMap = options.normalMap;
+      material.bumpiness = options.bumpiness ?? 0.65;
+      if (options.tiling) {
+        material.normalMapTiling = new Vec2(options.tiling[0], options.tiling[1]);
       }
     }
     if (options.diffuseDetailMap) {

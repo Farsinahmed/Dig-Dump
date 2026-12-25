@@ -57,7 +57,8 @@ const COLOR_CLEARING = new Color().fromString('#DF964A');
 const COLOR_BANK_GRAVEL = new Color().fromString('#C78446');
 const COLOR_DUG = new Color().fromString('#9E3F18');
 const COLOR_LOOSE = new Color().fromString('#CC6B28');
-const COLOR_ROCK = new Color().fromString('#7E7166');
+const COLOR_ROCK = new Color().fromString('#7D7F80');
+const COLOR_QUARRY_GRAVEL = new Color().fromString('#8F918F');
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -1526,7 +1527,14 @@ export class ForestTerrain implements TerrainSurface {
           lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_GRASS_LUSH, smoothstep(proc.riverHalfW - 2, proc.riverHalfW + 5, proc.riverDist), slot.colors, l4);
         } else if (proc.clearingFactor > 0.35 || proc.meadowFactor > 0.6) {
           const factor = Math.max(proc.clearingFactor, proc.meadowFactor * 0.7);
-          lerpColorBytes(COLOR_GRASS_LUSH, COLOR_CLEARING, smoothstep(0.3, 0.9, factor), slot.colors, l4);
+          const dBase = Math.hypot(wx, wz);
+          if (proc.clearingFactor > 0.35 && slope > 0.14) {
+            lerpColorBytes(COLOR_QUARRY_GRAVEL, COLOR_ROCK, smoothstep(0.14, 0.36, slope), slot.colors, l4);
+          } else if (proc.clearingFactor > 0.25 && dBase > 21) {
+            lerpColorBytes(COLOR_CLEARING, COLOR_QUARRY_GRAVEL, smoothstep(21, 31, dBase), slot.colors, l4);
+          } else {
+            lerpColorBytes(COLOR_GRASS_LUSH, COLOR_CLEARING, smoothstep(0.3, 0.9, factor), slot.colors, l4);
+          }
         } else if (slope > 0.22) {
           lerpColorBytes(COLOR_GRASS_LUSH, COLOR_ROCK, smoothstep(0.2, 0.48, slope), slot.colors, l4);
         } else {

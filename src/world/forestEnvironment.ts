@@ -28,6 +28,7 @@ import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
 import type { CollisionWorld, StaticObstacle } from './collisionWorld';
+import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import {
   FOREST_BRIDGE,
   FOREST_CHUNKS_PER_SIDE,
@@ -492,35 +493,43 @@ export function buildForestEnvironment(
   waterfallEntity.setPosition(WATERFALL_POS.x, 0, WATERFALL_POS.z);
   root.addChild(waterfallEntity);
 
-  // Natural cliff boulders blocking top-of-cliff rim naturally (zero invisible walls!)
-  const wfRimOffsets: Array<[number, number, number]> = [
-    [-22, -22, 6.2],
-    [-12, -26, 6.8],
-    [0, -28, 6.4],
-    [12, -24, 5.8],
-    [-28, -10, 6.0],
-    [-28, 2, 5.2],
-    [-34, -30, 8.5],
+  // Natural fractured cliff boulders blocking top-of-cliff rim naturally (zero cones/pyramids)
+  const wfRimSpecs: Array<{ ox: number; oz: number; sx: number; sy: number; sz: number; kind: RockShapeKind }> = [
+    { ox: -22, oz: -22, sx: 3.6, sy: 4.2, sz: 3.4, kind: 'blockyBoulder' },
+    { ox: -12, oz: -26, sx: 4.0, sy: 4.6, sz: 3.8, kind: 'stackedSlabs' },
+    { ox: 0, oz: -28, sx: 3.8, sy: 4.5, sz: 3.4, kind: 'tallColumn' },
+    { ox: 12, oz: -24, sx: 3.4, sy: 3.8, sz: 3.2, kind: 'blockyBoulder' },
+    { ox: -28, oz: -10, sx: 3.6, sy: 4.0, sz: 3.2, kind: 'wideOutcrop' },
+    { ox: -28, oz: 2, sx: 3.0, sy: 3.2, sz: 2.8, kind: 'sharpChunk' },
+    { ox: -34, oz: -30, sx: 4.8, sy: 5.5, sz: 4.5, kind: 'blockyBoulder' },
   ];
   const wfRockParts: GeometryPart[] = [];
-  for (let i = 0; i < wfRimOffsets.length; i++) {
-    const [ox, oz, rad] = wfRimOffsets[i];
-    const wx = WATERFALL_POS.x + ox;
-    const wz = WATERFALL_POS.z + oz;
+  for (let i = 0; i < wfRimSpecs.length; i++) {
+    const sp = wfRimSpecs[i];
+    const wx = WATERFALL_POS.x + sp.ox;
+    const wz = WATERFALL_POS.z + sp.oz;
     const wy = terrain.sampleRawGroundHeight(wx, wz);
+    const built = buildFracturedRockGeometry({
+      kind: sp.kind,
+      seed: 1000 + i * 37,
+      scaleX: sp.sx,
+      scaleY: sp.sy,
+      scaleZ: sp.sz,
+      mossAmount: 0,
+    });
+    const yawDeg = (i * 53) % 360;
     wfRockParts.push({
-      geometry: new ConeGeometry({ baseRadius: rad, height: rad * 1.9, capSegments: 6 }),
-      transform: trsMatrix(wx, wy + rad * 0.65, wz, 4, i * 47, 0),
-      colorHex: '#7A6C60',
+      geometry: built.geometry,
+      transform: trsMatrix(wx, wy - 0.55, wz, 0, yawDeg, 0),
     });
     collision.addStaticObstacle({
       id: `waterfall-cliff-${i}`,
       kind: 'circle',
       x: wx,
       z: wz,
-      radius: rad * 0.88,
+      radius: built.radius * 0.85,
       minY: wy - 4,
-      maxY: wy + rad * 2.2,
+      maxY: wy + built.height + 1.0,
     });
   }
   const boulderMat = materials.getToonMaterial({
@@ -528,10 +537,12 @@ export function buildForestEnvironment(
     flatShading: true,
     vertexColors: true,
     diffuseMap: textures?.rockTex,
+    normalMap: textures?.rockNormalTex,
+    bumpiness: 0.72,
     diffuseDetailMap: textures?.groundDetailTex,
     tiling: [2, 2],
     detailTiling: [3.3, 3.3],
-    keyTag: textures ? 'forest-rock-tex' : 'forest-rock',
+    keyTag: textures ? 'forest-rock-grey-tex' : 'forest-rock-grey',
   });
   const wfCliffRocksEntity = new Entity('WaterfallCliffRocks');
   wfCliffRocksEntity.addComponent('render', {
@@ -541,48 +552,138 @@ export function buildForestEnvironment(
   });
   root.addChild(wfCliffRocksEntity);
 
-  // 6b. Base Quarry Perimeter Rock Walls, Terrace Boulders & Crushed Gravel Cones
+  // 6b. Quarry Layered Rock Walls, Horizontal Ledges, Foot Boulders, Scattered Slabs & Gravel/Rubble
   const quarryWallParts: GeometryPart[] = [];
-  const quarryWallSpots: Array<[number, number, number, number, number]> = [
-    // [x, z, radius, height, colorKind (0=rock, 1=gravel)]
-    [-34, -28, 5.4, 9.2, 0],
-    [-37, -14, 5.8, 10.4, 0],
-    [-38, 2, 6.2, 11.0, 0],
-    [-36, 16, 5.5, 9.6, 0],
-    [-28, 29, 5.2, 8.8, 0],
-    [-14, 34, 4.8, 7.6, 0],
-    [4, 34, 4.6, 6.8, 0],
-    [-14, -34, 5.0, 8.2, 0],
-    [22, -29, 4.5, 7.2, 0],
-    // Quarry boulders & crushed gravel mounds around yard perimeter
-    [-28, 18, 2.2, 2.9, 0],
-    [-29, -8, 1.85, 2.5, 0],
-    [18, 26, 2.3, 3.0, 0],
-    [-8, 28, 2.6, 2.1, 1],
-    [20, -20, 2.4, 2.0, 1],
+  const quarryRubbleParts: GeometryPart[] = [];
+
+  // Tall layered grey rock cliff faces curving behind West / North / South-West rim with horizontal ledges
+  const quarryWalls: Array<{
+    x: number;
+    z: number;
+    yawDeg: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    kind: RockShapeKind;
+  }> = [
+    // Back West quarry rock face + stepped horizontal shelf ledges
+    { x: -34, z: -27, yawDeg: 40, sx: 3.4, sy: 4.0, sz: 2.4, kind: 'blockyBoulder' },
+    { x: -36.5, z: -15, yawDeg: 78, sx: 3.2, sy: 4.4, sz: 2.5, kind: 'stackedSlabs' },
+    { x: -37.5, z: -2, yawDeg: 92, sx: 3.6, sy: 4.8, sz: 2.6, kind: 'wideOutcrop' },
+    { x: -36.5, z: 12, yawDeg: 108, sx: 3.5, sy: 4.5, sz: 2.5, kind: 'blockyBoulder' },
+    { x: -31, z: 25, yawDeg: 140, sx: 3.3, sy: 4.1, sz: 2.4, kind: 'stackedSlabs' },
+    // Second upper bench ledge behind West wall for authentic layered quarry silhouette
+    { x: -41, z: -8, yawDeg: 85, sx: 3.4, sy: 5.0, sz: 2.8, kind: 'tallColumn' },
+    { x: -40, z: 8, yawDeg: 100, sx: 3.5, sy: 4.6, sz: 2.6, kind: 'wideOutcrop' },
+    // South & North quarry rock framing (leaving East bridge road & SE drive ramp wide open)
+    { x: -18, z: 33, yawDeg: 175, sx: 3.6, sy: 4.2, sz: 2.4, kind: 'wideOutcrop' },
+    { x: -3, z: 34.5, yawDeg: 192, sx: 3.3, sy: 3.9, sz: 2.3, kind: 'stackedSlabs' },
+    { x: -15, z: -33.5, yawDeg: 8, sx: 3.5, sy: 4.2, sz: 2.3, kind: 'blockyBoulder' },
+    { x: 1, z: -33, yawDeg: -10, sx: 3.2, sy: 3.8, sz: 2.2, kind: 'stackedSlabs' },
+    { x: 20, z: -28.5, yawDeg: -36, sx: 3.0, sy: 3.5, sz: 2.1, kind: 'tallColumn' },
   ];
-  for (let i = 0; i < quarryWallSpots.length; i++) {
-    const [qx, qz, qRad, qH, qKind] = quarryWallSpots[i];
-    const qy = terrain.sampleRawGroundHeight(qx, qz);
+
+  for (let i = 0; i < quarryWalls.length; i++) {
+    const w = quarryWalls[i];
+    const wy = terrain.sampleRawGroundHeight(w.x, w.z);
+    const built = buildFracturedRockGeometry({
+      kind: w.kind,
+      seed: 2100 + i * 59,
+      scaleX: w.sx,
+      scaleY: w.sy,
+      scaleZ: w.sz,
+      mossAmount: 0,
+    });
     quarryWallParts.push({
-      geometry: new ConeGeometry({
-        baseRadius: qRad,
-        height: qH,
-        capSegments: qKind === 1 ? 10 : 6,
-      }),
-      transform: trsMatrix(qx, qy + qH * 0.42, qz, qKind === 1 ? 0 : 4, i * 41, 0),
-      colorHex: qKind === 1 ? '#C78A4A' : '#85776C',
+      geometry: built.geometry,
+      transform: trsMatrix(w.x, wy - 0.5, w.z, 0, w.yawDeg, 0),
     });
     collision.addStaticObstacle({
-      id: `quarry-rock-${i}`,
-      kind: 'circle',
-      x: qx,
-      z: qz,
-      radius: qRad * 0.85,
-      minY: qy - 1.5,
-      maxY: qy + qH,
+      id: `quarry-wall-${i}`,
+      kind: 'obb',
+      x: w.x,
+      z: w.z,
+      halfWidth: Math.max(1.8, w.sx * 1.15),
+      halfLength: Math.max(1.6, w.sz * 1.05),
+      yawRad: (w.yawDeg * Math.PI) / 180,
+      minY: wy - 1.5,
+      maxY: wy + built.height + 0.5,
     });
   }
+
+  // Boulder piles at the feet of quarry walls & tall fractured pillars (clear of driving bays & dig zone)
+  const quarryBoulders: Array<{ x: number; z: number; sx: number; sy: number; sz: number; yaw: number; kind: RockShapeKind }> = [
+    { x: -31.5, z: -7, sx: 1.55, sy: 1.35, sz: 1.45, yaw: 28, kind: 'blockyBoulder' },
+    { x: -30.5, z: -3, sx: 1.2, sy: 1.05, sz: 1.15, yaw: 112, kind: 'sharpChunk' },
+    { x: -30.8, z: 16.5, sx: 1.65, sy: 1.3, sz: 1.5, yaw: 52, kind: 'weatheredBoulder' },
+    { x: -29.2, z: 20, sx: 1.15, sy: 1.1, sz: 1.1, yaw: 195, kind: 'sharpChunk' },
+    { x: -11, z: 28.5, sx: 1.7, sy: 1.1, sz: 1.4, yaw: 80, kind: 'flatSlab' },
+    { x: -7.5, z: 29.2, sx: 1.25, sy: 1.45, sz: 1.15, yaw: 140, kind: 'tallColumn' },
+    { x: 18, z: 25.5, sx: 1.75, sy: 1.4, sz: 1.55, yaw: 35, kind: 'blockyBoulder' },
+    { x: 20.5, z: 23, sx: 1.15, sy: 0.9, sz: 1.1, yaw: 210, kind: 'sharpChunk' },
+    { x: 21, z: -21, sx: 1.55, sy: 1.2, sz: 1.45, yaw: 68, kind: 'wideOutcrop' },
+    { x: 18.5, z: -23.5, sx: 1.15, sy: 1.3, sz: 1.1, yaw: 160, kind: 'blockyBoulder' },
+    { x: -17, z: -28.5, sx: 1.4, sy: 1.15, sz: 1.3, yaw: 245, kind: 'weatheredBoulder' },
+  ];
+
+  for (let i = 0; i < quarryBoulders.length; i++) {
+    const b = quarryBoulders[i];
+    const by = terrain.sampleRawGroundHeight(b.x, b.z);
+    const built = buildFracturedRockGeometry({
+      kind: b.kind,
+      seed: 3300 + i * 43,
+      scaleX: b.sx,
+      scaleY: b.sy,
+      scaleZ: b.sz,
+      mossAmount: 0,
+    });
+    quarryWallParts.push({
+      geometry: built.geometry,
+      transform: trsMatrix(b.x, by - 0.25, b.z, 0, b.yaw, 0),
+    });
+    collision.addStaticObstacle({
+      id: `quarry-boulder-${i}`,
+      kind: 'circle',
+      x: b.x,
+      z: b.z,
+      radius: built.radius * 0.84,
+      minY: by - 1.0,
+      maxY: by + built.height + 0.4,
+    });
+  }
+
+  // Scattered low flat slabs, chipped rubble & floor gravel clusters along wall feet & gravel zone (non-blocking)
+  const quarryRubbleSpots: Array<[number, number, number, RockShapeKind, number]> = [
+    [-29.5, -10.5, 1.1, 'flatSlab', 18],
+    [-29, 2.5, 1.2, 'rubbleCluster', 85],
+    [-27.5, 12, 1.0, 'rubbleCluster', 140],
+    [-24, 24.5, 1.25, 'flatSlab', 220],
+    [-19, 26, 1.15, 'rubbleCluster', 40],
+    [-3.5, 27, 1.2, 'flatSlab', 110],
+    [14.5, 23.5, 1.05, 'rubbleCluster', 290],
+    [17, -18, 1.1, 'rubbleCluster', 65],
+    [22.5, -17, 1.2, 'flatSlab', 155],
+    [-13, -27.5, 1.05, 'rubbleCluster', 250],
+    [-28.5, -15, 0.95, 'sharpChunk', 310],
+    [-21, 9, 0.9, 'rubbleCluster', 75],
+  ];
+  for (let i = 0; i < quarryRubbleSpots.length; i++) {
+    const [rx, rz, rs, rKind, rYaw] = quarryRubbleSpots[i];
+    const ry = terrain.sampleRawGroundHeight(rx, rz);
+    const built = buildFracturedRockGeometry({
+      kind: rKind,
+      seed: 4400 + i * 29,
+      scaleX: rs,
+      scaleY: rs * 0.55,
+      scaleZ: rs,
+      mossAmount: 0,
+    });
+    quarryRubbleParts.push({
+      geometry: built.geometry,
+      transform: trsMatrix(rx, ry - 0.14, rz, 0, rYaw, 0),
+    });
+  }
+
   const quarryWallsEntity = new Entity('QuarryWallsAndBoulders');
   quarryWallsEntity.addComponent('render', {
     meshInstances: [new MeshInstance(mergeGeometries(device, quarryWallParts, true), boulderMat)],
@@ -590,6 +691,14 @@ export function buildForestEnvironment(
     receiveShadows: true,
   });
   root.addChild(quarryWallsEntity);
+
+  const quarryRubbleEntity = new Entity('QuarryFloorSlabsAndRubble');
+  quarryRubbleEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(mergeGeometries(device, quarryRubbleParts, true), boulderMat)],
+    castShadows: false,
+    receiveShadows: true,
+  });
+  root.addChild(quarryRubbleEntity);
 
   // 6c. Enterable Quarry Workstation Shed at (-24, -20) with Workbench, Tools, Fuel Drums & Lights
   const wsX = -24;
@@ -946,22 +1055,36 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  const rockMesh = mergeGeometries(
-    device,
-    [
-      {
-        geometry: new ConeGeometry({ baseRadius: 1.35, height: 1.9, capSegments: 6 }),
-        transform: trsMatrix(0, 0.65, 0, 0, 0, 0, 1.2, 0.85, 1.0),
-        colorHex: '#877B72',
-      },
-      {
-        geometry: new ConeGeometry({ baseRadius: 0.85, height: 1.3, capSegments: 5 }),
-        transform: trsMatrix(0.75, 0.45, 0.35, 10, 25, -8),
-        colorHex: '#6E7F5B',
-      },
-    ],
-    true,
-  );
+  // 3 distinct fractured grey forest rock pools (weathered/blocky mossy boulders, slabs/outcrops, sharp rubble)
+  const builtForestBoulder = buildFracturedRockGeometry({
+    kind: 'weatheredBoulder',
+    seed: 6101,
+    scaleX: 1.05,
+    scaleY: 0.95,
+    scaleZ: 1.0,
+    mossAmount: 0.45,
+  });
+  const builtForestSlab = buildFracturedRockGeometry({
+    kind: 'stackedSlabs',
+    seed: 6202,
+    scaleX: 1.0,
+    scaleY: 0.9,
+    scaleZ: 0.95,
+    mossAmount: 0.35,
+  });
+  const builtForestChunk = buildFracturedRockGeometry({
+    kind: 'sharpChunk',
+    seed: 6303,
+    scaleX: 0.82,
+    scaleY: 0.72,
+    scaleZ: 0.78,
+    mossAmount: 0.25,
+  });
+
+  const rockBoulderMesh = mergeGeometries(device, [{ geometry: builtForestBoulder.geometry }], true);
+  const rockSlabMesh = mergeGeometries(device, [{ geometry: builtForestSlab.geometry }], true);
+  const rockChunkMesh = mergeGeometries(device, [{ geometry: builtForestChunk.geometry }], true);
+
   const logMesh = mergeGeometries(
     device,
     [
@@ -986,7 +1109,9 @@ export function buildForestEnvironment(
   const MAX_BUSHES = 220;
   const MAX_GRASS = 320;
   const MAX_REEDS = 150;
-  const MAX_ROCKS = 115;
+  const MAX_ROCK_BOULDERS = 65;
+  const MAX_ROCK_SLABS = 45;
+  const MAX_ROCK_CHUNKS = 55;
   const MAX_LOGS = 80;
 
   const pines = makeInstancedEntity(device, 'ForestPines', pineMesh, leafTexMat, MAX_PINES, true);
@@ -995,7 +1120,9 @@ export function buildForestEnvironment(
   const bushes = makeInstancedEntity(device, 'ForestBushes', bushMesh, leafTexMat, MAX_BUSHES, false);
   const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, leafTexMat, MAX_GRASS, false);
   const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, leafTexMat, MAX_REEDS, false);
-  const rocks = makeInstancedEntity(device, 'ForestRocks', rockMesh, boulderMat, MAX_ROCKS, true);
+  const rockBoulders = makeInstancedEntity(device, 'ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_ROCK_BOULDERS, true);
+  const rockSlabs = makeInstancedEntity(device, 'ForestRockSlabs', rockSlabMesh, boulderMat, MAX_ROCK_SLABS, false);
+  const rockChunks = makeInstancedEntity(device, 'ForestRockChunks', rockChunkMesh, boulderMat, MAX_ROCK_CHUNKS, false);
   const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, true);
 
   root.addChild(pines.entity);
@@ -1004,7 +1131,9 @@ export function buildForestEnvironment(
   root.addChild(bushes.entity);
   root.addChild(grass.entity);
   root.addChild(reeds.entity);
-  root.addChild(rocks.entity);
+  root.addChild(rockBoulders.entity);
+  root.addChild(rockSlabs.entity);
+  root.addChild(rockChunks.entity);
   root.addChild(logs.entity);
 
   const tmpMat = new Mat4();
@@ -1026,7 +1155,9 @@ export function buildForestEnvironment(
     let nBush = 0;
     let nGrass = 0;
     let nReed = 0;
-    let nRock = 0;
+    let nRockBoulders = 0;
+    let nRockSlabs = 0;
+    let nRockChunks = 0;
     let nLog = 0;
     rapidFoamSpots.length = 0;
     const streamedObstacles: StaticObstacle[] = [];
@@ -1139,9 +1270,8 @@ export function buildForestEnvironment(
           }
         }
 
-        // Boulders (both forest hills AND river rapid boulders for whitewater foam)
+        // Varied fractured grey forest rocks & river rapid boulders (non-conical)
         for (let i = 0; i < 4; i++) {
-          if (nRock >= MAX_ROCKS) break;
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
@@ -1152,14 +1282,33 @@ export function buildForestEnvironment(
           const inWaterEdge = proc.riverDist < proc.riverHalfW + 1.5 && i === 0;
           if (!inWaterEdge && proc.riverDist < proc.riverHalfW + 2.5) continue;
 
-          const scl = inWaterEdge
-            ? 0.65 + hash2d(cx, cz, 380 + i) * 0.55
-            : 0.8 + hash2d(cx, cz, 380 + i) * 0.95;
-          tmpPos.set(wx, wy - 0.15, wz);
-          tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 400 + i) * 360, 0);
-          tmpScl.set(scl, scl, scl);
+          const roll = hash2d(cx, cz, 360 + i);
+          const sclX = (inWaterEdge ? 0.65 : 0.85) + hash2d(cx, cz, 380 + i) * 0.75;
+          const sclY = (inWaterEdge ? 0.6 : 0.75) + hash2d(cx, cz, 385 + i) * 0.65;
+          const sclZ = (inWaterEdge ? 0.65 : 0.85) + hash2d(cx, cz, 390 + i) * 0.75;
+          const pitchTilt = (hash2d(cx, cz, 395 + i) - 0.5) * 14;
+          tmpPos.set(wx, wy - 0.24, wz);
+          tmpRot.setFromEulerAngles(pitchTilt, hash2d(cx, cz, 400 + i) * 360, 0);
+          tmpScl.set(sclX, sclY, sclZ);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-          rocks.matrices.set(tmpMat.data, nRock++ * 16);
+
+          let colRadius = 0;
+          let colHeight = 1.6 * sclY;
+          if (roll < 0.45 && nRockBoulders < MAX_ROCK_BOULDERS) {
+            rockBoulders.matrices.set(tmpMat.data, nRockBoulders++ * 16);
+            colRadius = builtForestBoulder.radius * Math.max(sclX, sclZ) * 0.82;
+            colHeight = builtForestBoulder.height * sclY;
+          } else if (roll < 0.72 && nRockSlabs < MAX_ROCK_SLABS) {
+            rockSlabs.matrices.set(tmpMat.data, nRockSlabs++ * 16);
+            colRadius = builtForestSlab.radius * Math.max(sclX, sclZ) * 0.82;
+            colHeight = builtForestSlab.height * sclY;
+          } else if (nRockChunks < MAX_ROCK_CHUNKS) {
+            rockChunks.matrices.set(tmpMat.data, nRockChunks++ * 16);
+            colRadius = builtForestChunk.radius * Math.max(sclX, sclZ) * 0.82;
+            colHeight = builtForestChunk.height * sclY;
+          } else {
+            continue;
+          }
 
           if (inWaterEdge) {
             rapidFoamSpots.push({ x: wx, y: proc.waterSurfaceY + 0.18, z: wz });
@@ -1170,9 +1319,9 @@ export function buildForestEnvironment(
             kind: 'circle',
             x: wx,
             z: wz,
-            radius: 1.45 * scl,
+            radius: Math.max(0.65, colRadius),
             minY: wy - 0.5,
-            maxY: wy + 2.1 * scl,
+            maxY: wy + colHeight,
           });
         }
 
@@ -1218,7 +1367,9 @@ export function buildForestEnvironment(
     uploadMatrixBatch(bushes.vb, bushes.mi, bushes.matrices, nBush);
     uploadMatrixBatch(grass.vb, grass.mi, grass.matrices, nGrass);
     uploadMatrixBatch(reeds.vb, reeds.mi, reeds.matrices, nReed);
-    uploadMatrixBatch(rocks.vb, rocks.mi, rocks.matrices, nRock);
+    uploadMatrixBatch(rockBoulders.vb, rockBoulders.mi, rockBoulders.matrices, nRockBoulders);
+    uploadMatrixBatch(rockSlabs.vb, rockSlabs.mi, rockSlabs.matrices, nRockSlabs);
+    uploadMatrixBatch(rockChunks.vb, rockChunks.mi, rockChunks.matrices, nRockChunks);
     uploadMatrixBatch(logs.vb, logs.mi, logs.matrices, nLog);
 
     collision.setStreamedObstacles(streamedObstacles);
@@ -1337,7 +1488,9 @@ export function buildForestEnvironment(
       bushes.vb.destroy();
       grass.vb.destroy();
       reeds.vb.destroy();
-      rocks.vb.destroy();
+      rockBoulders.vb.destroy();
+      rockSlabs.vb.destroy();
+      rockChunks.vb.destroy();
       logs.vb.destroy();
       riverMesh.destroy();
       root.destroy();

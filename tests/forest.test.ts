@@ -9,6 +9,10 @@ import {
   WATERFALL_POS,
   getRiverPathPoints,
 } from '../src/world/forestTerrain';
+import {
+  ALL_ROCK_SHAPES,
+  buildFracturedRockGeometry,
+} from '../src/world/rockGenerator';
 
 describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () => {
   it('covers 2.4 km x 2.4 km with strictly monotonic downhill river from waterfall to lake', () => {
@@ -124,5 +128,24 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     const hLeft = terrain.sampleRawGroundHeight(borderX - 0.001, -24);
     const hRight = terrain.sampleRawGroundHeight(borderX + 0.001, -24);
     expect(Math.abs(hLeft - hRight)).toBeLessThan(0.01);
+  });
+
+  it('generates at least 8 distinct irregular grey fractured rock shapes with 12+ faces', () => {
+    expect(ALL_ROCK_SHAPES.length).toBeGreaterThanOrEqual(8);
+    for (let i = 0; i < ALL_ROCK_SHAPES.length; i++) {
+      const shape = ALL_ROCK_SHAPES[i];
+      const rock = buildFracturedRockGeometry({ kind: shape, seed: 500 + i * 17, mossAmount: 0 });
+      expect(rock.faceCount).toBeGreaterThanOrEqual(24);
+      expect(rock.distinctNormalCount).toBeGreaterThanOrEqual(12);
+      expect(rock.radius).toBeGreaterThan(0.5);
+      expect(rock.height).toBeGreaterThan(0.2);
+
+      // Quarry rocks stay grey stone (R, G, B nearly equal — never warm orange/brown dirt)
+      const cols = rock.geometry.colors!;
+      for (let c = 0; c < cols.length; c += 4) {
+        const spread = Math.max(Math.abs(cols[c] - cols[c + 1]), Math.abs(cols[c + 1] - cols[c + 2]));
+        expect(spread).toBeLessThanOrEqual(12);
+      }
+    }
   });
 });

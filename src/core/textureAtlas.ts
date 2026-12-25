@@ -50,6 +50,7 @@ export class ProceduralTextureBank {
   readonly groundBaseTex: Texture;
   readonly groundDetailTex: Texture;
   readonly rockTex: Texture;
+  readonly rockNormalTex: Texture;
   readonly barkTex: Texture;
   readonly leafTex: Texture;
   readonly waterTex: Texture;
@@ -70,6 +71,9 @@ export class ProceduralTextureBank {
       this.paintGroundDetail(s),
     );
     this.rockTex = this.register(texSize, initialQuality, (s) => this.paintRock(s));
+    this.rockNormalTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+      this.paintRockNormal(s),
+    );
     this.barkTex = this.register(texSize, initialQuality, (s) => this.paintBark(s));
     this.leafTex = this.register(texSize, initialQuality, (s) => this.paintLeaves(s));
     this.waterTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
@@ -106,7 +110,8 @@ export class ProceduralTextureBank {
     const baseSize = quality === 'eco' ? 256 : 512;
     for (let i = 0; i < this.builders.length; i++) {
       const { tex, paint } = this.builders[i];
-      const isCompact = tex === this.groundDetailTex || tex === this.waterTex;
+      const isCompact =
+        tex === this.groundDetailTex || tex === this.waterTex || tex === this.rockNormalTex;
       const targetSize =
         tex === this.vehicleAtlas
           ? quality === 'eco'
@@ -357,18 +362,19 @@ export class ProceduralTextureBank {
     const [canvas, ctx] = makeCanvas(size);
     const rng = createDeterministicRng(5150);
 
-    ctx.fillStyle = '#F2ECE6';
+    // Cool neutral granite stone base so stone vertex colors (#A7A8A6/#7D7F80/#55585B) stay crisp grey
+    ctx.fillStyle = '#E6E7E5';
     ctx.fillRect(0, 0, size, size);
 
-    // Sedimentary strata waves
-    for (let y = 0; y < size; y += Math.max(4, size / 24)) {
-      const shade = rng() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(120,70,48,0.16)';
+    // Horizontal fractured bedding strata
+    for (let y = 0; y < size; y += Math.max(4, size / 22)) {
+      const shade = rng() > 0.5 ? 'rgba(255,255,255,0.2)' : 'rgba(62,65,70,0.18)';
       ctx.fillStyle = shade;
       ctx.beginPath();
       ctx.moveTo(0, y);
-      const amp = size * 0.02;
+      const amp = size * 0.018;
       for (let x = 0; x <= size; x += size / 8) {
-        ctx.lineTo(x, y + Math.sin((x / size) * Math.PI * 2 + y * 0.1) * amp);
+        ctx.lineTo(x, y + Math.sin((x / size) * Math.PI * 2 + y * 0.14) * amp);
       }
       ctx.lineTo(size, y + size / 18);
       ctx.lineTo(0, y + size / 18);
@@ -376,20 +382,66 @@ export class ProceduralTextureBank {
       ctx.fill();
     }
 
-    // Cracks & mineral specks
-    ctx.strokeStyle = 'rgba(70, 38, 26, 0.28)';
-    ctx.lineWidth = Math.max(1.2, size / 240);
-    for (let i = 0; i < 16; i++) {
+    // Dark mineral cracks & chipped flecks
+    ctx.strokeStyle = 'rgba(34, 37, 42, 0.42)';
+    ctx.lineWidth = Math.max(1.2, size / 210);
+    for (let i = 0; i < 24; i++) {
       const x = rng() * size;
       const y = rng() * size;
       wrapDraw(size, (ox, oy) => {
         ctx.beginPath();
         ctx.moveTo(x + ox, y + oy);
-        ctx.lineTo(x + ox + (rng() - 0.5) * size * 0.18, y + oy + size * 0.14);
+        const mx = x + ox + (rng() - 0.5) * size * 0.12;
+        const my = y + oy + (0.04 + rng() * 0.1) * size;
+        ctx.lineTo(mx, my);
+        ctx.lineTo(mx + (rng() - 0.5) * size * 0.14, my + (0.03 + rng() * 0.09) * size);
         ctx.stroke();
       });
     }
 
+    for (let i = 0; i < 90; i++) {
+      const fx = rng() * size;
+      const fy = rng() * size;
+      const r = (1.4 + rng() * 3.2) * (size / 256);
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(46,49,54,0.22)' : 'rgba(255,255,255,0.22)';
+      ctx.fillRect(fx, fy, r, r * 0.8);
+    }
+
+    return canvas;
+  }
+
+  private paintRockNormal(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const rng = createDeterministicRng(5190);
+    // Flat tangent-space neutral normal (128, 128, 255)
+    ctx.fillStyle = 'rgb(128, 128, 255)';
+    ctx.fillRect(0, 0, size, size);
+
+    // Chiseled ridge facets & crack grooves encoded into RG normal offsets
+    for (let i = 0; i < 36; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const w = (10 + rng() * 28) * (size / 256);
+      const h = (5 + rng() * 16) * (size / 256);
+      const nr = Math.round(100 + rng() * 56);
+      const ng = Math.round(100 + rng() * 56);
+      wrapDraw(size, (ox, oy) => {
+        ctx.fillStyle = `rgb(${nr}, ${ng}, 235)`;
+        ctx.fillRect(x + ox, y + oy, w, h);
+      });
+    }
+    ctx.strokeStyle = 'rgb(88, 118, 210)';
+    ctx.lineWidth = Math.max(1.5, size / 128);
+    for (let i = 0; i < 18; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      wrapDraw(size, (ox, oy) => {
+        ctx.beginPath();
+        ctx.moveTo(x + ox, y + oy);
+        ctx.lineTo(x + ox + (rng() - 0.5) * size * 0.16, y + oy + size * 0.14);
+        ctx.stroke();
+      });
+    }
     return canvas;
   }
 
