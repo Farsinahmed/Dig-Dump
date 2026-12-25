@@ -151,6 +151,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(env.root);
 
   const atmosphere = new AtmosphereController(
+    device,
     app.root,
     env.sunLightEntity,
     env.skyEntity,
@@ -214,6 +215,7 @@ async function bootstrap(): Promise<void> {
     particles.setEcoMode(preset === 'eco');
     env.setWaterLowQuality(preset === 'eco');
     weather.setLowQuality(preset === 'eco');
+    atmosphere.setLowQuality(preset === 'eco');
     if (env.sunLightEntity.light) {
       env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
     }

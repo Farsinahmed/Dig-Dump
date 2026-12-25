@@ -31,9 +31,11 @@ describe('Day/Night cycle, morning fog, and clock persistence', () => {
     expect(midnight.lightIntensity).toBeGreaterThan(0.4);
     expect(midnight.lightDir.y).toBeGreaterThan(0.25);
 
-    // Morning fog peaks around sunrise and thickens noticeably over river/low ground
+    // Morning fog peaks around sunrise and thickens noticeably over river/low ground, then clears by mid-morning
+    const midMorning = computeAtmosphereSample(0.4, 0, 1.0);
     expect(sunriseRiver.morningFogFactor).toBeGreaterThan(sunriseHighHill.morningFogFactor);
     expect(sunriseRiver.fogEnd).toBeLessThan(noon.fogEnd);
+    expect(midMorning.morningFogFactor).toBeLessThan(0.05);
   });
 
   it('persists and migrates timeOfDay in SaveManager safely', () => {
