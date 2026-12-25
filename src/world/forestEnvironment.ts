@@ -968,6 +968,19 @@ export function buildForestEnvironment(
   currentTileZ = initTz;
   populateNearbyProps(initTx, initTz);
 
+  // Spawn floating river logs and barrels along rapids, bridge approach, ford & plunge pool
+  for (const tFrac of [0.05, 0.22, 0.44, 0.53, 0.68, 0.78]) {
+    const ptIdx = Math.min(pts.length - 1, Math.round(tFrac * (pts.length - 1)));
+    const p = pts[ptIdx];
+    collision.addKnockOverProp('log', p.x - p.dirZ * 1.8, p.z + p.dirX * 1.8, terrain);
+  }
+  for (const tFrac of [0.08, 0.48, 0.55, 0.72]) {
+    const ptIdx = Math.min(pts.length - 1, Math.round(tFrac * (pts.length - 1)));
+    const p = pts[ptIdx];
+    collision.addKnockOverProp('barrel', p.x + p.dirZ * 2.1, p.z - p.dirX * 2.1, terrain);
+  }
+  collision.initFloatingPropsRenderer(device, materials);
+
   const riverNearOut = new Vec3();
   const fordPt = getClosestRiverPoint(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
 
@@ -1010,22 +1023,32 @@ export function buildForestEnvironment(
           mistTimer = 0;
           const wfDist = Math.hypot(playerX - WATERFALL_POS.x, playerZ - WATERFALL_POS.z);
           if (wfDist < 190) {
-            particles.emitDust(
+            particles.emitSplash(
               WATERFALL_POS.x + (Math.random() - 0.5) * 14,
               WATERFALL_POS.poolY + 0.6,
               WATERFALL_POS.z + (Math.random() - 0.5) * 14,
-              (Math.random() - 0.5) * 2.2,
-              2.6 + Math.random() * 2.4,
-              (Math.random() - 0.5) * 2.2,
-              0.9,
-              2.8,
+              (Math.random() - 0.5) * 2.4,
+              3.1 + Math.random() * 2.6,
+              (Math.random() - 0.5) * 2.4,
               0.85,
+              2.6,
+              0.8,
             );
           }
           if (!lowWaterMode && rapidFoamSpots.length > 0) {
             const sp = rapidFoamSpots[Math.floor(Math.random() * rapidFoamSpots.length)];
-            if (Math.hypot(playerX - sp.x, playerZ - sp.z) < 75) {
-              particles.emitDust(sp.x, sp.y, sp.z, 0.3, 0.9, 0.3, 0.35, 1.0, 0.45);
+            if (Math.hypot(playerX - sp.x, playerZ - sp.z) < 85) {
+              particles.emitSplash(
+                sp.x + (Math.random() - 0.5) * 1.4,
+                sp.y,
+                sp.z + (Math.random() - 0.5) * 1.4,
+                (Math.random() - 0.5) * 1.2,
+                1.3 + Math.random() * 0.8,
+                (Math.random() - 0.5) * 1.2,
+                0.35,
+                1.15,
+                0.48,
+              );
             }
           }
         }

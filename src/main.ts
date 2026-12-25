@@ -469,6 +469,8 @@ async function bootstrap(): Promise<void> {
   let lastRayPointerY = -1;
 
   let prevWaterDepth = 0;
+  let wetTyreTimer = 0;
+  let prevBikeStalled = false;
   let waterSplashTimer = 0;
   let prevStepSpeedMs = 0;
   const lastTrailPos = vehicleManager.getActive().getTransform().position.clone();
@@ -597,18 +599,34 @@ async function bootstrap(): Promise<void> {
 
       const waterSample = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
       const wDepth = waterSample.depth;
+      if (wDepth > 0.05) {
+        wetTyreTimer = 6.0;
+      } else if (wetTyreTimer > 0) {
+        wetTyreTimer = Math.max(0, wetTyreTimer - FIXED_DT);
+      }
+
+      const bikeStalledNow = active.id === 'dirtBike' && dirtBike.isStalledInWater();
+      if (bikeStalledNow && !prevBikeStalled) {
+        hud.showToast('Dirt Bike stalled in deep water! Press R to recover to dry bank');
+      }
+      prevBikeStalled = bikeStalledNow;
+
       const movedTrailDist = Math.hypot(
         activeTf.position.x - lastTrailPos.x,
         activeTf.position.z - lastTrailPos.z,
       );
-      if (movedTrailDist > 1.25 && active.id !== 'player') {
+      if (movedTrailDist > 1.25 && (active.id !== 'player' || wDepth > 0.15)) {
         lastTrailPos.copy(activeTf.position);
         const w =
           active.id === 'excavator'
             ? 2.1
             : active.id === 'dumpTruck' || active.id === 'wheelLoader'
               ? 2.2
-              : 0.42;
+              : active.id === 'player'
+                ? 0.9
+                : 0.42;
+        const trailKind: 'dirt' | 'wet' | 'wake' =
+          wDepth > 0.06 ? 'wake' : wetTyreTimer > 0 || wDepth > 0.01 ? 'wet' : 'dirt';
         trails.stamp(
           activeTf.position.x,
           activeTf.position.z,
@@ -616,18 +634,19 @@ async function bootstrap(): Promise<void> {
           w,
           1.35,
           terrain,
-          wDepth > 0.02,
+          trailKind,
+          waterSample.surfaceY,
         );
         if (wDepth > 0.08 && quality !== 'eco') {
-          particles.emitDust(
+          particles.emitSplash(
             activeTf.position.x,
-            waterSample.surfaceY + 0.14,
+            waterSample.surfaceY + 0.16,
             activeTf.position.z,
-            (Math.random() - 0.5) * 2.2,
-            1.2 + Math.random() * 1.1,
-            (Math.random() - 0.5) * 2.2,
-            0.55,
-            1.6,
+            (Math.random() - 0.5) * 2.4,
+            1.4 + Math.random() * 1.1,
+            (Math.random() - 0.5) * 2.4,
+            0.45,
+            1.45,
             0.55,
           );
         }
@@ -636,6 +655,21 @@ async function bootstrap(): Promise<void> {
       const curSpeedMs = activeTf.speedKmh / 3.6;
       if (wDepth > 0.05 && prevWaterDepth <= 0.05 && curSpeedMs > 1.2) {
         audio.playSplash(Math.min(1, 0.35 + curSpeedMs / 14), activeTf.position.x, activeTf.position.y, activeTf.position.z);
+        if (quality !== 'eco') {
+          for (let sp = 0; sp < 4; sp++) {
+            particles.emitSplash(
+              activeTf.position.x + (Math.random() - 0.5) * 1.2,
+              waterSample.surfaceY + 0.2,
+              activeTf.position.z + (Math.random() - 0.5) * 1.2,
+              (Math.random() - 0.5) * 3.2,
+              2.2 + Math.random() * 1.4,
+              (Math.random() - 0.5) * 3.2,
+              0.5,
+              1.5,
+              0.6,
+            );
+          }
+        }
       } else if (wDepth > 0.05 && curSpeedMs > 3.2) {
         waterSplashTimer += FIXED_DT;
         if (waterSplashTimer >= 0.32) {
@@ -807,6 +841,13 @@ async function bootstrap(): Promise<void> {
         const t = v.getTransform();
         return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
       });
+      const camPos = cameraEntity.getPosition();
+      const camWater = terrain.sampleWaterState(camPos.x, camPos.z);
+      const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
+      const underwater =
+        (camWater.depth > 0.2 && camPos.y < camWater.surfaceY + 0.1) ||
+        (activeWater.depth > 0.85 && activeTf.position.y + 0.9 < activeWater.surfaceY);
+
       hud.update({
         fps,
         totalDc: dc.total,
@@ -829,6 +870,7 @@ async function bootstrap(): Promise<void> {
         parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
         showLoaderArmBtns: seatedLoader,
         showBikeTypeBtn: showBikeBtn,
+        underwater,
         bikeName: dirtBike.getConfig().name,
         quality,
         muted,

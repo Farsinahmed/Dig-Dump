@@ -279,6 +279,10 @@ export class DirtBike implements IVehicle {
     return this.nearStand;
   }
 
+  isStalledInWater(): boolean {
+    return this.stalledInWater;
+  }
+
   isParkingBrakeOn(): boolean {
     return this.parkingBrake;
   }

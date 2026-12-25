@@ -405,12 +405,17 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
   }
 
-  // Loose soil stockpile at (-14, 14) + secondary gravel berm (+12, -16) for loader & excavator play
+  // Loose soil stockpile at (-14, 14) + secondary gravel berm (+12, -16) + soft riverbank mud
   const moundA = Math.hypot(x + 14, z - 14);
   const moundB = Math.hypot(x - 12, z + 16);
+  const bankMudMask =
+    riverDist >= halfW - 1.0 && riverDist <= halfW + 4.4 && clearingFactor < 0.25 && Math.abs(z) > 6
+      ? Math.sin(riverDist * 0.7) * 0.1 + 0.3
+      : 0;
   const loose =
     (moundA < 9.5 ? (1 - smoothstep(2.5, 9.5, moundA)) * 1.65 : 0) +
-    (moundB < 8.5 ? (1 - smoothstep(2.0, 8.5, moundB)) * 1.35 : 0);
+    (moundB < 8.5 ? (1 - smoothstep(2.0, 8.5, moundB)) * 1.35 : 0) +
+    Math.max(0, bankMudMask);
 
   // Riverbed, bridge abutments, and solid waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
@@ -703,7 +708,9 @@ export class ForestTerrain implements TerrainSurface {
 
     const ground = this.sampleRawGroundHeight(worldX, worldZ);
     const depth = ground < rv.surfaceY ? rv.surfaceY - ground : 0;
-    const flowScale = depth > 0.02 ? clamp(depth / 1.1, 0.25, 1.0) : 0;
+    const depthFactor = clamp(depth / 1.15, 0.22, 1.35);
+    const widthFactor = clamp(12.5 / Math.max(6.5, rv.halfWidth), 0.22, 1.55);
+    const flowScale = depth > 0.02 ? clamp(depthFactor * widthFactor, 0.18, 1.65) : 0;
     return {
       depth,
       flowX: rv.dirX,

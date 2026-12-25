@@ -48,6 +48,7 @@ interface DirtParticle {
 
 const MAX_DUST = 96;
 const MAX_DIRT = 64;
+const MAX_SPLASH = 64;
 
 /**
  * Hardware-instanced particle pool for cotton-puff dust (#FFC078) and
@@ -58,16 +59,21 @@ export class ParticlePool {
 
   private readonly dustList: DustParticle[] = [];
   private readonly dirtList: DirtParticle[] = [];
+  private readonly splashList: DustParticle[] = [];
 
   private readonly dustMatrices = new Float32Array(MAX_DUST * 16);
   private readonly dirtMatrices = new Float32Array(MAX_DIRT * 16);
+  private readonly splashMatrices = new Float32Array(MAX_SPLASH * 16);
   private readonly dustVb: VertexBuffer;
   private readonly dirtVb: VertexBuffer;
+  private readonly splashVb: VertexBuffer;
   private readonly dustMi: MeshInstance;
   private readonly dirtMi: MeshInstance;
+  private readonly splashMi: MeshInstance;
 
   private maxActiveDust = MAX_DUST;
   private maxActiveDirt = MAX_DIRT;
+  private maxActiveSplash = MAX_SPLASH;
 
   private readonly scratchMat = new Mat4();
   private readonly scratchPos = new Vec3();
@@ -134,11 +140,67 @@ export class ParticlePool {
       dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
     }
     this.root.addChild(dirtEntity);
+
+    // 3. White-aqua water splashes, waterfall mist & rapid rock foam (castShadows: false)
+    const splashMat = materials.getToonMaterial({
+      color: '#DDF8FF',
+      emissive: '#B8F2FF',
+      emissiveIntensity: 0.45,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.splashVb = new VertexBuffer(device, vbFormat, MAX_SPLASH, {
+      data: this.splashMatrices.buffer as ArrayBuffer,
+      usage: BUFFER_DYNAMIC,
+    });
+    this.splashMi = new MeshInstance(dustMesh, splashMat);
+    this.splashMi.setInstancing(this.splashVb, true);
+    this.splashMi.instancingCount = 0;
+
+    const splashEntity = new Entity('SplashInstancePool');
+    splashEntity.addComponent('render', {
+      meshInstances: [this.splashMi],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    if (splashEntity.render) {
+      splashEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+    }
+    this.root.addChild(splashEntity);
   }
 
   setEcoMode(eco: boolean): void {
     this.maxActiveDust = eco ? 48 : MAX_DUST;
     this.maxActiveDirt = eco ? 32 : MAX_DIRT;
+    this.maxActiveSplash = eco ? 28 : MAX_SPLASH;
+  }
+
+  emitSplash(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startScale = 0.45,
+    maxScale = 1.4,
+    life = 0.65,
+  ): void {
+    if (this.splashList.length >= this.maxActiveSplash) {
+      this.splashList.shift();
+    }
+    this.splashList.push({
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      age: 0,
+      life,
+      startScale,
+      maxScale,
+    });
   }
 
   emitDust(
@@ -242,6 +304,22 @@ export class ParticlePool {
       }
     }
 
+    // Update water spray / splashes / rapid foam
+    for (let i = this.splashList.length - 1; i >= 0; i--) {
+      const s = this.splashList[i];
+      s.age += dt;
+      if (s.age >= s.life) {
+        this.splashList.splice(i, 1);
+        continue;
+      }
+      s.vy -= 9.5 * dt;
+      s.vx *= Math.exp(-2.2 * dt);
+      s.vz *= Math.exp(-2.2 * dt);
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+    }
+
     this.flushBuffers();
   }
 
@@ -285,11 +363,33 @@ export class ParticlePool {
       new Float32Array(locked).set(this.dirtMatrices.subarray(0, dirtCount * 16));
       this.dirtVb.unlock();
     }
+
+    const splashCount = this.splashList.length;
+    this.splashMi.instancingCount = splashCount;
+    if (splashCount > 0) {
+      for (let i = 0; i < splashCount; i++) {
+        const sp = this.splashList[i];
+        const t = sp.age / sp.life;
+        const s =
+          t < 0.25
+            ? sp.startScale + (sp.maxScale - sp.startScale) * (t / 0.25)
+            : sp.maxScale * (1 - (t - 0.25) / 0.75);
+        this.scratchPos.set(sp.x, sp.y, sp.z);
+        this.scratchQuat.set(0, 0, 0, 1);
+        this.scratchScale.set(s, s * 0.75, s);
+        this.scratchMat.setTRS(this.scratchPos, this.scratchQuat, this.scratchScale);
+        this.splashMatrices.set(this.scratchMat.data, i * 16);
+      }
+      const locked = this.splashVb.lock() as ArrayBuffer;
+      new Float32Array(locked).set(this.splashMatrices.subarray(0, splashCount * 16));
+      this.splashVb.unlock();
+    }
   }
 
   destroy(): void {
     this.dustVb.destroy();
     this.dirtVb.destroy();
+    this.splashVb.destroy();
     this.root.destroy();
   }
 }

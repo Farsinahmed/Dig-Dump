@@ -43,6 +43,7 @@ export interface HudViewState {
   parkingBrakeOn: boolean;
   showLoaderArmBtns: boolean;
   showBikeTypeBtn: boolean;
+  underwater: boolean;
   bikeName: string;
   quality: QualityPreset;
   muted: boolean;
@@ -88,6 +89,7 @@ export class HudController {
   private readonly speedValEl: HTMLElement;
   private readonly hintEl: HTMLElement;
   private readonly toastEl: HTMLElement;
+  private readonly underwaterEl: HTMLElement;
 
   private readonly confirmDialog: HTMLDialogElement;
   private readonly confirmTitle: HTMLElement;
@@ -147,6 +149,7 @@ export class HudController {
         </div>
       </div>
 
+      <div class="hud-underwater-tint" id="hud-underwater-tint" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle, rgba(28,148,184,0.32), rgba(10,68,96,0.62));opacity:0;transition:opacity 0.22s ease;z-index:1;"></div>
       <div class="hud-status-toast" id="hud-toast"></div>
 
       <div class="hud-bottom">
@@ -308,6 +311,7 @@ export class HudController {
     this.speedValEl = document.getElementById('hud-speed-val')!;
     this.hintEl = document.getElementById('hud-hint')!;
     this.toastEl = document.getElementById('hud-toast')!;
+    this.underwaterEl = document.getElementById('hud-underwater-tint')!;
   }
 
   private openConfirm(
@@ -361,6 +365,7 @@ export class HudController {
     this.sliderAmbience.value = String(Math.round(state.volumes.ambience * 100));
 
     this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
+    this.underwaterEl.style.opacity = state.underwater ? '1' : '0';
     this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.btnBike.textContent = `Q: ${state.bikeName}`;
     this.btnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';

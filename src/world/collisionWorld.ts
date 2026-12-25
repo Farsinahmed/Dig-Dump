@@ -31,7 +31,7 @@ export interface StaticObbObstacle extends ObbFootprint {
 
 export type StaticObstacle = StaticCircleObstacle | StaticObbObstacle;
 
-export type KnockOverKind = 'cone' | 'barrel';
+export type KnockOverKind = 'cone' | 'barrel' | 'log';
 
 export interface KnockOverProp {
   kind: KnockOverKind;
@@ -95,6 +95,7 @@ export class CollisionWorld {
   private readonly knockProps: KnockOverProp[] = [];
   private readonly cones: KnockOverProp[] = [];
   private readonly barrels: KnockOverProp[] = [];
+  private readonly logs: KnockOverProp[] = [];
 
   private coneBuffer: VertexBuffer | null = null;
   private coneMatrices: Float32Array | null = null;
@@ -102,6 +103,9 @@ export class CollisionWorld {
   private barrelBuffer: VertexBuffer | null = null;
   private barrelMatrices: Float32Array | null = null;
   private barrelMeshInst: MeshInstance | null = null;
+  private logBuffer: VertexBuffer | null = null;
+  private logMatrices: Float32Array | null = null;
+  private logMeshInst: MeshInstance | null = null;
   private readonly rootEntity: Entity | null;
 
   private readonly scratchMat = new Mat4();
@@ -156,18 +160,80 @@ export class CollisionWorld {
       vx: 0,
       vz: 0,
       yaw: (x * 37 + z * 19) % 360,
-      tipAngle: 0,
+      tipAngle: kind === 'log' ? 1.57 : 0,
       tipVel: 0,
       tipDirX: 1,
       tipDirZ: 0,
-      radius: kind === 'cone' ? 0.36 : 0.45,
-      height: kind === 'cone' ? 0.78 : 1.0,
+      radius: kind === 'cone' ? 0.36 : kind === 'log' ? 0.32 : 0.45,
+      height: kind === 'cone' ? 0.78 : kind === 'log' ? 2.2 : 1.0,
       homeX: x,
       homeZ: z,
     };
     this.knockProps.push(prop);
     if (kind === 'cone') this.cones.push(prop);
-    else this.barrels.push(prop);
+    else if (kind === 'barrel') this.barrels.push(prop);
+    else this.logs.push(prop);
+  }
+
+  /**
+   * Initializes instanced meshes for floating barrels & logs (safe to call even when
+   * default desert cones were skipped in the forest world).
+   */
+  initFloatingPropsRenderer(device: GraphicsDevice, materials: ToonMaterialFactory): void {
+    if (!this.rootEntity) return;
+    const vbFormat = VertexFormat.getDefaultInstancingFormat(device);
+
+    if (this.barrels.length > 0 && !this.barrelBuffer) {
+      const barrelGeo = new CylinderGeometry({ radius: 0.42, height: 0.98, capSegments: 10 });
+      const barrelMesh = Mesh.fromGeometry(device, barrelGeo);
+      const barrelMat = materials.getToonMaterial({ color: PALETTE.truckRed });
+      this.barrelMatrices = new Float32Array(this.barrels.length * 16);
+      this.barrelBuffer = new VertexBuffer(device, vbFormat, this.barrels.length, {
+        data: this.barrelMatrices.buffer as ArrayBuffer,
+        usage: BUFFER_DYNAMIC,
+      });
+      this.barrelMeshInst = new MeshInstance(barrelMesh, barrelMat);
+      this.barrelMeshInst.setInstancing(this.barrelBuffer, true);
+      this.barrelMeshInst.instancingCount = this.barrels.length;
+
+      const barrelEntity = new Entity('InstancedFloatingBarrels');
+      barrelEntity.addComponent('render', {
+        meshInstances: [this.barrelMeshInst],
+        castShadows: false,
+        receiveShadows: true,
+      });
+      if (barrelEntity.render) {
+        barrelEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
+      }
+      this.rootEntity.addChild(barrelEntity);
+    }
+
+    if (this.logs.length > 0 && !this.logBuffer) {
+      const logGeo = new CylinderGeometry({ radius: 0.28, height: 2.2, capSegments: 8 });
+      const logMesh = Mesh.fromGeometry(device, logGeo);
+      const logMat = materials.getToonMaterial({ color: '#7A5130' });
+      this.logMatrices = new Float32Array(this.logs.length * 16);
+      this.logBuffer = new VertexBuffer(device, vbFormat, this.logs.length, {
+        data: this.logMatrices.buffer as ArrayBuffer,
+        usage: BUFFER_DYNAMIC,
+      });
+      this.logMeshInst = new MeshInstance(logMesh, logMat);
+      this.logMeshInst.setInstancing(this.logBuffer, true);
+      this.logMeshInst.instancingCount = this.logs.length;
+
+      const logEntity = new Entity('InstancedFloatingLogs');
+      logEntity.addComponent('render', {
+        meshInstances: [this.logMeshInst],
+        castShadows: false,
+        receiveShadows: true,
+      });
+      if (logEntity.render) {
+        logEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
+      }
+      this.rootEntity.addChild(logEntity);
+    }
+
+    this.syncInstanceBuffers();
   }
 
   resetProps(terrain: TerrainSurface): void {
@@ -581,16 +647,24 @@ export class CollisionWorld {
 
       if (moving) {
         if (inWater && water && water.flowSpeed > 0.01) {
-          // Buoyant loose props drift with the river current and tip horizontally like floating barrels/cones
-          const pushFactor = clamp(water.depth * 1.1, 0.25, 1.0);
-          p.vx += (water.flowX * water.flowSpeed - p.vx) * Math.min(1, 2.4 * dt) * pushFactor;
-          p.vz += (water.flowZ * water.flowSpeed - p.vz) * Math.min(1, 2.4 * dt) * pushFactor;
+          // Buoyant logs & barrels align with current, bob softly, and drift downstream
+          const pushFactor = clamp(water.depth * 1.15, 0.35, 1.0);
+          p.vx += (water.flowX * water.flowSpeed - p.vx) * Math.min(1, 2.6 * dt) * pushFactor;
+          p.vz += (water.flowZ * water.flowSpeed - p.vz) * Math.min(1, 2.6 * dt) * pushFactor;
           if (p.tipAngle < 1.35) {
             p.tipDirX = water.flowX || 1;
             p.tipDirZ = water.flowZ || 0;
             p.tipAngle = Math.min(1.42, p.tipAngle + 1.8 * dt);
           }
           anyActive = true;
+
+          // Loop drifting river logs/barrels back to upstream home once they finish at the terminal lake
+          if (water.tNorm >= 0.96 && (p.kind === 'log' || p.kind === 'barrel')) {
+            p.x = p.homeX;
+            p.z = p.homeZ;
+            p.vx = 0;
+            p.vz = 0;
+          }
         }
 
         p.x = clamp(p.x + p.vx * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
@@ -655,6 +729,7 @@ export class CollisionWorld {
     }
     this.writePropInstances(this.cones, this.coneMatrices, this.coneBuffer);
     this.writePropInstances(this.barrels, this.barrelMatrices, this.barrelBuffer);
+    this.writePropInstances(this.logs, this.logMatrices, this.logBuffer);
   }
 
   private writePropInstances(
@@ -844,6 +919,7 @@ export class CollisionWorld {
   destroy(): void {
     this.coneBuffer?.destroy();
     this.barrelBuffer?.destroy();
+    this.logBuffer?.destroy();
     this.rootEntity?.destroy();
   }
 }

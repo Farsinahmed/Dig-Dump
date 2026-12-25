@@ -48,8 +48,12 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     expect(fordWater.depth).toBeLessThan(0.85);
     expect(fordWater.flowSpeed).toBeGreaterThan(0.35);
 
+    // Narrow rapids push much faster than wide slow terminal lake
+    const rapidPt = pts[Math.round(0.22 * (pts.length - 1))];
+    const rapidWater = terrain.sampleWaterState(rapidPt.x, rapidPt.z);
     const lakeWater = terrain.sampleWaterState(LAKE_CENTER.x, LAKE_CENTER.z);
     expect(lakeWater.depth).toBeGreaterThan(1.8);
+    expect(rapidWater.flowSpeed).toBeGreaterThan(lakeWater.flowSpeed * 4);
   });
 
   it('prevents digging the riverbed or waterfall rock cliff, and recovers submerged units to dry bank', () => {
@@ -79,18 +83,22 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     const pushed = t1.dumpBrush(14, -8, 2.5, scraped);
     expect(Math.abs(pushed - scraped)).toBeLessThan(1e-4);
 
-    // Floating prop buoyed in river drifts downstream
+    // Floating logs and barrels buoyed in river drift downstream
     const cw = new CollisionWorld(1190, null, null, true);
     cw.addKnockOverProp('barrel', FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z, t1);
-    const startProp = cw.getKnockProps()[0];
-    const startX = startProp.x;
-    const startZ = startProp.z;
+    cw.addKnockOverProp('log', FOREST_FORD_CENTER.x - 1, FOREST_FORD_CENTER.z + 2, t1);
+    const startBarrel = cw.getKnockProps()[0];
+    const startLog = cw.getKnockProps()[1];
+    const startBx = startBarrel.x;
+    const startBz = startBarrel.z;
+    const startLx = startLog.x;
+    const startLz = startLog.z;
     for (let i = 0; i < 90; i++) {
       cw.step(1 / 30, t1);
     }
-    const movedDist = Math.hypot(startProp.x - startX, startProp.z - startZ);
-    expect(movedDist).toBeGreaterThan(0.6);
-    expect(startProp.y).toBeGreaterThan(t1.sampleHeight(startProp.x, startProp.z) - 0.5);
+    expect(Math.hypot(startBarrel.x - startBx, startBarrel.z - startBz)).toBeGreaterThan(0.6);
+    expect(Math.hypot(startLog.x - startLx, startLog.z - startLz)).toBeGreaterThan(0.6);
+    expect(startBarrel.y).toBeGreaterThan(t1.sampleHeight(startBarrel.x, startBarrel.z) - 0.5);
 
     // Chunk persistence round-trip
     const saved = t1.exportModifiedChunks();
