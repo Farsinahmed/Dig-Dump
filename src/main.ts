@@ -18,6 +18,7 @@ import { PALETTE, hexColor } from './core/palette';
 import { ToonMaterialFactory } from './core/toonMaterial';
 import { CameraController } from './core/cameraController';
 import { ParticlePool } from './core/particlePool';
+import { ProceduralAudio } from './core/audio';
 import { InputManager } from './input/inputManager';
 import { DEFAULT_CELL_SIZE, TerrainField, type RaycastHit } from './world/terrain';
 import { CursorRing } from './world/cursorRing';
@@ -127,6 +128,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(dirtBike.entity);
 
   const saveManager = new SaveManager();
+  const audio = new ProceduralAudio();
   let dirtMovedM3 = 0;
   let muted = true;
   const inventory: Record<string, number> = {};
@@ -166,6 +168,7 @@ async function bootstrap(): Promise<void> {
           0.6,
         );
         if (missions.recordTruckLoaded(added)) {
+          audio.playMissionChime();
           hud.showToast('Mission 1 Complete: Truck Loaded!');
         }
       }
@@ -173,6 +176,7 @@ async function bootstrap(): Promise<void> {
     },
     onDirtMoved: (delta) => {
       dirtMovedM3 += delta;
+      audio.playDigCrunch();
       saveManager.markDirty();
     },
   });
@@ -185,10 +189,12 @@ async function bootstrap(): Promise<void> {
     },
     onTruckDumped: (dumpedM3, insideDropOff) => {
       dirtMovedM3 += dumpedM3;
+      audio.playDumpRattle();
       saveManager.markDirty();
       if (insideDropOff) {
         const res = missions.recordDelivery(dumpedM3);
         if (res.completedMission2) {
+          audio.playMissionChime();
           hud.showToast('Mission 2 Complete: Drop-Off Delivered!');
         }
       }
@@ -266,8 +272,9 @@ async function bootstrap(): Promise<void> {
     },
     onToggleMute: () => {
       muted = !muted;
+      audio.setMuted(muted);
       saveManager.markDirty();
-      hud.showToast(muted ? 'Audio muted' : 'Audio on (Phase 8 optional)');
+      hud.showToast(muted ? 'Sound muted' : 'Sound enabled');
     },
     onConfirmResetTerrain: () => {
       terrain.reset();
@@ -301,13 +308,22 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  hud.setMuteSupported(false);
+  hud.setMuteSupported(true);
+  audio.setMuted(muted);
   input.attachTouchControls(hud.touchDom);
   applyQualityPreset(quality);
   cameraCtrl.update(0.016, vehicleManager.getActive().getCameraConfig(), terrain, 0);
   if (saved) {
     hud.showToast('Restored saved sandbox');
   }
+
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      audio.unlock();
+    },
+    { passive: true },
+  );
 
   window.addEventListener('resize', () => {
     device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
@@ -442,6 +458,7 @@ async function bootstrap(): Promise<void> {
             );
             if (dug > 0) {
               dirtMovedM3 += dug;
+              audio.playDigCrunch();
               saveManager.markDirty();
             }
           }
@@ -462,6 +479,7 @@ async function bootstrap(): Promise<void> {
             hud.showToast(`Time Trial Started! Hit all ${snap.trialTotalCheckpoints} flags!`);
           } else if (res.finished) {
             saveManager.markDirty();
+            if (res.beatPar) audio.playMissionChime();
             hud.showToast(
               res.beatPar
                 ? `Mission 3 Complete! ${res.finishTimeSec.toFixed(1)}s`
@@ -494,6 +512,7 @@ async function bootstrap(): Promise<void> {
     vehicleManager.updateVisuals(rawDt);
     wheelBatcher.flush();
     cameraCtrl.update(rawDt, active.getCameraConfig(), terrain, activeTf.speedKmh);
+    audio.updateEngine(activeTf.speedKmh, active.id !== 'player', active.id === 'dirtBike');
     hud.tickToast(rawDt);
 
     fpsAccum += rawDt;
