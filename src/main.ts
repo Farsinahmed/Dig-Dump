@@ -147,7 +147,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(cursorRing.root);
 
   const vehicleManager = new VehicleManager();
-  const player = new WorkerPlayer(device, materials, terrain);
+  const player = new WorkerPlayer(device, materials, terrain, textures);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
   const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
   const bikeClearingSpot = new Vec3(-18, 0, -14);

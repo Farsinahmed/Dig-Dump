@@ -60,7 +60,11 @@ export class ProceduralTextureBank {
   constructor(private readonly device: GraphicsDevice, initialQuality: TextureQuality) {
     const texSize = initialQuality === 'eco' ? 256 : 512;
 
-    this.vehicleAtlas = this.register(texSize, initialQuality, (s) => this.paintVehicleAtlas(s));
+    this.vehicleAtlas = this.register(
+      initialQuality === 'eco' ? 512 : 1024,
+      initialQuality,
+      (s) => this.paintVehicleAtlas(s),
+    );
     this.groundBaseTex = this.register(texSize, initialQuality, (s) => this.paintGroundBase(s));
     this.groundDetailTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
       this.paintGroundDetail(s),
@@ -103,7 +107,14 @@ export class ProceduralTextureBank {
     for (let i = 0; i < this.builders.length; i++) {
       const { tex, paint } = this.builders[i];
       const isCompact = tex === this.groundDetailTex || tex === this.waterTex;
-      const targetSize = isCompact ? Math.max(128, baseSize >> 1) : baseSize;
+      const targetSize =
+        tex === this.vehicleAtlas
+          ? quality === 'eco'
+            ? 512
+            : 1024
+          : isCompact
+            ? Math.max(128, baseSize >> 1)
+            : baseSize;
       tex.minFilter = quality === 'eco' ? FILTER_LINEAR_MIPMAP_NEAREST : FILTER_LINEAR_MIPMAP_LINEAR;
       tex.anisotropy = quality === 'eco' ? 1 : 4;
       const canvas = paint(targetSize);
@@ -177,26 +188,33 @@ export class ProceduralTextureBank {
       ctx.fill();
     }
 
-    // Fine scratches
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-    ctx.lineWidth = Math.max(1, size / 320);
-    for (let i = 0; i < 12; i++) {
+    // Chipped paint edge wear + scratches + lower mud splatters
+    ctx.fillStyle = 'rgba(205, 214, 222, 0.58)';
+    for (let i = 0; i < 18; i++) {
+      const ex = pad + rng() * (half - pad * 2.5);
+      const ey = rng() > 0.5 ? pad : half - pad;
+      ctx.fillRect(ex, ey - size / 360, size / 75, size / 240);
+    }
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.54)';
+    ctx.lineWidth = Math.max(1.2, size / 300);
+    for (let i = 0; i < 18; i++) {
       const sx = pad + rng() * (half - pad * 3);
       const sy = pad + rng() * (half - pad * 2);
-      const len = half * (0.04 + rng() * 0.08);
-      const ang = (rng() - 0.5) * 0.8;
+      const len = half * (0.04 + rng() * 0.09);
+      const ang = (rng() - 0.5) * 0.9;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
       ctx.stroke();
     }
 
-    // Warm lower dirt splash speckles
-    for (let i = 0; i < 65; i++) {
+    // Rich lower forest mud & soil splash
+    for (let i = 0; i < 95; i++) {
       const dx = rng() * half;
-      const dy = half * (0.7 + rng() * 0.3);
-      const r = (1.5 + rng() * 4.5) * (size / 512);
-      ctx.fillStyle = `rgba(148, 86, 46, ${0.12 + rng() * 0.22})`;
+      const dy = half * (0.64 + rng() * 0.36);
+      const r = (1.8 + rng() * 5.5) * (size / 512);
+      ctx.fillStyle = `rgba(112, 68, 36, ${0.15 + rng() * 0.25})`;
       ctx.beginPath();
       ctx.arc(dx, dy, r, 0, Math.PI * 2);
       ctx.fill();

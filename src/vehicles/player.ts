@@ -9,6 +9,7 @@ import {
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
@@ -79,7 +80,12 @@ export class WorkerPlayer implements IVehicle {
   private readonly camTarget = new Vec3();
   private readonly rotScratch = new Quat();
 
-  constructor(device: GraphicsDevice, materials: ToonMaterialFactory, terrain: TerrainSurface) {
+  constructor(
+    device: GraphicsDevice,
+    materials: ToonMaterialFactory,
+    terrain: TerrainSurface,
+    textures?: ProceduralTextureBank,
+  ) {
     this.entity = new Entity('WorkerPlayer');
     this.hipPivot = new Entity('WorkerHip');
     this.torsoPivot = new Entity('WorkerTorso');
@@ -101,34 +107,44 @@ export class WorkerPlayer implements IVehicle {
     this.torsoPivot.addChild(this.leftArmPivot);
     this.torsoPivot.addChild(this.rightArmPivot);
 
-    const mat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+    const mat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      keyTag: textures ? 'worker-atlas' : 'notex',
+    });
 
-    // Torso, safety vest, head, hard hat (merged single draw call)
+    // Torso, high-vis safety vest with silver strips, collar, head, hard hat
     const torsoParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.31, 0.2), radius: 0.08 }),
         transform: trsMatrix(0, 0.31, 0),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.29, 0.19, 0.22), radius: 0.06 }),
         transform: trsMatrix(0, 0.33, 0),
         colorHex: PALETTE.sand,
+        atlasTile: [1, 1, 2, 2],
       },
       {
         geometry: new SphereGeometry({ radius: 0.22, latitudeBands: 8, longitudeBands: 10 }),
         transform: trsMatrix(0, 0.82, 0),
         colorHex: '#FAD3B2',
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new SphereGeometry({ radius: 0.25, latitudeBands: 7, longitudeBands: 10 }),
         transform: trsMatrix(0, 0.9, 0, 0, 0, 0, 1.05, 0.72, 1.15),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.2, 0.035, 0.13), radius: 0.02 }),
         transform: trsMatrix(0, 0.87, 0.2),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
     ];
     this.torsoPivot.addComponent('render', {
@@ -137,7 +153,7 @@ export class WorkerPlayer implements IVehicle {
       receiveShadows: true,
     });
 
-    // Shared leg geometry (thigh + work boot)
+    // Shared leg geometry (denim trousers + treaded boots)
     const legMesh = mergeGeometries(
       device,
       [
@@ -145,11 +161,13 @@ export class WorkerPlayer implements IVehicle {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.23, 0.1), radius: 0.04 }),
           transform: trsMatrix(0, -0.23, 0),
           colorHex: '#2C4257',
+          atlasTile: [0, 0, 2, 2],
         },
         {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.15), radius: 0.04 }),
           transform: trsMatrix(0, -0.5, 0.04),
           colorHex: PALETTE.tyreRubber,
+          atlasTile: [1, 0, 2, 2],
         },
       ],
       true,

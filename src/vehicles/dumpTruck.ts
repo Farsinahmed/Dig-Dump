@@ -125,32 +125,127 @@ export class DumpTruck implements IVehicle {
       keyTag: textures ? 'veh-atlas-metal' : 'notex',
     });
 
-    // 1. Chassis + Open-Frame Cab (panel seams/bolts, hazard decals, mud skirt)
+    // 1. Chassis + Detailed Cab (grille, tow hooks, side steps, fuel tanks, mirror arms, mudflaps)
     const chassisParts: GeometryPart[] = [
+      // Frame rails
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.24, 2.7), radius: 0.08 }),
         transform: trsMatrix(0, 0.72, 0),
         colorHex: PALETTE.tyreRubber,
         atlasTile: [0, 1, 2, 2],
       },
+      // Twin chassis fuel tanks & battery boxes (left & right)
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.36, 0.24, 0.28), radius: 0.1 }),
+        geometry: new CylinderGeometry({ radius: 0.26, height: 1.05, capSegments: 10 }),
+        transform: trsMatrix(-1.08, 0.68, 0.15, 90, 0, 0),
+        colorHex: '#464A4E',
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.26, height: 1.05, capSegments: 10 }),
+        transform: trsMatrix(1.08, 0.68, 0.15, 90, 0, 0),
+        colorHex: '#464A4E',
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Cab entry steps (left & right under doors)
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.05, 0.34), radius: 0.02 }),
+        transform: trsMatrix(-1.26, 0.92, 1.48),
+        colorHex: '#50565B',
+        atlasTile: [0, 1, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.05, 0.34), radius: 0.02 }),
+        transform: trsMatrix(1.26, 0.92, 1.48),
+        colorHex: '#50565B',
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Rear rubber mudflaps & red bumper bar
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.28, 0.04), radius: 0.01 }),
+        transform: trsMatrix(-1.28, 0.56, -2.55),
+        colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.28, 0.04), radius: 0.01 }),
+        transform: trsMatrix(1.28, 0.56, -2.55),
+        colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.32, 0.16, 0.16), radius: 0.05 }),
+        transform: trsMatrix(0, 0.72, -2.62),
+        colorHex: PALETTE.truckRed,
+        atlasTile: [1, 1, 2, 2],
+      },
+      // Front bumper + heavy skid plate + hazard accent
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.38, 0.24, 0.3), radius: 0.1 }),
         transform: trsMatrix(0, 0.78, 2.78),
         colorHex: PALETTE.truckRed,
         atlasTile: [1, 1, 2, 2],
       },
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.42, 0.8), radius: 0.14 }),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.76, 0.14, 0.18), radius: 0.04 }),
+        transform: trsMatrix(0, 0.58, 2.76, -25, 0, 0),
+        colorHex: '#6E747B',
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Front hood + radiator grille louvres
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.44, 0.82), radius: 0.14 }),
         transform: trsMatrix(0, 1.32, 2.02),
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.16, 0.14, 0.75), radius: 0.06 }),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.68, 0.28, 0.06), radius: 0.02 }),
+        transform: trsMatrix(0, 1.3, 2.84),
+        colorHex: '#35393E',
+        atlasTile: [1, 1, 2, 2],
+      },
+      // Cab floor & lower doors
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.18, 0.14, 0.78), radius: 0.06 }),
         transform: trsMatrix(0, 1.54, 1.46),
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.08, 0.24, 0.62), radius: 0.03 }),
+        transform: trsMatrix(-1.12, 1.84, 1.48),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.08, 0.24, 0.62), radius: 0.03 }),
+        transform: trsMatrix(1.12, 1.84, 1.48),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Mirror bracket arms + casings
+      {
+        geometry: new CylinderGeometry({ radius: 0.03, height: 0.34, capSegments: 6 }),
+        transform: trsMatrix(-1.16, 2.18, 1.98, 0, 0, 75),
+        colorHex: PALETTE.tyreRubber,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.03, height: 0.34, capSegments: 6 }),
+        transform: trsMatrix(1.16, 2.18, 1.98, 0, 0, -75),
+        colorHex: PALETTE.tyreRubber,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.07, 0.18, 0.05), radius: 0.02 }),
+        transform: trsMatrix(-1.28, 2.14, 1.98, 0, 20, 0),
+        colorHex: PALETTE.tyreRubber,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.07, 0.18, 0.05), radius: 0.02 }),
+        transform: trsMatrix(1.28, 2.14, 1.98, 0, -20, 0),
+        colorHex: PALETTE.tyreRubber,
+      },
+      // Operator seat + steering wheel + dashboard console inside cab
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.11, 0.3), radius: 0.04 }),
         transform: trsMatrix(0, 1.66, 1.44),
@@ -164,17 +259,25 @@ export class DumpTruck implements IVehicle {
         atlasTile: [1, 0, 2, 2],
       },
       {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.88, 0.16, 0.22), radius: 0.04 }),
+        transform: trsMatrix(0, 1.92, 2.02),
+        colorHex: '#2E3237',
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
         geometry: new CylinderGeometry({ radius: 0.2, height: 0.06, capSegments: 10 }),
         transform: trsMatrix(0, 2.06, 1.88, 60, 0, 0),
         colorHex: PALETTE.tyreRubber,
         atlasTile: [0, 1, 2, 2],
       },
+      // Cab rear wall
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.12, 0.56, 0.12), radius: 0.06 }),
         transform: trsMatrix(0, 2.18, 0.82),
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
+      // 4 open-frame cab A/B pillars
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
         transform: trsMatrix(-1.04, 2.16, 2.08),
@@ -199,6 +302,7 @@ export class DumpTruck implements IVehicle {
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
+      // Cab roof cap + visor + roof rack
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.14, 0.09, 0.72), radius: 0.05 }),
         transform: trsMatrix(0, 2.74, 1.48),
@@ -211,6 +315,7 @@ export class DumpTruck implements IVehicle {
         colorHex: PALETTE.truckRed,
         atlasTile: [1, 1, 2, 2],
       },
+      // Roll bar behind cab
       {
         geometry: new CylinderGeometry({ radius: 0.09, height: 1.5, capSegments: 8 }),
         transform: trsMatrix(-1.05, 1.9, 0.62),
@@ -229,6 +334,7 @@ export class DumpTruck implements IVehicle {
         colorHex: PALETTE.truckRed,
         atlasTile: [0, 0, 2, 2],
       },
+      // Exhaust stacks + heat shields
       {
         geometry: new CylinderGeometry({ radius: 0.08, height: 1.55, capSegments: 8 }),
         transform: trsMatrix(-1.16, 1.95, 0.85),
@@ -250,19 +356,23 @@ export class DumpTruck implements IVehicle {
     });
     this.chassisPivot.addChild(chassisEntity);
 
-    // Reflective glass windshield strip & side mirrors (castShadows off)
+    // Reflective glass windshield, rear window & mirror glass faces (castShadows off)
     const truckGlassParts: GeometryPart[] = [
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.16, 0.03), radius: 0.01 }),
-        transform: trsMatrix(0, 2.52, 2.12),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.2, 0.03), radius: 0.01 }),
+        transform: trsMatrix(0, 2.48, 2.12),
       },
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.15, 0.03), radius: 0.01 }),
-        transform: trsMatrix(-1.26, 2.14, 1.95, 0, 20, 0),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.74, 0.22, 0.03), radius: 0.01 }),
+        transform: trsMatrix(0, 2.38, 0.94),
       },
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.15, 0.03), radius: 0.01 }),
-        transform: trsMatrix(1.26, 2.14, 1.95, 0, -20, 0),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.055, 0.15, 0.025), radius: 0.01 }),
+        transform: trsMatrix(-1.28, 2.14, 1.94, 0, 20, 0),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.055, 0.15, 0.025), radius: 0.01 }),
+        transform: trsMatrix(1.28, 2.14, 1.94, 0, -20, 0),
       },
     ];
     const truckGlassEntity = new Entity('DumpTruckGlass');
@@ -278,15 +388,15 @@ export class DumpTruck implements IVehicle {
     });
     this.chassisPivot.addChild(truckGlassEntity);
 
-    // Glowing front headlights + roof lights + rear tail lamps
+    // Glowing front headlights + roof lights + red tail lights
     const truckLightsParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.12, 0.04), radius: 0.02 }),
-        transform: trsMatrix(-0.88, 1.18, 2.83),
+        transform: trsMatrix(-0.96, 1.18, 2.83),
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.12, 0.04), radius: 0.02 }),
-        transform: trsMatrix(0.88, 1.18, 2.83),
+        transform: trsMatrix(0.96, 1.18, 2.83),
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
@@ -309,6 +419,32 @@ export class DumpTruck implements IVehicle {
       receiveShadows: false,
     });
     this.chassisPivot.addChild(truckLightsEntity);
+
+    const rearLightsEntity = new Entity('DumpTruckTailLights');
+    rearLightsEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(
+            device,
+            [
+              {
+                geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.16, 0.09, 0.04), radius: 0.02 }),
+                transform: trsMatrix(-1.02, 0.72, -2.76),
+              },
+              {
+                geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.16, 0.09, 0.04), radius: 0.02 }),
+                transform: trsMatrix(1.02, 0.72, -2.76),
+              },
+            ],
+            false,
+          ),
+          materials.getGlowingLightMaterial('#FF3C44', 1.35),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.chassisPivot.addChild(rearLightsEntity);
 
     // 2. Tilting Dump Bed
     this.bedPivot = new Entity('DumpTruckBedPivot');
@@ -345,6 +481,7 @@ export class DumpTruck implements IVehicle {
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
+      // Left & right side walls + structural outer ribs
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(-1.26, 0.72, 1.4),
@@ -355,6 +492,30 @@ export class DumpTruck implements IVehicle {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(1.26, 0.72, 1.4),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.05, 0.5, 0.09), radius: 0.02 }),
+        transform: trsMatrix(-1.4, 0.72, 0.65),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.05, 0.5, 0.09), radius: 0.02 }),
+        transform: trsMatrix(-1.4, 0.72, 2.05),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.05, 0.5, 0.09), radius: 0.02 }),
+        transform: trsMatrix(1.4, 0.72, 0.65),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.05, 0.5, 0.09), radius: 0.02 }),
+        transform: trsMatrix(1.4, 0.72, 2.05),
+        colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
       {
