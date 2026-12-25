@@ -4,6 +4,8 @@ import {
   computeAtmosphereSample,
   formatTimeOfDay,
 } from '../src/world/atmosphere';
+import { ForestTerrain, FOREST_FORD_CENTER } from '../src/world/forestTerrain';
+import { isInsideWorkstationRoof } from '../src/world/weatherSystem';
 import { migrateSaveState } from '../src/storage/saveManager';
 
 describe('Day/Night cycle, morning fog, and clock persistence', () => {
@@ -46,5 +48,22 @@ describe('Day/Night cycle, morning fog, and clock persistence', () => {
     });
     expect(saved).not.toBeNull();
     expect(saved!.timeOfDay).toBeCloseTo(0.72, 5);
+  });
+
+  it('keeps rain out of workstation and raises river depth/flow mildly during rain without breaking fordability in drizzle', () => {
+    expect(isInsideWorkstationRoof(-24, -20)).toBe(true);
+    expect(isInsideWorkstationRoof(0, 0)).toBe(false);
+
+    const terrain = new ForestTerrain();
+    const dryFord = terrain.sampleWaterState(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
+    terrain.setWeatherState(0.35, 0.5); // Light drizzle
+    const drizzleFord = terrain.sampleWaterState(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
+    terrain.setWeatherState(1.0, 1.0); // Heavy storm
+    const heavyFord = terrain.sampleWaterState(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
+
+    expect(drizzleFord.surfaceY).toBeGreaterThan(dryFord.surfaceY);
+    expect(drizzleFord.depth).toBeLessThan(0.7); // Light rain keeps crossing usable for bikes!
+    expect(heavyFord.flowSpeed).toBeGreaterThan(dryFord.flowSpeed * 1.3);
+    expect(terrain.getWeatherGripFactor()).toBeLessThan(0.75);
   });
 });

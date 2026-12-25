@@ -708,7 +708,8 @@ export class WheelLoader implements IVehicle {
       this.waterDepth = water.depth;
     }
     const waterSlow = 1 / (1 + this.waterDepth * 0.92);
-    const sandFactor = clamp(1 - looseDepth * 0.14, 0.74, 1.0) * waterSlow;
+    const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
+    const sandFactor = clamp(1 - looseDepth * 0.14, 0.74, 1.0) * waterSlow * (0.7 + 0.3 * weatherGrip);
 
     const maxFwdSpeed = (14.5 - loadFrac * 3.2) * sandFactor;
     const maxRevSpeed = (8.2 - loadFrac * 1.4) * sandFactor;

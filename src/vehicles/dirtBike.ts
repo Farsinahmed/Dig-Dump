@@ -578,7 +578,11 @@ export class DirtBike implements IVehicle {
 
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
     const waterSlow = 1 / (1 + this.waterDepth * 1.15);
-    const sandGrip = clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0) * waterSlow;
+    const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
+    const sandGrip =
+      clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0) *
+      waterSlow *
+      (0.65 + 0.35 * weatherGrip);
 
     if (this.grounded) {
       const yawRadG = (this.yawDeg * Math.PI) / 180;

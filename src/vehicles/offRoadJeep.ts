@@ -498,9 +498,10 @@ export class OffRoadJeep implements IVehicle {
     if (water) {
       this.waterDepth = water.depth;
     }
-    // 4x4 snorkel & mud grip holds strong through river crossings & loose dirt
+    // 4x4 snorkel & mud grip holds strong through river crossings, mud & wet rain
     const waterSlow = 1 / (1 + this.waterDepth * 0.62);
-    const mudGrip = clamp(1 - looseDepth * 0.08, 0.82, 1.0) * waterSlow;
+    const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
+    const mudGrip = clamp(1 - looseDepth * 0.08, 0.82, 1.0) * waterSlow * (0.72 + 0.28 * weatherGrip);
 
     const maxFwdSpeed = 22.0 * mudGrip;
     const maxRevSpeed = 10.2 * mudGrip;

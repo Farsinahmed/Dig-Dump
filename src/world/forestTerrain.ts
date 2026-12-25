@@ -504,6 +504,8 @@ export class ForestTerrain implements TerrainSurface {
 
   private streamCenterCx = Math.floor(FOREST_HALF_SIZE / FOREST_CHUNK_WORLD);
   private streamCenterCz = Math.floor(FOREST_HALF_SIZE / FOREST_CHUNK_WORLD);
+  private rainLevelBoost = 0;
+  private wetnessFactor = 0;
   private lastRebuildMs = 0;
   private lastDirtyChunks = 0;
 
@@ -689,12 +691,21 @@ export class ForestTerrain implements TerrainSurface {
     return this.sampleVertexAtGrid(ix, iz).loose;
   }
 
-  /**
-   * Samples river/plunge-pool/lake depth AND downstream water current velocity.
-   * Returns depth = 0 on dry land or atop the timber bridge deck.
-   */
+  setWeatherState(rainIntensity: number, wetness: number): void {
+    this.rainLevelBoost = clamp(rainIntensity, 0, 1);
+    this.wetnessFactor = clamp(wetness, 0, 1);
+  }
+
+  getWeatherGripFactor(): number {
+    return clamp(1 - this.wetnessFactor * 0.24 - this.rainLevelBoost * 0.12, 0.64, 1.0);
+  }
+
   sampleWaterState(worldX: number, worldZ: number): WaterSample {
     const rv = getClosestRiverPoint(worldX, worldZ);
+    const rainSurfaceRise = this.rainLevelBoost * 0.34;
+    const effectiveSurfaceY = rv.surfaceY + rainSurfaceRise;
+    const rainFlowBoost = 1 + this.rainLevelBoost * 0.48;
+
     if (
       Math.abs(worldX - FOREST_BRIDGE.x) <= FOREST_BRIDGE.halfX &&
       Math.abs(worldZ - FOREST_BRIDGE.z) <= FOREST_BRIDGE.halfZ
@@ -704,7 +715,7 @@ export class ForestTerrain implements TerrainSurface {
         flowX: 0,
         flowZ: 0,
         flowSpeed: 0,
-        surfaceY: rv.surfaceY,
+        surfaceY: effectiveSurfaceY,
         distToRiver: rv.dist,
         tNorm: rv.t,
       };
@@ -716,14 +727,14 @@ export class ForestTerrain implements TerrainSurface {
         flowX: 0,
         flowZ: 0,
         flowSpeed: 0,
-        surfaceY: rv.surfaceY,
+        surfaceY: effectiveSurfaceY,
         distToRiver: rv.dist,
         tNorm: rv.t,
       };
     }
 
     const ground = this.sampleRawGroundHeight(worldX, worldZ);
-    const depth = ground < rv.surfaceY ? rv.surfaceY - ground : 0;
+    const depth = ground < effectiveSurfaceY ? effectiveSurfaceY - ground : 0;
     const depthFactor = clamp(depth / 1.15, 0.22, 1.35);
     const widthFactor = clamp(12.5 / Math.max(6.5, rv.halfWidth), 0.22, 1.55);
     const flowScale = depth > 0.02 ? clamp(depthFactor * widthFactor, 0.18, 1.65) : 0;
@@ -731,8 +742,8 @@ export class ForestTerrain implements TerrainSurface {
       depth,
       flowX: rv.dirX,
       flowZ: rv.dirZ,
-      flowSpeed: rv.flowSpeed * flowScale,
-      surfaceY: rv.surfaceY,
+      flowSpeed: rv.flowSpeed * rainFlowBoost * flowScale,
+      surfaceY: effectiveSurfaceY,
       distToRiver: rv.dist,
       tNorm: rv.t,
     };

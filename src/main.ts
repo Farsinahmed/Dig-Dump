@@ -35,6 +35,7 @@ import {
   DEFAULT_TIME_OF_DAY,
   GAME_DAY_REAL_SECONDS,
 } from './world/atmosphere';
+import { WeatherSystem, isInsideWorkstationRoof } from './world/weatherSystem';
 import { TrailBatcher } from './world/trailBatcher';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
@@ -157,6 +158,8 @@ async function bootstrap(): Promise<void> {
     app.scene,
     materials,
   );
+  const weather = new WeatherSystem(device, materials, terrainMat, terrain);
+  app.root.addChild(weather.root);
 
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
@@ -210,6 +213,7 @@ async function bootstrap(): Promise<void> {
     textures.setQuality(preset);
     particles.setEcoMode(preset === 'eco');
     env.setWaterLowQuality(preset === 'eco');
+    weather.setLowQuality(preset === 'eco');
     if (env.sunLightEntity.light) {
       env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
     }
@@ -684,6 +688,24 @@ async function bootstrap(): Promise<void> {
       }
 
       const curSpeedMs = activeTf.speedKmh / 3.6;
+      const rainSt = weather.getState();
+      terrain.setWeatherState(rainSt.intensity, rainSt.wetness);
+      if (movedTrailDist > 1.25 && (rainSt.wetness > 0.35 || rainSt.intensity > 0.25)) {
+        // Extra rain splash spray behind wheels on saturated ground
+        if (quality !== 'eco' && active.id !== 'player') {
+          particles.emitSplash(
+            activeTf.position.x,
+            activeTf.position.y + 0.25,
+            activeTf.position.z,
+            (Math.random() - 0.5) * 1.8,
+            1.1,
+            (Math.random() - 0.5) * 1.8,
+            0.35,
+            1.05,
+            0.42,
+          );
+        }
+      }
       if (wDepth > 0.05 && prevWaterDepth <= 0.05 && curSpeedMs > 1.2) {
         audio.playSplash(Math.min(1, 0.35 + curSpeedMs / 14), activeTf.position.x, activeTf.position.y, activeTf.position.z);
         if (quality !== 'eco') {
@@ -755,10 +777,24 @@ async function bootstrap(): Promise<void> {
       vehicleManager.getOtherDynamicColliders(active.id),
       active.id,
     );
+    const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
+    const camPosNow = cameraEntity.getPosition();
+    weather.step(
+      rawDt,
+      camPosNow.x,
+      camPosNow.y,
+      camPosNow.z,
+      terrain,
+      activeTf.position.x,
+      activeTf.position.z,
+    );
+    const weatherNow = weather.getState();
+    const insideWorkstation = isInsideWorkstationRoof(activeTf.position.x, activeTf.position.z);
+
     const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
     const atmoSample = atmosphere.update(
       timeOfDay,
-      0,
+      weatherNow.intensity,
       null,
       activeTf.position.x,
       activeTf.position.y,
@@ -768,7 +804,6 @@ async function bootstrap(): Promise<void> {
       activeWater.distToRiver,
       Math.max(8, 12),
     );
-    const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
     audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
     audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
     audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);
@@ -884,7 +919,13 @@ async function bootstrap(): Promise<void> {
                 truckBedLifting: false,
                 truckDumping: false,
               };
-    audio.updateFrame(rawDt, activeTele, 1 + Math.sin(simTime * 0.25) * 0.25);
+    audio.updateFrame(
+      rawDt,
+      activeTele,
+      1 + Math.sin(simTime * 0.25) * 0.25 + weatherNow.intensity * 0.45,
+      weatherNow.intensity,
+      insideWorkstation,
+    );
     hud.tickToast(rawDt);
 
     fpsAccum += rawDt;
@@ -939,6 +980,9 @@ async function bootstrap(): Promise<void> {
         volumes: audio.getVolumes(),
         clockText: atmoSample.clockText,
         phaseIcon: atmoSample.phaseIcon,
+        weatherText: weatherNow.label,
+        rainLensOpacity:
+          !insideWorkstation && vehicleManager.isVehicleSeated() ? weatherNow.intensity * 0.72 : 0,
         camLookYawDeg: cameraCtrl.getYawDeg() + 180,
         markers,
       });

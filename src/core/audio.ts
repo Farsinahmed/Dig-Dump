@@ -191,9 +191,12 @@ export class ProceduralAudio {
   private pourFilter: BiquadFilterNode | null = null;
   private reverseBeepTimer = 0;
 
-  // Forest & 3D River / Waterfall Ambience
+  // Forest, 3D River / Waterfall & Rain Ambience
   private windGain: GainNode | null = null;
   private leavesGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private thunderTimer = 18;
   private riverPanner: PannerNode | null = null;
   private riverGain: GainNode | null = null;
   private waterfallPanner: PannerNode | null = null;
@@ -430,6 +433,20 @@ export class ProceduralAudio {
     this.waterfallGain.connect(this.waterfallPanner);
     this.waterfallPanner.connect(this.ambienceBus);
     wfSrc.start();
+
+    // Rain loop (bright crisp droplets outside; warm muffled corrugated roof drum inside workstation)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.pinkNoise;
+    rainSrc.loop = true;
+    this.rainFilter = ctx.createBiquadFilter();
+    this.rainFilter.type = 'lowpass';
+    this.rainFilter.frequency.value = 3400;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    rainSrc.connect(this.rainFilter);
+    this.rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.ambienceBus);
+    rainSrc.start();
   }
 
   private makePanner(ctx: AudioContext, refDist = 6, maxDist = 85, rolloff = 1.15): PannerNode {
@@ -571,7 +588,13 @@ export class ProceduralAudio {
     osc.stop(t + 0.42);
   }
 
-  updateFrame(dt: number, tele: EngineTelemetry, windFactor = 1.0): void {
+  updateFrame(
+    dt: number,
+    tele: EngineTelemetry,
+    windFactor = 1.0,
+    rainIntensity = 0,
+    insideShelter = false,
+  ): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
 
@@ -683,16 +706,51 @@ export class ProceduralAudio {
       }
     }
 
-    // Wind sway & periodic birdsong ambience
+    // Wind sway, rain patter (outside vs muffled workstation roof), thunder & periodic birdsong
     if (this.windGain && this.leavesGain && !this.muted) {
       this.windGain.gain.setTargetAtTime(0.16 * windFactor, t, 0.2);
       this.leavesGain.gain.setTargetAtTime(0.09 * windFactor, t, 0.2);
+      if (this.rainGain && this.rainFilter) {
+        const rainVol = clamp(rainIntensity, 0, 1) * (insideShelter ? 0.24 : 0.42);
+        this.rainGain.gain.setTargetAtTime(rainVol, t, 0.25);
+        this.rainFilter.frequency.setTargetAtTime(insideShelter ? 440 : 1800 + rainIntensity * 2400, t, 0.2);
+      }
+      if (rainIntensity > 0.45) {
+        this.thunderTimer -= dt;
+        if (this.thunderTimer <= 0) {
+          this.thunderTimer = 14 + Math.random() * 22;
+          this.playThunderRumble(rainIntensity);
+        }
+      }
       this.birdTimer -= dt;
       if (this.birdTimer <= 0) {
         this.birdTimer = 3.2 + Math.random() * 4.5;
-        this.playBirdChirp();
+        if (rainIntensity < 0.25) {
+          this.playBirdChirp();
+        }
       }
+    } else if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(0, t, 0.15);
     }
+  }
+
+  private playThunderRumble(intensity: number): void {
+    if (this.muted || !this.ctx || !this.ambienceBus || !this.brownNoise) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownNoise;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(160, t);
+    lp.frequency.exponentialRampToValueAtTime(48, t + 2.4);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.45 * clamp(intensity, 0.3, 1.0), t + 0.22);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.7);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.ambienceBus);
+    src.start(t, Math.random() * 0.8, 2.8);
   }
 
   private playReverseBeep(): void {

@@ -66,6 +66,7 @@ export interface TerrainSurface {
   sampleLooseDepth(worldX: number, worldZ: number): number;
   sampleWaterDepth?(worldX: number, worldZ: number): number;
   sampleWaterState?(worldX: number, worldZ: number): WaterSample;
+  getWeatherGripFactor?(): number;
   raycast(origin: Vec3, direction: Vec3, maxDist?: number, outHit?: RaycastHit): RaycastHit;
   digBrush(
     worldX: number,

@@ -46,6 +46,7 @@ export interface HudViewState {
   clockText: string;
   phaseIcon: string;
   weatherText?: string;
+  rainLensOpacity?: number;
   camLookYawDeg: number;
   markers: readonly MinimapMarker[];
 }
@@ -90,6 +91,7 @@ export class HudController {
   private readonly hintEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly underwaterEl: HTMLElement;
+  private readonly rainLensEl: HTMLElement;
   private readonly fullMapOverlay: HTMLElement;
   private readonly fullMapCanvas: HTMLCanvasElement;
   private readonly fullMapCtx: CanvasRenderingContext2D | null;
@@ -161,6 +163,7 @@ export class HudController {
       </div>
 
       <div class="hud-underwater-tint" id="hud-underwater-tint" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle, rgba(28,148,184,0.32), rgba(10,68,96,0.62));opacity:0;transition:opacity 0.22s ease;z-index:1;"></div>
+      <div id="hud-rain-lens" style="position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at 18% 22%, rgba(220,244,255,0.22) 0 4px, transparent 5px),radial-gradient(circle at 78% 18%, rgba(220,244,255,0.2) 0 3px, transparent 4px),radial-gradient(circle at 86% 74%, rgba(220,244,255,0.22) 0 4px, transparent 5px),radial-gradient(circle at 12% 78%, rgba(220,244,255,0.18) 0 3px, transparent 4px);opacity:0;transition:opacity 0.35s ease;z-index:2;"></div>
       <div class="hud-status-toast" id="hud-toast"></div>
 
       <div class="hud-bottom">
@@ -355,6 +358,7 @@ export class HudController {
     this.hintEl = document.getElementById('hud-hint')!;
     this.toastEl = document.getElementById('hud-toast')!;
     this.underwaterEl = document.getElementById('hud-underwater-tint')!;
+    this.rainLensEl = document.getElementById('hud-rain-lens')!;
     this.fullMapOverlay = document.getElementById('full-map-overlay')!;
     this.fullMapCanvas = document.getElementById('full-map-canvas') as HTMLCanvasElement;
     this.fullMapCtx = this.fullMapCanvas.getContext('2d');
@@ -503,6 +507,7 @@ export class HudController {
 
     this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.underwaterEl.style.opacity = state.underwater ? '1' : '0';
+    this.rainLensEl.style.opacity = String(state.rainLensOpacity ?? 0);
     this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.btnBike.textContent = `Q: ${state.bikeName}`;
     this.btnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';

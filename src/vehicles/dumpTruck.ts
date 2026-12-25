@@ -791,13 +791,14 @@ export class DumpTruck implements IVehicle {
     }
     const waterDrag = 1 + this.waterDepth * 0.95;
     const waterSlow = 1 / waterDrag;
-    const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0) * waterSlow;
+    const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
+    const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0) * waterSlow * (0.65 + 0.35 * weatherGrip);
 
-    // Weight + loose dirt inertia
+    // Weight + loose dirt + wet rain braking & traction
     const maxFwdSpeed = (16.8 - loadFrac * 4.9) * sandFactor;
     const maxRevSpeed = (7.4 - loadFrac * 1.8) * sandFactor;
-    const accel = (12.4 - loadFrac * 5.2) * sandFactor;
-    const steerRate = (82 - loadFrac * 24) * (0.85 + 0.15 * sandFactor);
+    const accel = (12.4 - loadFrac * 5.2) * sandFactor * weatherGrip;
+    const steerRate = (82 - loadFrac * 24) * (0.85 + 0.15 * sandFactor) * weatherGrip;
 
     this.lastThrottle = throttle;
     this.lastSteer = steerInput;
