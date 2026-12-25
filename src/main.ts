@@ -455,6 +455,10 @@ async function bootstrap(): Promise<void> {
       const { statusMessage } = vehicleManager.fixedUpdate(FIXED_DT, stepInput, terrain, collision);
       if (statusMessage) {
         hud.showToast(statusMessage);
+        if (statusMessage.startsWith('Crashed')) {
+          const crashPos = dirtBike.getTransform().position;
+          audio.playImpact(0.95, crashPos.x, crashPos.y + 0.5, crashPos.z);
+        }
         saveManager.markDirty();
       }
       if (dirtBike.getVariantId() !== prevVariant) {

@@ -233,7 +233,7 @@ export class ProceduralAudio {
       return;
     }
     const t = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volumes.master * 0.45, t, 0.04);
+    this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volumes.master * 0.85, t, 0.04);
     this.engineBus.gain.setTargetAtTime(this.volumes.engine, t, 0.04);
     this.sfxBus.gain.setTargetAtTime(this.volumes.sfx, t, 0.04);
     this.ambienceBus.gain.setTargetAtTime(this.volumes.ambience, t, 0.04);
@@ -269,7 +269,15 @@ export class ProceduralAudio {
     this.engineBus.connect(this.masterGain);
     this.sfxBus.connect(this.masterGain);
     this.ambienceBus.connect(this.masterGain);
-    this.masterGain.connect(ctx.destination);
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -12;
+      comp.ratio.value = 4;
+      this.masterGain.connect(comp);
+      comp.connect(ctx.destination);
+    } else {
+      this.masterGain.connect(ctx.destination);
+    }
 
     this.pinkNoise = buildSeamlessNoiseBuffer(ctx, 3.0, 'pink');
     this.brownNoise = buildSeamlessNoiseBuffer(ctx, 3.0, 'brown');
@@ -281,15 +289,15 @@ export class ProceduralAudio {
     };
 
     // 3D positional engine panner (strictly -> engineBus) & vehicle SFX panner (-> sfxBus)
-    this.enginePanner = this.makePanner(ctx);
-    this.vehicleSfxPanner = this.makePanner(ctx);
+    this.enginePanner = this.makePanner(ctx, 14, 120, 0.85);
+    this.vehicleSfxPanner = this.makePanner(ctx, 14, 120, 0.85);
     this.vehicleSfxPanner.connect(this.sfxBus);
     this.engineVoiceGain = ctx.createGain();
     this.engineVoiceGain.gain.value = 0;
     this.engineFilter = ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 320;
-    this.engineFilter.Q.value = 1.4;
+    this.engineFilter.frequency.value = 460;
+    this.engineFilter.Q.value = 1.6;
 
     this.engineFilter.connect(this.engineVoiceGain);
     this.engineVoiceGain.connect(this.enginePanner);
@@ -381,17 +389,17 @@ export class ProceduralAudio {
     this.leavesGain.connect(this.ambienceBus);
     leafSrc.start();
 
-    // 3D Positional River / Creek Rush Loop
-    this.riverPanner = this.makePanner(ctx, 8, 52, 1.3);
+    // 3D Positional River / Creek Rush Loop (audible swell approaching banks/bridge/ford)
+    this.riverPanner = this.makePanner(ctx, 18, 140, 0.95);
     const riverSrc = ctx.createBufferSource();
     riverSrc.buffer = this.pinkNoise;
     riverSrc.loop = true;
     const riverBp = ctx.createBiquadFilter();
     riverBp.type = 'bandpass';
-    riverBp.frequency.value = 880;
-    riverBp.Q.value = 0.7;
+    riverBp.frequency.value = 920;
+    riverBp.Q.value = 0.65;
     this.riverGain = ctx.createGain();
-    this.riverGain.gain.value = 0.22;
+    this.riverGain.gain.value = 0.42;
     riverSrc.connect(riverBp);
     riverBp.connect(this.riverGain);
     this.riverGain.connect(this.riverPanner);
@@ -498,19 +506,18 @@ export class ProceduralAudio {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = kind === 'bike' ? 'sawtooth' : 'triangle';
-    const startHz = kind === 'bike' ? 115 : 44;
-    const catchHz = kind === 'bike' ? 175 : 82;
+    const startHz = kind === 'bike' ? 115 : 48;
+    const catchHz = kind === 'bike' ? 195 : 92;
     osc.frequency.setValueAtTime(startHz, t);
     osc.frequency.linearRampToValueAtTime(catchHz, t + 0.24);
-    osc.frequency.exponentialRampToValueAtTime(startHz * 1.1, t + 0.42);
+    osc.frequency.exponentialRampToValueAtTime(startHz * 1.15, t + 0.42);
     g.gain.setValueAtTime(0.01, t);
-    g.gain.linearRampToValueAtTime(0.22, t + 0.08);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.44);
+    g.gain.linearRampToValueAtTime(0.45, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
     osc.connect(g);
     g.connect(this.enginePanner);
-    this.enginePanner.connect(this.engineBus);
     osc.start(t);
-    osc.stop(t + 0.46);
+    osc.stop(t + 0.48);
   }
 
   private playEngineShutoff(): void {
@@ -519,14 +526,14 @@ export class ProceduralAudio {
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(74, t);
-    osc.frequency.exponentialRampToValueAtTime(24, t + 0.36);
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    osc.frequency.setValueAtTime(84, t);
+    osc.frequency.exponentialRampToValueAtTime(24, t + 0.38);
+    g.gain.setValueAtTime(0.38, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
     osc.connect(g);
     g.connect(this.enginePanner);
     osc.start(t);
-    osc.stop(t + 0.4);
+    osc.stop(t + 0.42);
   }
 
   updateFrame(dt: number, tele: EngineTelemetry, windFactor = 1.0): void {
@@ -589,39 +596,39 @@ export class ProceduralAudio {
 
       const cutoff =
         wantedKind === 'bike'
-          ? 420 + speedNorm * 950 + revNorm * 450
-          : 220 + speedNorm * 380 + revNorm * 240;
+          ? 620 + speedNorm * 1450 + revNorm * 580
+          : 340 + speedNorm * 580 + revNorm * 380;
       this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.07);
 
-      const engineVol = 0.11 + speedNorm * 0.12 + revNorm * 0.09;
+      const engineVol = 0.36 + speedNorm * 0.28 + revNorm * 0.22;
       this.engineVoiceGain.gain.setTargetAtTime(engineVol, t, 0.07);
 
       // Deep slope/load/mud strain sound
       const strain = clamp(tele.loadStrain, 0, 1);
       this.strainOsc.frequency.setTargetAtTime(
-        (wantedKind === 'bike' ? 54 : 36) + speedNorm * 22 - strain * 6,
+        (wantedKind === 'bike' ? 62 : 42) + speedNorm * 24 - strain * 6,
         t,
         0.08,
       );
-      this.strainGain.gain.setTargetAtTime(strain > 0.12 ? strain * 0.18 : 0, t, 0.08);
+      this.strainGain.gain.setTargetAtTime(strain > 0.1 ? strain * 0.38 : 0, t, 0.08);
 
       // Excavator hydraulics & tracks
       const hydActive =
         wantedKind === 'excavator'
           ? clamp(tele.excavatorHydRate, 0, 1)
           : wantedKind === 'truck' && tele.truckBedLifting
-            ? 0.75
+            ? 0.85
             : 0;
-      this.hydFilter?.frequency.setTargetAtTime(480 + hydActive * 320, t, 0.06);
-      this.hydGain.gain.setTargetAtTime(hydActive * 0.14, t, 0.07);
+      this.hydFilter?.frequency.setTargetAtTime(520 + hydActive * 380, t, 0.06);
+      this.hydGain.gain.setTargetAtTime(hydActive * 0.32, t, 0.07);
 
-      const trkVol = wantedKind === 'excavator' ? clamp(tele.speedKmh / 16, 0, 1) * 0.2 : 0;
+      const trkVol = wantedKind === 'excavator' ? clamp(tele.speedKmh / 14, 0, 1) * 0.42 : 0;
       this.trackGain.gain.setTargetAtTime(trkVol, t, 0.08);
 
       // Bucket scrape or dirt pour
       const pourActive = tele.excavatorBucketScrape || tele.excavatorPouring || tele.truckDumping;
-      this.pourFilter?.frequency.setTargetAtTime(tele.excavatorBucketScrape ? 480 : 920, t, 0.05);
-      this.pourGain.gain.setTargetAtTime(pourActive ? 0.19 : 0, t, 0.06);
+      this.pourFilter?.frequency.setTargetAtTime(tele.excavatorBucketScrape ? 520 : 980, t, 0.05);
+      this.pourGain.gain.setTargetAtTime(pourActive ? 0.38 : 0, t, 0.06);
 
       // Dump truck reverse warning beep
       if (wantedKind === 'truck' && tele.isReversing) {
@@ -637,11 +644,11 @@ export class ProceduralAudio {
 
     // Wind sway & periodic birdsong ambience
     if (this.windGain && this.leavesGain && !this.muted) {
-      this.windGain.gain.setTargetAtTime(0.065 * windFactor, t, 0.2);
-      this.leavesGain.gain.setTargetAtTime(0.028 * windFactor, t, 0.2);
+      this.windGain.gain.setTargetAtTime(0.16 * windFactor, t, 0.2);
+      this.leavesGain.gain.setTargetAtTime(0.09 * windFactor, t, 0.2);
       this.birdTimer -= dt;
       if (this.birdTimer <= 0) {
-        this.birdTimer = 3.8 + Math.random() * 5.2;
+        this.birdTimer = 3.2 + Math.random() * 4.5;
         this.playBirdChirp();
       }
     }
@@ -676,7 +683,7 @@ export class ProceduralAudio {
       osc.frequency.setValueAtTime(notes[i], st);
       osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.18, st + 0.06);
       g.gain.setValueAtTime(0.001, st);
-      g.gain.linearRampToValueAtTime(0.045, st + 0.015);
+      g.gain.linearRampToValueAtTime(0.12, st + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, st + 0.085);
       osc.connect(g);
       g.connect(this.ambienceBus);
