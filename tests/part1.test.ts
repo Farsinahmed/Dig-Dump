@@ -51,6 +51,17 @@ class MockWorker implements IVehicle {
   seated = false;
   poseMode = 'standing';
   climbPhase = 0;
+  fallenTimer = 0;
+
+  isFallenOrGettingUp(): boolean {
+    return this.fallenTimer > 0;
+  }
+  fallFromCrash(x: number, y: number, z: number): void {
+    this.seated = false;
+    this.pos.set(x, y, z);
+    this.poseMode = 'ragdoll';
+    this.fallenTimer = 1.0;
+  }
 
   getPosition(): Vec3 {
     return this.pos;
@@ -104,6 +115,11 @@ class MockWorker implements IVehicle {
   exit(): void {}
   resetUpright(): void {}
   fixedUpdate(dt: number, input: ControlInput): void {
+    if (this.fallenTimer > 0) {
+      this.fallenTimer = Math.max(0, this.fallenTimer - dt);
+      if (this.fallenTimer === 0) this.poseMode = 'standing';
+      return;
+    }
     this.pos.z += input.moveZ * 7 * dt;
   }
   updateVisuals(): void {}
@@ -293,5 +309,53 @@ describe('Part 1 collisions and boarding state machine', () => {
     expect(player.isSeated()).toBe(false);
     expect(vm.getActiveId()).toBe('player');
     expect(collision.isSpotClear(player.pos.x, player.pos.z, 0.58, player.pos.y, player.pos.y + 1.75)).toBe(true);
+  });
+
+  it('ejects rider with fall/getup recovery on dirt-bike crash and allows remounting', () => {
+    const terrain = new TerrainField({ cellSize: DEFAULT_CELL_SIZE });
+    const collision = new CollisionWorld(100);
+    const vm = new VehicleManager();
+
+    const player = new MockWorker();
+    const bike = new (class extends MockDriveable {
+      crashPending = false;
+      recoveredOnMount = false;
+      consumeCrashEvent() {
+        if (!this.crashPending) return null;
+        this.crashPending = false;
+        return { x: this.pos.x, y: 1, z: this.pos.z, vx: 6, vy: 5, vz: 6, yawDeg: 0 };
+      }
+      override enter(): void {
+        this.recoveredOnMount = true;
+      }
+    })('dirtBike', 'Dirt Bike', -6, -8);
+
+    vm.register(bike, false);
+    vm.register(player, true);
+    vm.switchImmediate('dirtBike');
+    expect(vm.isVehicleSeated()).toBe(true);
+
+    bike.crashPending = true;
+    const step = vm.fixedUpdate(1 / 60, makeInput(), terrain, collision);
+    expect(step.statusMessage).toContain('Crashed');
+    expect(vm.getActiveId()).toBe('player');
+    expect(player.isFallenOrGettingUp()).toBe(true);
+    expect(player.poseMode).toBe('ragdoll');
+
+    // Finish fall -> get up
+    for (let i = 0; i < 80; i++) {
+      vm.fixedUpdate(1 / 60, makeInput(), terrain, collision);
+    }
+    expect(player.isFallenOrGettingUp()).toBe(false);
+    expect(player.poseMode).toBe('standing');
+
+    // Walk back and remount the crashed bike -> picks it up & enters seated!
+    vm.fixedUpdate(1 / 60, makeInput({ selectVehicleId: 'dirtBike' }), terrain, collision);
+    for (let i = 0; i < 120; i++) {
+      vm.fixedUpdate(1 / 60, makeInput(), terrain, collision);
+      if (vm.getBoardingState() === 'seated') break;
+    }
+    expect(vm.getBoardingState()).toBe('seated');
+    expect(bike.recoveredOnMount).toBe(true);
   });
 });

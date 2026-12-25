@@ -353,6 +353,30 @@ export class VehicleManager {
 
     const player = this.getWorkerPlayer();
 
+    // Check if the dirt bike just crashed while rider was seated -> eject into ragdoll fall!
+    const activeBike = active.id === 'dirtBike' ? (active as unknown as {
+      consumeCrashEvent?: () => { x: number; y: number; z: number; vx: number; vy: number; vz: number; yawDeg: number } | null;
+    }) : null;
+    const crashEv = activeBike?.consumeCrashEvent?.();
+    if (crashEv && player && this.boardingState === 'seated') {
+      active.exit();
+      this.activeId = 'player';
+      this.boardingState = 'onFoot';
+      this.targetVehicleId = null;
+      this.queuedTargetVehicleId = null;
+      player.fallFromCrash(crashEv.x, crashEv.y, crashEv.z, crashEv.vx, crashEv.vy, crashEv.vz, crashEv.yawDeg);
+      statusMessage = 'Crashed! Getting back up...';
+    }
+
+    // Lock vehicle/boarding actions while rider is recovering from a crash
+    if (player?.isFallenOrGettingUp() && this.activeId === 'player') {
+      this.boardingState = 'onFoot';
+      this.targetVehicleId = null;
+      const others = this.getOtherDynamicColliders(player.id);
+      player.fixedUpdate(dt, input, terrain, collision, others);
+      return { statusMessage };
+    }
+
     if (this.boardingState === 'walkingToVehicle' && player && this.targetVehicleId) {
       const target = this.vehicles.get(this.targetVehicleId);
       if (!target || target.id === 'player' || !target.getBoardingMountInfo) {
@@ -471,6 +495,8 @@ export class VehicleManager {
         );
         player.updateVisuals();
       }
+    } else if (player && this.activeId === 'player') {
+      player.updateVisuals();
     }
   }
 }

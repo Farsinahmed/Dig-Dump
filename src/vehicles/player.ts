@@ -29,7 +29,7 @@ const PLAYER_RADIUS = 0.58;
 const PLAYER_HEIGHT = 1.75;
 const MIN_CLIMB_NORMAL_Y = 0.56;
 
-export type WorkerVisualPose = 'standing' | 'climbing' | 'cab' | 'bike';
+export type WorkerVisualPose = 'standing' | 'climbing' | 'cab' | 'bike' | 'ragdoll' | 'getup';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -73,6 +73,9 @@ export class WorkerPlayer implements IVehicle {
   private lastMoveX = 0;
   private lastMoveZ = 0;
   private seated = false;
+  private fallPhase: 'none' | 'flying' | 'down' | 'getup' = 'none';
+  private fallTimer = 0;
+  private fallRollDeg = 0;
   private visualPose: WorkerVisualPose = 'standing';
   private climbPhase = 0;
 
@@ -227,6 +230,35 @@ export class WorkerPlayer implements IVehicle {
     return this.seated;
   }
 
+  isFallenOrGettingUp(): boolean {
+    return this.fallPhase !== 'none';
+  }
+
+  /**
+   * Launches the rider into a ragdoll-style tumble from a dirt-bike crash,
+   * followed by ground rest and an animated push-up / get-up recovery.
+   */
+  fallFromCrash(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    yawDeg: number,
+  ): void {
+    this.seated = false;
+    this.entity.enabled = true;
+    this.pos.set(x, y, z);
+    this.vel.set(vx, vy, vz);
+    this.yawDeg = yawDeg;
+    this.grounded = false;
+    this.fallPhase = 'flying';
+    this.fallTimer = 0;
+    this.fallRollDeg = 18;
+    this.visualPose = 'ragdoll';
+  }
+
   consumeStepAudioEvent(): boolean {
     const fired = this.stepTriggered;
     this.stepTriggered = false;
@@ -343,6 +375,9 @@ export class WorkerPlayer implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): boolean {
+    if (this.fallPhase !== 'none') {
+      return false;
+    }
     this.visualPose = 'standing';
     this.seated = false;
     this.lastMoveX = 0;
@@ -400,6 +435,11 @@ export class WorkerPlayer implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
+    if (this.fallPhase !== 'none') {
+      this.stepFallState(dt, terrain, collision, otherVehicles);
+      return;
+    }
+
     this.visualPose = 'standing';
     this.seated = false;
     this.lastMoveX = input.moveX;
@@ -520,6 +560,104 @@ export class WorkerPlayer implements IVehicle {
     }
   }
 
+  private stepFallState(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    this.fallTimer += dt;
+    this.lastMoveX = 0;
+    this.lastMoveZ = 0;
+
+    if (this.fallPhase === 'flying') {
+      this.visualPose = 'ragdoll';
+      this.vel.y += GRAVITY * dt;
+      const drag = Math.exp(-1.1 * dt);
+      this.vel.x *= drag;
+      this.vel.z *= drag;
+      this.fallRollDeg += 340 * dt;
+
+      const prevX = this.pos.x;
+      const prevZ = this.pos.z;
+      const res = collision.resolveSweptCircleMotion(
+        prevX,
+        prevZ,
+        prevX + this.vel.x * dt,
+        prevZ + this.vel.z * dt,
+        PLAYER_RADIUS,
+        this.vel.x,
+        this.vel.z,
+        otherVehicles,
+        this.id,
+        this.pos.y,
+        this.pos.y + PLAYER_HEIGHT,
+      );
+      this.pos.x = res.x;
+      this.pos.z = res.z;
+      if (res.collided) {
+        this.vel.x *= -0.3;
+        this.vel.z *= -0.3;
+      }
+
+      this.pos.y += this.vel.y * dt;
+      const gy = terrain.sampleHeight(this.pos.x, this.pos.z);
+      if (this.pos.y <= gy) {
+        this.pos.y = gy;
+        this.vel.y = 0;
+        this.vel.x *= 0.45;
+        this.vel.z *= 0.45;
+        this.grounded = true;
+        this.fallPhase = 'down';
+        this.fallTimer = 0;
+        this.fallRollDeg = 88;
+      }
+      this.speedKmh = Math.hypot(this.vel.x, this.vel.z) * 3.6;
+      return;
+    }
+
+    if (this.fallPhase === 'down') {
+      this.visualPose = 'ragdoll';
+      const drag = Math.exp(-7.5 * dt);
+      this.vel.x *= drag;
+      this.vel.z *= drag;
+      const res = collision.resolveSweptCircleMotion(
+        this.pos.x,
+        this.pos.z,
+        this.pos.x + this.vel.x * dt,
+        this.pos.z + this.vel.z * dt,
+        PLAYER_RADIUS,
+        this.vel.x,
+        this.vel.z,
+        otherVehicles,
+        this.id,
+        this.pos.y,
+        this.pos.y + 0.8,
+      );
+      this.pos.x = res.x;
+      this.pos.z = res.z;
+      this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+      this.speedKmh = Math.hypot(this.vel.x, this.vel.z) * 3.6;
+      if (this.fallTimer >= 0.55) {
+        this.fallPhase = 'getup';
+        this.fallTimer = 0;
+        this.vel.set(0, 0, 0);
+      }
+      return;
+    }
+
+    // Get-up animation (0.55s) before standing & remounting freely
+    this.visualPose = 'getup';
+    this.speedKmh = 0;
+    this.fallRollDeg = lerp(88, 0, clamp(this.fallTimer / 0.55, 0, 1));
+    if (this.fallTimer >= 0.55) {
+      this.fallPhase = 'none';
+      this.fallRollDeg = 0;
+      this.visualPose = 'standing';
+      this.grounded = true;
+    }
+  }
+
   updateVisuals(): void {
     if (this.visualPose === 'standing') {
       this.entity.setPosition(this.pos);
@@ -535,6 +673,32 @@ export class WorkerPlayer implements IVehicle {
       this.rightLegPivot.setLocalEulerAngles(swing * 38 * moveScale, 0, 0);
       this.leftArmPivot.setLocalEulerAngles(swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, -6);
       this.rightArmPivot.setLocalEulerAngles(-swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, 6);
+      return;
+    }
+
+    if (this.visualPose === 'ragdoll') {
+      this.entity.setPosition(this.pos.x, this.pos.y + 0.25, this.pos.z);
+      this.entity.setEulerAngles(this.fallRollDeg, this.yawDeg, this.fallRollDeg * 0.45);
+      this.hipPivot.setLocalPosition(0, 0.36, 0);
+      this.torsoPivot.setLocalEulerAngles(25, 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(-32, 0, -24);
+      this.rightLegPivot.setLocalEulerAngles(28, 0, 26);
+      this.leftArmPivot.setLocalEulerAngles(-115, 0, -45);
+      this.rightArmPivot.setLocalEulerAngles(40, 0, 48);
+      return;
+    }
+
+    if (this.visualPose === 'getup') {
+      const t = clamp(this.fallTimer / 0.55, 0, 1);
+      const ease = t * t * (3 - 2 * t);
+      this.entity.setPosition(this.pos);
+      this.entity.setEulerAngles(lerp(82, 0, ease), this.yawDeg, lerp(24, 0, ease));
+      this.hipPivot.setLocalPosition(0, lerp(0.28, 0.58, ease), 0);
+      this.torsoPivot.setLocalEulerAngles(lerp(42, 0, ease), 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(lerp(-58, 0, ease), 0, lerp(-14, 0, ease));
+      this.rightLegPivot.setLocalEulerAngles(lerp(-24, 0, ease), 0, lerp(14, 0, ease));
+      this.leftArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(-18, 0, ease));
+      this.rightArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(18, 0, ease));
       return;
     }
 

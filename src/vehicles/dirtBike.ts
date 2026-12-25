@@ -81,8 +81,19 @@ export class DirtBike implements IVehicle {
   private suspensionSquat = 0;
   private suspensionVel = 0;
 
-  private crashedTimer = 0;
+  private crashedDown = false;
   private crashRollDeg = 0;
+  private crashRollTarget = 84;
+  private crashSpinRate = 0;
+  private crashEjectEvent: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    yawDeg: number;
+  } | null = null;
   private dustTimer = 0;
   private waterDepth = 0;
   private nearStand = false;
@@ -334,13 +345,66 @@ export class DirtBike implements IVehicle {
   }
 
   enter(): void {
-    // WorkerPlayer sits visually via VehicleManager + seatAnchor
+    // WorkerPlayer sits visually via VehicleManager + seatAnchor; stand bike upright on mount
+    if (this.crashedDown) {
+      this.crashedDown = false;
+      this.crashRollDeg = 0;
+      this.crashSpinRate = 0;
+    }
   }
 
   exit(): void {
     this.speed *= 0.2;
     this.leanDeg = 0;
     this.wheelieDeg = 0;
+  }
+
+  consumeCrashEvent(): {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    yawDeg: number;
+  } | null {
+    const ev = this.crashEjectEvent;
+    this.crashEjectEvent = null;
+    return ev;
+  }
+
+  isCrashedDown(): boolean {
+    return this.crashedDown;
+  }
+
+  private triggerCrash(ejectSpeed: number, rollSign = 1): void {
+    if (this.crashedDown) return;
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+
+    this.crashedDown = true;
+    this.crashRollTarget = 84 * (rollSign >= 0 ? 1 : -1);
+    this.crashSpinRate = (this.lastSteer >= 0 ? 1 : -1) * Math.min(180, 75 + ejectSpeed * 6);
+    this.speed = clamp(ejectSpeed * 0.45, -6, 9);
+    this.verticalVel = 0;
+    this.grounded = true;
+    this.airPitchOffsetDeg = 0;
+    this.wheelieDeg = 0;
+
+    this.crashEjectEvent = {
+      x: this.pos.x,
+      y: this.pos.y + 0.95,
+      z: this.pos.z,
+      vx: fwdX * Math.max(4.5, ejectSpeed * 0.65) + rightX * rollSign * 1.4,
+      vy: Math.max(4.2, Math.min(8.5, ejectSpeed * 0.36)),
+      vz: fwdZ * Math.max(4.5, ejectSpeed * 0.65) + rightZ * rollSign * 1.4,
+      yawDeg: this.yawDeg,
+    };
+
+    this.particles.emitDust(this.pos.x, this.pos.y + 0.5, this.pos.z, 0, 1.8, 0, 0.6, 1.6, 0.8);
   }
 
   resetUpright(terrain: TerrainSurface): void {
@@ -354,8 +418,10 @@ export class DirtBike implements IVehicle {
     this.airPitchOffsetDeg = 0;
     this.wheelieDeg = 0;
     this.leanDeg = 0;
-    this.crashedTimer = 0;
+    this.crashedDown = false;
     this.crashRollDeg = 0;
+    this.crashSpinRate = 0;
+    this.crashEjectEvent = null;
     this.suspensionSquat = 0;
     this.suspensionVel = 0;
     this.updateVisuals();
@@ -380,14 +446,36 @@ export class DirtBike implements IVehicle {
     this.suspensionVel += springF * dt;
     this.suspensionSquat = clamp(this.suspensionSquat + this.suspensionVel * dt, -0.24, 0.08);
 
-    // Crash slide/tumble -> upright recovery
-    if (this.crashedTimer > 0) {
-      this.crashedTimer -= dt;
-      this.crashRollDeg = moveToward(this.crashRollDeg, 88, 290 * dt);
-      this.speed = moveToward(this.speed, 0, 14 * dt);
-      if (this.crashedTimer <= 0) {
-        this.resetUpright(terrain);
+    // Bike tumbles and slides to rest on its side until remounted or reset
+    if (this.crashedDown) {
+      this.crashRollDeg = moveToward(this.crashRollDeg, this.crashRollTarget, 310 * dt);
+      this.yawDeg += this.crashSpinRate * dt;
+      this.crashSpinRate *= Math.exp(-3.6 * dt);
+      this.speed = moveToward(this.speed, 0, 11.5 * dt);
+      if (Math.abs(this.speed) > 0.08) {
+        const yRad = (this.yawDeg * Math.PI) / 180;
+        const svx = Math.sin(yRad) * this.speed;
+        const svz = Math.cos(yRad) * this.speed;
+        const res = collision.resolveSweptCircleMotion(
+          this.pos.x,
+          this.pos.z,
+          this.pos.x + svx * dt,
+          this.pos.z + svz * dt,
+          0.95,
+          svx,
+          svz,
+          otherVehicles,
+          this.id,
+          this.pos.y,
+          this.pos.y + 1.1,
+        );
+        this.pos.x = res.x;
+        this.pos.z = res.z;
+        if (res.collided) this.speed *= -0.25;
       }
+      this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.12;
+      this.pitchDeg *= Math.exp(-6 * dt);
+      this.leanDeg *= Math.exp(-6 * dt);
       return;
     }
 
@@ -486,9 +574,8 @@ export class DirtBike implements IVehicle {
     this.pos.z = res.z;
     if (res.collided) {
       if (preHitSpeed > 15.5) {
-        this.crashedTimer = 0.78;
-        this.speed *= -0.22;
-        this.particles.emitDust(this.pos.x, this.pos.y + 0.6, this.pos.z, 0, 1.5, 0, 0.5, 1.4, 0.7);
+        this.triggerCrash(preHitSpeed, this.lastSteer >= 0 ? 1 : -1);
+        return;
       } else {
         this.speed *= 0.35;
       }
@@ -526,10 +613,8 @@ export class DirtBike implements IVehicle {
         this.pos.y = wheelGroundY;
         const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
         if ((badLanding && impactVel < -5.5) || impactVel < -16.5) {
-          this.crashedTimer = 0.85;
-          this.verticalVel = 0;
-          this.grounded = true;
           this.suspensionSquat = -0.22;
+          this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
           return;
         }
         // Absorb jump compression in bike suspension
@@ -613,7 +698,7 @@ export class DirtBike implements IVehicle {
       throttleInput: this.lastThrottle,
       steerInput: this.lastSteer,
       mode: 'vehicle',
-      freezeAutoFollow: this.crashedTimer > 0,
+      freezeAutoFollow: this.crashedDown,
     };
   }
 
@@ -651,8 +736,9 @@ export class DirtBike implements IVehicle {
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
-    this.crashedTimer = 0;
+    this.crashedDown = false;
     this.crashRollDeg = 0;
+    this.crashSpinRate = 0;
     this.updateVisuals();
   }
 }
