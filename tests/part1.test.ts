@@ -26,6 +26,7 @@ function makeInput(overrides: Partial<ControlInput> = {}): ControlInput {
     resetCameraJustPressed: false,
     debugCollidersJustPressed: false,
     parkingBrakeJustPressed: false,
+    hornJustPressed: false,
     bucketLiftHeld: 0,
     bucketLiftDelta: 0,
     bikeVariantJustPressed: false,
@@ -252,7 +253,7 @@ describe('Part 1 collisions and boarding state machine', () => {
     expect(circleRes.x).toBeLessThan(0);
 
     // Swept OBB also catches thin obstacle without passing through
-    const obbRes = world.resolveSweptObbMotion(-2.5, 0, 2.5, 0, 1.2, 1.5, Math.PI * 0.5, 20, 0, thinBucket, 'dumpTruck', 0, 2.5);
+    const obbRes = world.resolveSweptObbMotion(-2.5, 0, 2.5, 0, 1.2, 1.5, Math.PI * 0.5, 20, 0, thinBucket, 'haulTruck', 0, 2.5);
     expect(obbRes.collided).toBe(true);
     expect(obbRes.x).toBeLessThan(0);
   });
@@ -264,7 +265,7 @@ describe('Part 1 collisions and boarding state machine', () => {
 
     const player = new MockWorker();
     const excavator = new MockDriveable('excavator', 'Excavator', -2, -8);
-    const truck = new MockDriveable('dumpTruck', 'Dump Truck', 6, -8);
+    const truck = new MockDriveable('haulTruck', 'Mining Haul Truck', 6, -8);
     const bike = new MockDriveable('dirtBike', 'Dirt Bike', -14, -8);
 
     vm.register(excavator, false);
@@ -369,12 +370,12 @@ describe('Part 1 collisions and boarding state machine', () => {
     world.addStaticObstacle({ id: 'bridge-pier', kind: 'circle', x: 20, z: 0, radius: 0.45, minY: -3, maxY: 2.1 });
 
     // OBB waist check catches thin tree even when moving laterally/perpendicularly
-    const treeHit = world.resolveSweptObbMotion(0, 0, 0, 6, 1.55, 2.75, Math.PI * 0.5, 0, 12, [], 'dumpTruck', 0, 2.8);
+    const treeHit = world.resolveSweptObbMotion(0, 0, 0, 6, 1.55, 2.75, Math.PI * 0.5, 0, 12, [], 'haulTruck', 0, 2.8);
     expect(treeHit.collided).toBe(true);
     expect(treeHit.hitTag).toBe('thin-birch');
 
     // Vehicle crossing ON bridge deck clears underwater pier; low river crossing is blocked!
-    const onDeck = world.resolveSweptObbMotion(18, 0, 22, 0, 1.5, 2.5, Math.PI * 0.5, 10, 0, [], 'dumpTruck', 2.35, 5.1);
+    const onDeck = world.resolveSweptObbMotion(18, 0, 22, 0, 1.5, 2.5, Math.PI * 0.5, 10, 0, [], 'haulTruck', 2.35, 5.1);
     expect(onDeck.collided).toBe(false);
     const underDeck = world.resolveSweptCircleMotion(18, 0, 22, 0, 0.9, 10, 0, [], 'dirtBike', -0.5, 1.1);
     expect(underDeck.collided).toBe(true);

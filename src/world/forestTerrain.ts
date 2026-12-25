@@ -39,7 +39,7 @@ export const FOREST_BRIDGE: BridgeBounds = {
   x: 76,
   z: 0,
   halfX: 16.5,
-  halfZ: 3.6,
+  halfZ: 4.8,
   deckY: 2.35,
 };
 
@@ -391,9 +391,9 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     }
   }
 
-  // Timber bridge East & West approach ramps at z = 0
+  // Timber bridge East & West approach ramps at z = 0 (widened for Giant Mining Haul Truck)
   const laneDistZ = Math.abs(z);
-  const inBridgeLaneZ = 1 - smoothstep(3.0, 7.5, laneDistZ);
+  const inBridgeLaneZ = 1 - smoothstep(4.2, 8.8, laneDistZ);
   const westRampFactor = clamp(
     inBridgeLaneZ * smoothstep(42, 59.5, x) * (1 - smoothstep(59.6, 62, x)),
     0,
@@ -408,12 +408,12 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   if (rampSum > 0.001) {
     base = Math.max(base, rampSum * FOREST_BRIDGE.deckY);
   }
-  if (x >= 32 && x <= 59.5 && riverDist > 16 && laneDistZ < 7.5) {
+  if (x >= 32 && x <= 59.5 && riverDist > 16 && laneDistZ < 8.8) {
     const rT = clamp((x - 36) / (59.5 - 36), 0, 1);
     const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
     base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
   }
-  if (x >= 92.5 && x <= 114 && riverDist > 16 && laneDistZ < 7.5) {
+  if (x >= 92.5 && x <= 114 && riverDist > 16 && laneDistZ < 8.8) {
     const rT = clamp((114 - x) / (114 - 92.5), 0, 1);
     const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
     base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);

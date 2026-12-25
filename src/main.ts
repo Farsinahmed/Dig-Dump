@@ -45,7 +45,7 @@ import { TrailBatcher } from './world/trailBatcher';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
-import { DumpTruck } from './vehicles/dumpTruck';
+import { MiningHaulTruck } from './vehicles/miningHaulTruck';
 import { WheelLoader } from './vehicles/wheelLoader';
 import { OffRoadJeep } from './vehicles/offRoadJeep';
 import { DirtBike } from './vehicles/dirtBike';
@@ -185,7 +185,7 @@ async function bootstrap(): Promise<void> {
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain, textures);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
-  const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
+  const haulTruck = new MiningHaulTruck(device, materials, terrain, particles, wheelBatcher, textures);
   const wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
   const jeep = new OffRoadJeep(device, materials, terrain, particles, wheelBatcher, textures);
   const bikeClearingSpot = new Vec3(-18, 0, -14);
@@ -200,7 +200,7 @@ async function bootstrap(): Promise<void> {
   );
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
-  app.root.addChild(dumpTruck.entity);
+  app.root.addChild(haulTruck.entity);
   app.root.addChild(wheelLoader.entity);
   app.root.addChild(jeep.entity);
   app.root.addChild(dirtBike.entity);
@@ -229,25 +229,25 @@ async function bootstrap(): Promise<void> {
 
   excavator.setTransferHost({
     isTruckBedInRange: (x, z) => {
-      dumpTruck.getBedWorldCenter(bedCenterScratch);
+      haulTruck.getBedWorldCenter(bedCenterScratch);
       const exPos = excavator.getTransform().position;
       const tipToBed = Math.hypot(x - bedCenterScratch.x, z - bedCenterScratch.z);
       const cabToBed = Math.hypot(exPos.x - bedCenterScratch.x, exPos.z - bedCenterScratch.z);
-      return tipToBed <= 4.8 && cabToBed <= 10.5;
+      return tipToBed <= 6.2 && cabToBed <= 12.2;
     },
     getTruckUnloadTarget: (out) => {
-      const target = dumpTruck.getBedWorldCenter(out ?? bedCenterScratch);
+      const target = haulTruck.getBedWorldCenter(out ?? bedCenterScratch);
       return {
         center: target,
-        topY: dumpTruck.getBedTopY(),
-        radius: 2.3,
+        topY: haulTruck.getBedTopY(),
+        radius: 3.1,
       };
     },
     tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
-      const added = dumpTruck.addLoadM3(amountM3);
+      const added = haulTruck.addLoadM3(amountM3);
       if (added > 0) {
         saveManager.markDirty();
-        dumpTruck.getBedWorldCenter(bedCenterScratch);
+        haulTruck.getBedWorldCenter(bedCenterScratch);
         particles.emitDirtChunk(
           bx,
           by,
@@ -268,21 +268,25 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  dumpTruck.setDeliveryHost({
+  haulTruck.setDeliveryHost({
     isInsideDropOffZone: () => false,
     onTruckDumped: (dumpedM3) => {
       dirtMovedM3 += dumpedM3;
       audio.playDumpRattle();
       saveManager.markDirty();
     },
+    onHornPressed: (hx, hy, hz) => {
+      audio.unlock();
+      audio.playTruckHorn(hx, hy, hz);
+    },
   });
 
   wheelLoader.setTransferHost({
     tryLoadDumpTruck: (bx, by, bz, amountM3) => {
-      dumpTruck.getBedWorldCenter(bedCenterScratch);
+      haulTruck.getBedWorldCenter(bedCenterScratch);
       const dist = Math.hypot(bx - bedCenterScratch.x, bz - bedCenterScratch.z);
-      if (dist > 4.9) return 0;
-      const added = dumpTruck.addLoadM3(amountM3);
+      if (dist > 6.4) return 0;
+      const added = haulTruck.addLoadM3(amountM3);
       if (added > 0) {
         dirtMovedM3 += added;
         audio.playDumpRattle();
@@ -294,7 +298,7 @@ async function bootstrap(): Promise<void> {
   });
 
   vehicleManager.register(excavator, false);
-  vehicleManager.register(dumpTruck, false);
+  vehicleManager.register(haulTruck, false);
   vehicleManager.register(wheelLoader, false);
   vehicleManager.register(jeep, false);
   vehicleManager.register(dirtBike, false);
@@ -441,7 +445,7 @@ async function bootstrap(): Promise<void> {
       const home =
         a.id === 'excavator'
           ? [-15, -2]
-          : a.id === 'dumpTruck'
+          : a.id === 'haulTruck'
             ? [-6, -14]
             : a.id === 'wheelLoader'
               ? [-2, -23]
@@ -478,7 +482,7 @@ async function bootstrap(): Promise<void> {
       collision.resetProps(terrain);
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
-      dumpTruck.resetUpright(terrain);
+      haulTruck.resetUpright(terrain);
       wheelLoader.resetUpright(terrain);
       jeep.resetUpright(terrain);
       dirtBike.resetUpright(terrain);
@@ -493,8 +497,8 @@ async function bootstrap(): Promise<void> {
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       excavator.setBucketM3(0);
-      dumpTruck.resetUpright(terrain);
-      dumpTruck.setLoadM3(0);
+      haulTruck.resetUpright(terrain);
+      haulTruck.setLoadM3(0);
       wheelLoader.resetUpright(terrain);
       wheelLoader.setBucketM3(0);
       jeep.resetUpright(terrain);
@@ -795,8 +799,8 @@ async function bootstrap(): Promise<void> {
         const w =
           active.id === 'excavator'
             ? 2.1
-            : active.id === 'dumpTruck' || active.id === 'wheelLoader'
-              ? 2.2
+            : active.id === 'haulTruck' || active.id === 'wheelLoader'
+              ? 3.1
               : active.id === 'jeep'
                 ? 1.55
                 : active.id === 'player'
@@ -905,7 +909,7 @@ async function bootstrap(): Promise<void> {
     colliderDebug.update(collision, terrain, [
       ...player.getDynamicColliders(),
       ...excavator.getDynamicColliders(),
-      ...dumpTruck.getDynamicColliders(),
+      ...haulTruck.getDynamicColliders(),
       ...wheelLoader.getDynamicColliders(),
       ...jeep.getDynamicColliders(),
       ...dirtBike.getDynamicColliders(),
@@ -951,7 +955,7 @@ async function bootstrap(): Promise<void> {
     audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);
 
     const exAudio = excavator.getAudioState();
-    const trAudio = dumpTruck.getAudioState();
+    const trAudio = haulTruck.getAudioState();
     const wlAudio = wheelLoader.getAudioState();
     const jpAudio = jeep.getAudioState();
     const bkAudio = dirtBike.getAudioState();
@@ -976,7 +980,7 @@ async function bootstrap(): Promise<void> {
             truckBedLifting: false,
             truckDumping: false,
           }
-        : active.id === 'dumpTruck'
+        : active.id === 'haulTruck'
           ? {
               activeVehicleId: active.id,
               vehiclePos: activeTf.position,
@@ -1080,7 +1084,8 @@ async function bootstrap(): Promise<void> {
       const seatedExcavator = vehicleManager.isVehicleSeated() && active.id === 'excavator';
       const seatedLoader = vehicleManager.isVehicleSeated() && active.id === 'wheelLoader';
       const seatedTruckWithLoad =
-        vehicleManager.isVehicleSeated() && active.id === 'dumpTruck' && dumpTruck.getLoadM3() > 0.05;
+        vehicleManager.isVehicleSeated() && active.id === 'haulTruck' && haulTruck.getLoadM3() > 0.05;
+      const showHornBtn = vehicleManager.isVehicleSeated() && active.id === 'haulTruck';
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
       const brakeSupported = active.isParkingBrakeOn !== undefined;
       const markers = vehicleManager.getAll().map((v) => {
@@ -1112,6 +1117,7 @@ async function bootstrap(): Promise<void> {
             ? 'Scoop/Dump (E)'
             : 'Dig / Load (E)',
         showBrakeBtn: brakeSupported,
+        showHornBtn,
         parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
         showLoaderArmBtns: seatedLoader,
         showBikeTypeBtn: showBikeBtn,

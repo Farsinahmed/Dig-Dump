@@ -173,7 +173,7 @@ describe('CameraController chase, reverse, orbit pause & anti-clipping', () => {
     });
     const blockerVehicle: DynamicVehicleCollider[] = [
       {
-        id: 'dumpTruck',
+        id: 'haulTruck',
         footprint: { kind: 'obb', x: 5, z: -5, halfWidth: 1.5, halfLength: 2.5, yawRad: 0 },
         minY: 0,
         maxY: 3.0,

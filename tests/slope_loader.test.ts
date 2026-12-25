@@ -225,7 +225,7 @@ describe('Slope physics, parking brake & wheel loader integration', () => {
     const vm = new VehicleManager();
 
     const worker = new HeadlessWorker();
-    const truck = new SlopePassiveVehicle('dumpTruck', 'Dump Truck', 0, 20);
+    const truck = new SlopePassiveVehicle('haulTruck', 'Mining Haul Truck', 0, 20);
     const loader = new SlopePassiveVehicle('wheelLoader', 'Wheel Loader', 6, 20);
 
     vm.register(truck, false);

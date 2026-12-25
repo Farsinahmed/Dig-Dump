@@ -25,7 +25,7 @@ import type {
 
 export const EXCAVATOR_BUCKET_CAPACITY_M3 = 2.5;
 export const EXCAVATOR_MIN_REACH = 2.6;
-export const EXCAVATOR_MAX_REACH = 8.8;
+export const EXCAVATOR_MAX_REACH = 9.8;
 
 const BOOM_LEN = 3.6;
 const STICK_LEN = 3.2;
@@ -957,7 +957,7 @@ export class Excavator implements IVehicle {
         this.cyclePhase = 'curl';
         this.cycleTimer = 0;
         if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
-          this.cycleStatusMsg = 'Bucket full! Aim at Dump Truck & press E/Click to load';
+          this.cycleStatusMsg = 'Bucket full! Aim at Haul Truck & press E/Click to load';
         }
       }
     } else if (this.cyclePhase === 'curl') {
@@ -1013,7 +1013,7 @@ export class Excavator implements IVehicle {
           this.emitActionParticles(this.cycleTargetWorld.x, this.cycleTargetWorld.y + 1.3, this.cycleTargetWorld.z, dt, true);
         }
         if (this.bucketM3 <= 0.01 || this.cycleTimer >= 1.1) {
-          this.cycleStatusMsg = this.bucketM3 <= 0.01 ? 'Loaded Dump Truck!' : null;
+          this.cycleStatusMsg = this.bucketM3 <= 0.01 ? 'Loaded Haul Truck!' : null;
           this.cyclePhase = 'return';
           this.cycleTimer = 0;
         }
@@ -1225,7 +1225,7 @@ export class Excavator implements IVehicle {
 
     const reachDist = clamp(rawDist, EXCAVATOR_MIN_REACH, EXCAVATOR_MAX_REACH);
     const r = Math.max(1.2, reachDist - 0.88);
-    const localY = clamp(safeAimY - this.pos.y - 1.71, -2.1, 4.6);
+    const localY = clamp(safeAimY - this.pos.y - 1.71, -2.1, 5.2);
     const dist = clamp(Math.hypot(r, localY), 1.35, BOOM_LEN + STICK_LEN - 0.18);
 
     const cosElbow = clamp(

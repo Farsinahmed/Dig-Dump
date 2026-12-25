@@ -99,15 +99,22 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     }
   }
 
-  const validVehIds: VehicleId[] = ['excavator', 'dumpTruck', 'wheelLoader', 'jeep', 'dirtBike', 'player'];
-  const activeVehicle: VehicleId = validVehIds.includes(obj.activeVehicle as VehicleId)
-    ? (obj.activeVehicle as VehicleId)
+  const validVehIds: VehicleId[] = ['excavator', 'haulTruck', 'wheelLoader', 'jeep', 'dirtBike', 'player'];
+  const rawActiveId = obj.activeVehicle === 'dumpTruck' ? 'haulTruck' : obj.activeVehicle;
+  const activeVehicle: VehicleId = validVehIds.includes(rawActiveId as VehicleId)
+    ? (rawActiveId as VehicleId)
     : 'player';
 
   const vehiclesRaw =
     obj.vehicles && typeof obj.vehicles === 'object'
-      ? (obj.vehicles as Partial<Record<VehicleId, VehicleSaveData>>)
+      ? { ...(obj.vehicles as Record<string, VehicleSaveData | undefined>) }
       : {};
+  if (vehiclesRaw.dumpTruck) {
+    if (!vehiclesRaw.haulTruck) {
+      vehiclesRaw.haulTruck = vehiclesRaw.dumpTruck;
+    }
+    delete vehiclesRaw.dumpTruck;
+  }
 
   const dirtMovedM3 =
     typeof obj.dirtMovedM3 === 'number' && Number.isFinite(obj.dirtMovedM3) && obj.dirtMovedM3 >= 0

@@ -96,7 +96,7 @@ function buildCombustionWaveBuffer(
   ctx: AudioContext,
   baseCycles = 4,
   fundamentalHz = 55,
-  profile: 'bike' | 'truck' | 'excavator' | 'jeep',
+  profile: 'bike' | 'truck' | 'haul' | 'excavator' | 'jeep',
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const duration = baseCycles / fundamentalHz;
@@ -119,6 +119,13 @@ function buildCombustionWaveBuffer(
         Math.sin(p * 2) * 0.38 +
         Math.sin(p * 3) * 0.22 +
         Math.sin(p * 4) * 0.15;
+    } else if (profile === 'haul') {
+      s =
+        Math.sin(p) * 0.72 +
+        Math.sin(p * 1.5) * 0.32 +
+        Math.sin(p * 2) * 0.4 +
+        Math.sin(p * 3) * 0.22 +
+        Math.sin(p * 4) * 0.14;
     } else if (profile === 'truck') {
       s =
         Math.sin(p) * 0.62 +
@@ -180,8 +187,8 @@ export class ProceduralAudio {
   private engineSrc: AudioBufferSourceNode | null = null;
   private strainGain: GainNode | null = null;
   private strainOsc: OscillatorNode | null = null;
-  private activeEngineKind: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep' = 'off';
-  private engineBufferProfiles: Record<'excavator' | 'truck' | 'bike' | 'jeep', AudioBuffer> | null = null;
+  private activeEngineKind: 'off' | 'excavator' | 'truck' | 'haul' | 'bike' | 'jeep' = 'off';
+  private engineBufferProfiles: Record<'excavator' | 'truck' | 'haul' | 'bike' | 'jeep', AudioBuffer> | null = null;
 
   // Hydraulics, track rumble, scrape/pour loops
   private hydGain: GainNode | null = null;
@@ -209,6 +216,7 @@ export class ProceduralAudio {
   private lastSplashAt = 0;
   private lastDigAt = 0;
   private lastDumpAt = 0;
+  private lastHornAt = 0;
 
   isMuted(): boolean {
     return this.muted;
@@ -296,6 +304,7 @@ export class ProceduralAudio {
     this.engineBufferProfiles = {
       excavator: buildCombustionWaveBuffer(ctx, 4, 42, 'excavator'),
       truck: buildCombustionWaveBuffer(ctx, 4, 48, 'truck'),
+      haul: buildCombustionWaveBuffer(ctx, 4, 32, 'haul'),
       bike: buildCombustionWaveBuffer(ctx, 4, 72, 'bike'),
       jeep: buildCombustionWaveBuffer(ctx, 4, 58, 'jeep'),
     };
@@ -511,7 +520,7 @@ export class ProceduralAudio {
     this.waterfallPanner.positionZ.setValueAtTime(z, t);
   }
 
-  private switchEngineVoice(next: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep'): void {
+  private switchEngineVoice(next: 'off' | 'excavator' | 'truck' | 'haul' | 'bike' | 'jeep'): void {
     if (next === this.activeEngineKind || !this.ctx || !this.engineFilter || !this.engineBufferProfiles) {
       return;
     }
@@ -537,29 +546,30 @@ export class ProceduralAudio {
     this.playEngineStart(next);
 
     const slot =
-      next === 'bike'
+      next === 'bike' || next === 'jeep'
         ? 'engine_bike_idle'
-        : next === 'jeep'
-          ? 'engine_bike_idle'
-          : next === 'truck'
-            ? 'engine_truck_idle'
-            : 'engine_excavator_idle';
+        : next === 'truck' || next === 'haul'
+          ? 'engine_truck_idle'
+          : 'engine_excavator_idle';
     const src = this.ctx.createBufferSource();
-    src.buffer = this.cc0Buffers.get(slot) ?? this.engineBufferProfiles[next];
+    src.buffer =
+      next === 'haul'
+        ? this.engineBufferProfiles.haul
+        : this.cc0Buffers.get(slot) ?? this.engineBufferProfiles[next];
     src.loop = true;
     src.connect(this.engineFilter);
     src.start();
     this.engineSrc = src;
   }
 
-  private playEngineStart(kind: 'excavator' | 'truck' | 'bike' | 'jeep'): void {
+  private playEngineStart(kind: 'excavator' | 'truck' | 'haul' | 'bike' | 'jeep'): void {
     if (this.muted || !this.ctx || !this.enginePanner || !this.engineBus) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = kind === 'bike' ? 'sawtooth' : 'triangle';
-    const startHz = kind === 'bike' ? 115 : 48;
-    const catchHz = kind === 'bike' ? 195 : 92;
+    const startHz = kind === 'bike' ? 115 : kind === 'haul' ? 32 : 48;
+    const catchHz = kind === 'bike' ? 195 : kind === 'haul' ? 68 : 92;
     osc.frequency.setValueAtTime(startHz, t);
     osc.frequency.linearRampToValueAtTime(catchHz, t + 0.24);
     osc.frequency.exponentialRampToValueAtTime(startHz * 1.15, t + 0.42);
@@ -609,16 +619,18 @@ export class ProceduralAudio {
       this.vehicleSfxPanner.positionZ.setValueAtTime(tele.vehiclePos.z, t);
     }
 
-    const wantedKind: 'off' | 'excavator' | 'truck' | 'bike' | 'jeep' =
+    const wantedKind: 'off' | 'excavator' | 'truck' | 'haul' | 'bike' | 'jeep' =
       !tele.isSeated || tele.activeVehicleId === 'player'
         ? 'off'
         : tele.activeVehicleId === 'dirtBike'
           ? 'bike'
           : tele.activeVehicleId === 'jeep'
             ? 'jeep'
-            : tele.activeVehicleId === 'dumpTruck' || tele.activeVehicleId === 'wheelLoader'
-              ? 'truck'
-              : 'excavator';
+            : tele.activeVehicleId === 'haulTruck'
+              ? 'haul'
+              : tele.activeVehicleId === 'wheelLoader'
+                ? 'truck'
+                : 'excavator';
 
     this.switchEngineVoice(wantedKind);
 
@@ -652,16 +664,20 @@ export class ProceduralAudio {
               ? 0.92 + speedNorm * 1.25 + revNorm * 0.42
               : tele.activeVehicleId === 'wheelLoader'
                 ? 0.94 + speedNorm * 0.85 + revNorm * 0.36 + tele.excavatorHydRate * 0.16
-                : wantedKind === 'truck'
-                  ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
-                  : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
+                : wantedKind === 'haul'
+                  ? 0.78 + speedNorm * 0.85 + revNorm * 0.34
+                  : wantedKind === 'truck'
+                    ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
+                    : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
         this.engineSrc.playbackRate.setTargetAtTime(rate * (1 - tele.loadStrain * 0.14), t, 0.06);
       }
 
       const cutoff =
         wantedKind === 'bike'
           ? 620 + speedNorm * 1450 + revNorm * 580
-          : 340 + speedNorm * 580 + revNorm * 380;
+          : wantedKind === 'haul'
+            ? 280 + speedNorm * 460 + revNorm * 310
+            : 340 + speedNorm * 580 + revNorm * 380;
       this.engineFilter.frequency.setTargetAtTime(cutoff, t, 0.07);
 
       const engineVol = 0.36 + speedNorm * 0.28 + revNorm * 0.22;
@@ -670,17 +686,17 @@ export class ProceduralAudio {
       // Deep slope/load/mud strain sound
       const strain = clamp(tele.loadStrain, 0, 1);
       this.strainOsc.frequency.setTargetAtTime(
-        (wantedKind === 'bike' ? 62 : 42) + speedNorm * 24 - strain * 6,
+        (wantedKind === 'bike' ? 62 : wantedKind === 'haul' ? 32 : 42) + speedNorm * 24 - strain * 6,
         t,
         0.08,
       );
       this.strainGain.gain.setTargetAtTime(strain > 0.1 ? strain * 0.38 : 0, t, 0.08);
 
-      // Excavator / Wheel Loader hydraulics & tracks
+      // Excavator / Wheel Loader / Haul Truck hydraulics & tracks
       const hydActive =
         tele.activeVehicleId === 'excavator' || tele.activeVehicleId === 'wheelLoader'
           ? clamp(tele.excavatorHydRate, 0, 1)
-          : wantedKind === 'truck' && tele.truckBedLifting
+          : (wantedKind === 'truck' || wantedKind === 'haul') && tele.truckBedLifting
             ? 0.85
             : 0;
       this.hydFilter?.frequency.setTargetAtTime(520 + hydActive * 380, t, 0.06);
@@ -694,8 +710,8 @@ export class ProceduralAudio {
       this.pourFilter?.frequency.setTargetAtTime(tele.excavatorBucketScrape ? 520 : 980, t, 0.05);
       this.pourGain.gain.setTargetAtTime(pourActive ? 0.38 : 0, t, 0.06);
 
-      // Dump truck reverse warning beep
-      if (wantedKind === 'truck' && tele.isReversing) {
+      // Haul truck reverse warning beep
+      if ((wantedKind === 'truck' || wantedKind === 'haul') && tele.isReversing) {
         this.reverseBeepTimer -= dt;
         if (this.reverseBeepTimer <= 0) {
           this.reverseBeepTimer = 0.85;
@@ -917,6 +933,47 @@ export class ProceduralAudio {
     g.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.23);
+  }
+
+  playTruckHorn(x: number, y: number, z: number): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastHornAt < 0.35) return;
+    this.lastHornAt = now;
+
+    const p = this.makePanner(this.ctx, 16, 150, 0.85);
+    p.positionX.setValueAtTime(x, now);
+    p.positionY.setValueAtTime(y + 2.2, now);
+    p.positionZ.setValueAtTime(z, now);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(920, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.04);
+    g.gain.setValueAtTime(0.28, now + 0.36);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+
+    const o1 = this.ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o1.frequency.setValueAtTime(185, now);
+    const o2 = this.ctx.createOscillator();
+    o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(232, now);
+
+    o1.connect(lp);
+    o2.connect(lp);
+    lp.connect(g);
+    g.connect(p);
+    p.connect(this.sfxBus);
+
+    o1.start(now);
+    o2.start(now);
+    o1.stop(now + 0.54);
+    o2.stop(now + 0.54);
+    o1.onended = () => p.disconnect();
   }
 
   playMissionChime(): void {

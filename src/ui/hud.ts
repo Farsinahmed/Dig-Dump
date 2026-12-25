@@ -40,6 +40,7 @@ export interface HudViewState {
   showActionBtn: boolean;
   actionBtnLabel: string;
   showBrakeBtn: boolean;
+  showHornBtn?: boolean;
   parkingBrakeOn: boolean;
   showLoaderArmBtns: boolean;
   showBikeTypeBtn: boolean;
@@ -69,6 +70,7 @@ export class HudController {
   private readonly btnBrake: HTMLButtonElement;
   private readonly tbtnBike: HTMLButtonElement;
   private readonly tbtnBrake: HTMLButtonElement;
+  private readonly tbtnHorn: HTMLButtonElement;
   private readonly tbtnArmUp: HTMLButtonElement;
   private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
@@ -135,7 +137,7 @@ export class HudController {
         <div class="hud-group">
           <div class="hud-pills" role="group" aria-label="Vehicle switcher">
             <button type="button" class="hud-btn" data-veh="excavator">1 Excavator</button>
-            <button type="button" class="hud-btn" data-veh="dumpTruck">2 Truck</button>
+            <button type="button" class="hud-btn" data-veh="haulTruck">2 Haul Truck</button>
             <button type="button" class="hud-btn" data-veh="dirtBike">3 Bike</button>
             <button type="button" class="hud-btn active" data-veh="player">4 Foot</button>
             <button type="button" class="hud-btn" data-veh="wheelLoader">5 Loader</button>
@@ -204,6 +206,7 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
             <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
             <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
+            <button type="button" class="touch-btn" id="tbtn-horn" style="display:none">Horn (H)</button>
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
@@ -237,7 +240,7 @@ export class HudController {
             <span><i style="background:#d8a24a"></i>Bridge</span>
             <span><i style="background:#df964a"></i>Quarry Base</span>
             <span><i style="background:#19c8c8"></i>Excavator</span>
-            <span><i style="background:#e8323c"></i>Dump Truck</span>
+            <span><i style="background:#f2ae1a"></i>Haul Truck</span>
             <span><i style="background:#f2a91a"></i>Wheel Loader</span>
             <span><i style="background:#b788ff"></i>Dirt Bike</span>
             <span><i style="background:#39b54a"></i>Jeep</span>
@@ -307,6 +310,7 @@ export class HudController {
     this.btnBrake = document.getElementById('btn-brake') as HTMLButtonElement;
     this.tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
     this.tbtnBrake = document.getElementById('tbtn-brake') as HTMLButtonElement;
+    this.tbtnHorn = document.getElementById('tbtn-horn') as HTMLButtonElement;
     this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
     this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
@@ -392,6 +396,7 @@ export class HudController {
       btnResetCamera: document.getElementById('tbtn-cam') as HTMLButtonElement,
       btnBikeVariant: this.tbtnBike,
       btnBrake: this.tbtnBrake,
+      btnHorn: this.tbtnHorn,
       btnArmUp: this.tbtnArmUp,
       btnArmDown: this.tbtnArmDown,
     };
@@ -627,6 +632,7 @@ export class HudController {
     this.btnBrake.classList.toggle('active', state.parkingBrakeOn);
     this.tbtnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';
     this.tbtnBrake.classList.toggle('active', state.parkingBrakeOn);
+    this.tbtnHorn.style.display = state.showHornBtn ? 'inline-flex' : 'none';
     this.tbtnArmUp.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
@@ -646,8 +652,8 @@ export class HudController {
       this.loadLabelEl.textContent = state.loadLabel;
       this.loadFillEl.style.width = `${Math.max(0, Math.min(100, state.loadPercent))}%`;
       this.loadFillEl.style.background =
-        state.activeId === 'dumpTruck'
-          ? '#e8323c'
+        state.activeId === 'haulTruck'
+          ? '#f2ae1a'
           : state.activeId === 'wheelLoader'
             ? '#f2a91a'
             : '#19c8c8';

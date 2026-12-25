@@ -12,6 +12,7 @@ export interface TouchControlsDom {
   btnResetCamera?: HTMLButtonElement;
   btnBikeVariant?: HTMLButtonElement;
   btnBrake?: HTMLButtonElement;
+  btnHorn?: HTMLButtonElement;
   btnArmUp?: HTMLButtonElement;
   btnArmDown?: HTMLButtonElement;
 }
@@ -69,6 +70,7 @@ export class InputManager {
   private resetCameraQueued = false;
   private debugCollidersQueued = false;
   private parkingBrakeQueued = false;
+  private hornQueued = false;
   private bucketLiftDeltaQueued = 0;
   private bikeVariantQueued = false;
   private cycleVehicleQueued = false;
@@ -170,6 +172,11 @@ export class InputManager {
         this.parkingBrakeQueued = true;
       });
     }
+    if (dom.btnHorn) {
+      this.bindTapButton(dom.btnHorn, () => {
+        this.hornQueued = true;
+      });
+    }
     if (dom.btnArmUp) {
       this.bindHoldButton(dom.btnArmUp, (held) => {
         this.touchArmUpHeld = held;
@@ -262,9 +269,10 @@ export class InputManager {
         if (e.code === 'KeyC') this.resetCameraQueued = true;
         if (e.code === 'KeyV') this.debugCollidersQueued = true;
         if (e.code === 'KeyB') this.parkingBrakeQueued = true;
+        if (e.code === 'KeyH') this.hornQueued = true;
         if (e.code === 'KeyQ') this.bikeVariantQueued = true;
         if (e.code === 'Digit1') this.selectVehicleId = 'excavator';
-        if (e.code === 'Digit2') this.selectVehicleId = 'dumpTruck';
+        if (e.code === 'Digit2') this.selectVehicleId = 'haulTruck';
         if (e.code === 'Digit3') this.selectVehicleId = 'dirtBike';
         if (e.code === 'Digit4') this.selectVehicleId = 'player';
         if (e.code === 'Digit5') this.selectVehicleId = 'wheelLoader';
@@ -515,6 +523,7 @@ export class InputManager {
       resetCameraJustPressed: this.resetCameraQueued,
       debugCollidersJustPressed: this.debugCollidersQueued,
       parkingBrakeJustPressed: this.parkingBrakeQueued,
+      hornJustPressed: this.hornQueued,
       bucketLiftHeld,
       bucketLiftDelta: this.bucketLiftDeltaQueued,
       bikeVariantJustPressed: this.bikeVariantQueued,
@@ -540,6 +549,7 @@ export class InputManager {
     this.resetCameraQueued = false;
     this.debugCollidersQueued = false;
     this.parkingBrakeQueued = false;
+    this.hornQueued = false;
     this.bucketLiftDeltaQueued = 0;
     this.bikeVariantQueued = false;
     this.cycleVehicleQueued = false;

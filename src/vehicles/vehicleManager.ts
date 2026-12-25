@@ -7,6 +7,7 @@ import type { BoardingState, ControlInput, IVehicle, VehicleId } from './types';
 const BOARD_RADIUS = 12.0;
 const ENTER_DURATION_SEC = 0.24;
 const EXIT_DURATION_SEC = 0.24;
+const HAUL_LADDER_DURATION_SEC = 0.58;
 const MAX_WALK_SEC = 1.15;
 
 function clamp(v: number, min: number, max: number): number {
@@ -252,7 +253,7 @@ export class VehicleManager {
         this.switchTo(nearest.id, terrain, collision);
         return `Walking to ${nearest.label}...`;
       }
-      return 'Move closer to Excavator, Truck, or Bike (or press 1-3)';
+      return 'Move closer to a vehicle (or press 1-6)';
     }
 
     return null;
@@ -448,15 +449,16 @@ export class VehicleManager {
         return { statusMessage };
       }
 
+      const dur = target.id === 'haulTruck' ? HAUL_LADDER_DURATION_SEC : ENTER_DURATION_SEC;
       this.animTimer += dt;
-      const t = clamp(this.animTimer / ENTER_DURATION_SEC, 0, 1);
+      const t = clamp(this.animTimer / dur, 0, 1);
       const smooth = t * t * (3 - 2 * t);
       const mount = target.getBoardingMountInfo(terrain);
       this.animEndPos.copy(mount.seatNode.getPosition());
       this.animEndRot.copy(mount.seatNode.getRotation());
 
       this.lerpedPos.lerp(this.animStartPos, this.animEndPos, smooth);
-      this.lerpedPos.y += Math.sin(t * Math.PI) * 0.42;
+      this.lerpedPos.y += Math.sin(t * Math.PI) * (target.id === 'haulTruck' ? 0.22 : 0.42);
       this.lerpedRot.slerp(this.animStartRot, this.animEndRot, smooth);
       player.setPoseTransform(this.lerpedPos, this.lerpedRot, 'climbing', smooth);
 
@@ -473,12 +475,13 @@ export class VehicleManager {
     }
 
     if (this.boardingState === 'exiting' && player) {
+      const dur = active.id === 'haulTruck' ? HAUL_LADDER_DURATION_SEC : EXIT_DURATION_SEC;
       this.animTimer += dt;
-      const t = clamp(this.animTimer / EXIT_DURATION_SEC, 0, 1);
+      const t = clamp(this.animTimer / dur, 0, 1);
       const smooth = t * t * (3 - 2 * t);
 
       this.lerpedPos.lerp(this.exitStartPos, this.exitPos, smooth);
-      this.lerpedPos.y += Math.sin(t * Math.PI) * 0.42;
+      this.lerpedPos.y += Math.sin(t * Math.PI) * (active.id === 'haulTruck' ? 0.22 : 0.42);
       this.lerpedRot.slerp(this.exitStartRot, this.exitTargetRot, smooth);
       player.setPoseTransform(this.lerpedPos, this.lerpedRot, 'climbing', 1 - smooth);
 

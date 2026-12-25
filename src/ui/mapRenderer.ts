@@ -70,7 +70,7 @@ export function projectWorldToMap(
 
 export const VEHICLE_MAP_COLORS: Record<string, string> = {
   excavator: '#19c8c8',
-  dumpTruck: '#e8323c',
+  haulTruck: '#f2ae1a',
   wheelLoader: '#f2a91a',
   dirtBike: '#b788ff',
   jeep: '#39b54a',
@@ -218,7 +218,8 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     // Relative heading angle on screen canvas (0 rad = UP = -canvasY, clockwise positive)
     const relRad = ((m.yawDeg - mapUpYawDeg) * Math.PI) / 180;
     const isAct = m.id === activeId;
-    const rad = isAct ? 6.2 : 4.2;
+    const baseRad = isAct ? 6.2 : 4.2;
+    const rad = m.id === 'haulTruck' ? baseRad * 1.25 : baseRad;
 
     ctx.save();
     ctx.translate(pos.px, pos.py);

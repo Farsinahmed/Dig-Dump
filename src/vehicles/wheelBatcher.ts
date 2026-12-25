@@ -29,10 +29,10 @@ interface WheelSlot {
   width: number;
 }
 
-const MAX_WHEELS = 16;
+const MAX_WHEELS = 24;
 
 /**
- * Hardware-instanced wheel renderer shared across Dump Truck and Dirt Bikes.
+ * Hardware-instanced wheel renderer shared across Haul Truck, Loader, Jeep, and Dirt Bikes.
  * Renders all active chunky rubber tyres + cream hubcaps in 1 main + 1 shadow draw call.
  */
 export class WheelBatcher {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TerrainField } from '../src/world/terrain';
 import { migrateSaveState, type SaveStateV1 } from '../src/storage/saveManager';
+import { HAUL_TRUCK_CAPACITY_M3 } from '../src/vehicles/miningHaulTruck';
 
 describe('SaveManager migration and terrain chunk persistence', () => {
   it('round-trips deformed two-layer terrain chunks with exact volume', () => {
@@ -19,7 +20,7 @@ describe('SaveManager migration and terrain chunk persistence', () => {
     expect(Math.abs(t2.getTotalVolumeM3() - expectedVol)).toBeLessThan(1e-4);
   });
 
-  it('migrates valid save state and safely rejects corrupt or NaN data', () => {
+  it('migrates valid save state, upgrades legacy dumpTruck saves to haulTruck, and safely rejects corrupt data', () => {
     const t = new TerrainField({ cellSize: 1.5 });
     const { baseChunks, looseChunks } = t.exportChunks();
 
@@ -38,6 +39,20 @@ describe('SaveManager migration and terrain chunk persistence', () => {
     expect(migrated).not.toBeNull();
     expect(migrated!.activeVehicle).toBe('excavator');
     expect(migrated!.settings.quality).toBe('eco');
+
+    expect(HAUL_TRUCK_CAPACITY_M3).toBe(40);
+    const legacyDumpTruckSave = {
+      ...valid,
+      activeVehicle: 'dumpTruck',
+      vehicles: {
+        dumpTruck: { x: -6, y: 1.5, z: -14, yaw: 30, extra: { loadM3: 18, parkingBrake: true } },
+      },
+    };
+    const migratedTruck = migrateSaveState(legacyDumpTruckSave);
+    expect(migratedTruck).not.toBeNull();
+    expect(migratedTruck!.activeVehicle).toBe('haulTruck');
+    expect(migratedTruck!.vehicles.haulTruck?.extra?.loadM3).toBe(18);
+    expect((migratedTruck!.vehicles as Record<string, unknown>).dumpTruck).toBeUndefined();
 
     // Corrupt cases must return null instead of throwing
     expect(migrateSaveState(null)).toBeNull();

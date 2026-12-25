@@ -215,13 +215,13 @@ export function buildForestEnvironment(
     bridgeParts.push(
       {
         geometry: new CylinderGeometry({ radius: 0.28, height: 5.2, capSegments: 8 }),
-        transform: trsMatrix(FOREST_BRIDGE.x + px, -0.35, FOREST_BRIDGE.z - 2.6),
+        transform: trsMatrix(FOREST_BRIDGE.x + px, -0.35, FOREST_BRIDGE.z - (FOREST_BRIDGE.halfZ - 0.8)),
         colorHex: '#4F4A46',
         atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.28, height: 5.2, capSegments: 8 }),
-        transform: trsMatrix(FOREST_BRIDGE.x + px, -0.35, FOREST_BRIDGE.z + 2.6),
+        transform: trsMatrix(FOREST_BRIDGE.x + px, -0.35, FOREST_BRIDGE.z + (FOREST_BRIDGE.halfZ - 0.8)),
         colorHex: '#4F4A46',
         atlasTile: [0, 1, 2, 2],
       },
@@ -286,7 +286,7 @@ export function buildForestEnvironment(
       id: `bridge-pier-n-${px}`,
       kind: 'circle',
       x: FOREST_BRIDGE.x + px,
-      z: FOREST_BRIDGE.z - 2.6,
+      z: FOREST_BRIDGE.z - (FOREST_BRIDGE.halfZ - 0.8),
       radius: 0.44,
       minY: -3.0,
       maxY: FOREST_BRIDGE.deckY - 0.25,
@@ -295,7 +295,7 @@ export function buildForestEnvironment(
       id: `bridge-pier-s-${px}`,
       kind: 'circle',
       x: FOREST_BRIDGE.x + px,
-      z: FOREST_BRIDGE.z + 2.6,
+      z: FOREST_BRIDGE.z + (FOREST_BRIDGE.halfZ - 0.8),
       radius: 0.44,
       minY: -3.0,
       maxY: FOREST_BRIDGE.deckY - 0.25,

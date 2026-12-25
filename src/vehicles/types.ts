@@ -2,7 +2,7 @@ import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 
-export type VehicleId = 'excavator' | 'dumpTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
+export type VehicleId = 'excavator' | 'haulTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
 
 export type BoardingState =
   | 'onFoot'
@@ -44,6 +44,8 @@ export interface ControlInput {
   debugCollidersJustPressed: boolean;
   /** Edge-triggered B / Toggle parking brake press. */
   parkingBrakeJustPressed: boolean;
+  /** Edge-triggered H / Vehicle air horn press. */
+  hornJustPressed?: boolean;
   /** Held bucket/arm lift control [-1..1] (+1 PageUp/ArmUp, -1 PageDown/ArmDown). */
   bucketLiftHeld: number;
   /** Accumulated mouse-wheel bucket lift impulse (+ up, - down) when Shift+wheel is used. */
