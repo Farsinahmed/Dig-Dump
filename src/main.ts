@@ -875,6 +875,7 @@ async function bootstrap(): Promise<void> {
         quality,
         muted,
         volumes: audio.getVolumes(),
+        camLookYawDeg: cameraCtrl.getYawDeg() + 180,
         markers,
       });
       fpsAccum = 0;

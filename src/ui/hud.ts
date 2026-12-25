@@ -2,7 +2,7 @@ import type { TouchControlsDom } from '../input/inputManager';
 import type { AudioBus, AudioVolumeSettings } from '../core/audio';
 import type { VehicleId } from '../vehicles/types';
 import { BUILD_VERSION } from '../version';
-import { FOREST_BRIDGE, LAKE_CENTER, WATERFALL_POS, getRiverPathPoints } from '../world/forestTerrain';
+import { renderWorldMapCanvas, type MapVehicleMarker } from './mapRenderer';
 
 export type QualityPreset = 'high' | 'eco';
 
@@ -18,12 +18,7 @@ export interface HudCallbacks {
   onConfirmNewGame: () => void;
 }
 
-export interface MinimapMarker {
-  id: VehicleId;
-  x: number;
-  z: number;
-  yawDeg: number;
-}
+export type MinimapMarker = MapVehicleMarker;
 
 export interface HudViewState {
   fps: number;
@@ -48,6 +43,7 @@ export interface HudViewState {
   quality: QualityPreset;
   muted: boolean;
   volumes: AudioVolumeSettings;
+  camLookYawDeg: number;
   markers: readonly MinimapMarker[];
 }
 
@@ -125,7 +121,7 @@ export class HudController {
 
         <div class="hud-group hud-right-stack">
           <div class="hud-controls-row">
-            <canvas id="hud-minimap" width="76" height="76" style="border-radius:12px;border:2px solid rgba(255,255,255,0.55);background:#2d5a2e;pointer-events:auto" aria-label="Forest mini-map"></canvas>
+            <canvas id="hud-minimap" width="96" height="96" title="Click or press X for Full Map" style="border-radius:14px;border:2px solid rgba(255,255,255,0.65);background:#29552b;pointer-events:auto;cursor:pointer" aria-label="Rotating forest mini-map"></canvas>
             <div class="hud-badge" id="hud-version">${BUILD_VERSION}</div>
             <div class="hud-badge hud-telemetry" id="draw-telemetry">
               FPS <strong id="hud-fps">60</strong>
@@ -378,7 +374,7 @@ export class HudController {
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
     this.tbtnAction.textContent = state.actionBtnLabel;
 
-    this.renderMinimap(state.activeId, state.markers);
+    this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers);
 
     for (const btn of this.vehButtons) {
       btn.classList.toggle('active', btn.dataset.veh === state.activeId);
@@ -399,78 +395,28 @@ export class HudController {
     }
   }
 
-  private renderMinimap(activeId: VehicleId, markers: readonly MinimapMarker[]): void {
+  private renderMinimap(
+    activeId: VehicleId,
+    camLookYawDeg: number,
+    markers: readonly MinimapMarker[],
+  ): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
-    const size = 76;
-    const half = size * 0.5;
     const active = markers.find((m) => m.id === activeId) ?? markers[0];
     const cx = active ? active.x : 0;
     const cz = active ? active.z : 0;
-    // Map world scale: overview covers ~1.6 km around center/active
-    const scale = size / 1450;
-
-    ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#2d5c2f';
-    ctx.fillRect(0, 0, size, size);
-
-    // Terminal Lake & Waterfall plunge pool
-    const lakePx = half + (LAKE_CENTER.x - cx) * scale;
-    const lakePz = half + (LAKE_CENTER.z - cz) * scale;
-    ctx.fillStyle = '#1f8ea8';
-    ctx.beginPath();
-    ctx.arc(lakePx, lakePz, Math.max(4, LAKE_CENTER.radius * scale), 0, Math.PI * 2);
-    ctx.fill();
-
-    // River spline from Waterfall down to Lake
-    const pts = getRiverPathPoints();
-    ctx.strokeStyle = '#4fc7e8';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i += 2) {
-      const px = half + (pts[i].x - cx) * scale;
-      const pz = half + (pts[i].z - cz) * scale;
-      if (i === 0) ctx.moveTo(px, pz);
-      else ctx.lineTo(px, pz);
-    }
-    ctx.stroke();
-
-    // Waterfall cliff glow beacon
-    const wfPx = half + (WATERFALL_POS.x - cx) * scale;
-    const wfPz = half + (WATERFALL_POS.z - cz) * scale;
-    ctx.fillStyle = '#dcf8ff';
-    ctx.beginPath();
-    ctx.arc(wfPx, wfPz, 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Base clearing & timber bridge markers
-    const bx = half + (0 - cx) * scale;
-    const bz = half + (0 - cz) * scale;
-    ctx.fillStyle = 'rgba(223, 150, 74, 0.85)';
-    ctx.beginPath();
-    ctx.arc(bx, bz, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#d8a24a';
-    ctx.fillRect(half + (FOREST_BRIDGE.x - cx) * scale - 3, half + (FOREST_BRIDGE.z - cz) * scale - 2, 6, 4);
-
-    // Vehicle markers
-    for (const m of markers) {
-      const px = Math.max(4, Math.min(size - 4, half + (m.x - cx) * scale));
-      const pz = Math.max(4, Math.min(size - 4, half + (m.z - cz) * scale));
-      ctx.fillStyle =
-        m.id === 'excavator'
-          ? '#19c8c8'
-          : m.id === 'dumpTruck'
-            ? '#e8323c'
-            : m.id === 'wheelLoader'
-              ? '#f2a91a'
-              : m.id === 'dirtBike'
-                ? '#b788ff'
-                : '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px, pz, m.id === activeId ? 3.8 : 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    renderWorldMapCanvas({
+      ctx,
+      width: 96,
+      height: 96,
+      centerX: cx,
+      centerZ: cz,
+      viewSpanMeters: 380,
+      mapUpYawDeg: camLookYawDeg,
+      activeId,
+      markers,
+      showLabels: false,
+      showGrid: false,
+    });
   }
 }
