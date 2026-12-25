@@ -23,9 +23,16 @@ import { DEFAULT_CELL_SIZE, TerrainField, type RaycastHit } from './world/terrai
 import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
 import { buildDesertEnvironment } from './world/environment';
+import {
+  MISSION_1_TARGET_M3,
+  MISSION_2_TARGET_M3,
+  MissionManager,
+  type MissionProgressSnapshot,
+} from './world/missions';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
+import { DumpTruck } from './vehicles/dumpTruck';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import type { VehicleId } from './vehicles/types';
 
@@ -36,7 +43,7 @@ const EXCAVATOR_BRUSH_RADIUS = 2.2;
 const WORKER_BRUSH_RADIUS = 2.8;
 const WORKER_ACTION_REACH = 8.5;
 
-function buildPhase4Hud(
+function buildPhase5Hud(
   touchDefault: boolean,
   onSelectVehicle: (id: VehicleId) => void,
   onResetTerrain: () => void,
@@ -48,14 +55,17 @@ function buildPhase4Hud(
     <div class="hud-top">
       <div class="hud-group">
         <button type="button" class="hud-btn" data-veh="excavator">1 Excavator</button>
+        <button type="button" class="hud-btn" data-veh="dumpTruck">2 Truck</button>
         <button type="button" class="hud-btn active" data-veh="player">4 On Foot</button>
         <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
-          <span id="hud-load-label">Bucket 0%</span>
+          <span id="hud-load-label">Load 0%</span>
           <div class="hud-meter-track"><div class="hud-meter-fill" id="hud-load-fill"></div></div>
         </div>
         <div class="hud-badge">Moved <strong id="hud-moved-m3">0.0</strong> m&sup3;</div>
+        <div class="hud-badge">Score <strong id="hud-score">0</strong></div>
       </div>
       <div class="hud-group">
+        <div class="hud-missions-mini" id="hud-missions"></div>
         <div class="hud-badge hud-telemetry" id="draw-telemetry">
           FPS <strong id="hud-fps">60</strong>
           <span>|</span>
@@ -72,7 +82,7 @@ function buildPhase4Hud(
     <div class="hud-bottom">
       <div class="hud-bottom-bar">
         <div class="hud-hint" id="hud-hint">
-          WASD/Joystick move &bull; F board/exit &bull; 1/4/Tab switch &bull; E/Click dig &bull; R unstuck
+          WASD/Joystick move &bull; F board/exit &bull; 1/2/4/Tab switch &bull; E dig/dump &bull; R unstuck
         </div>
         <div class="hud-speed">
           <span class="hud-speed-value" id="hud-speed-val">0</span>
@@ -129,6 +139,8 @@ function buildPhase4Hud(
   const dcTotalEl = document.getElementById('hud-dc-total')!;
   const dcBreakEl = document.getElementById('hud-dc-breakdown')!;
   const movedM3El = document.getElementById('hud-moved-m3')!;
+  const scoreEl = document.getElementById('hud-score')!;
+  const missionsEl = document.getElementById('hud-missions')!;
   const loadWrapEl = document.getElementById('hud-load-wrap')!;
   const loadLabelEl = document.getElementById('hud-load-label')!;
   const loadFillEl = document.getElementById('hud-load-fill')!;
@@ -142,7 +154,7 @@ function buildPhase4Hud(
     showToast(msg: string) {
       toastEl.textContent = msg;
       toastEl.classList.add('visible');
-      toastTimer = 2.2;
+      toastTimer = 2.4;
     },
     tickToast(dt: number) {
       if (toastTimer > 0) {
@@ -158,6 +170,7 @@ function buildPhase4Hud(
       forwardDc: number,
       shadowDc: number,
       movedM3: number,
+      missions: MissionProgressSnapshot,
       activeId: VehicleId,
       speedKmh: number,
       loadPercent: number | null,
@@ -169,8 +182,16 @@ function buildPhase4Hud(
       dcTotalEl.classList.toggle('budget-warn', totalDc >= DRAW_CALL_BUDGET);
       dcBreakEl.textContent = `(M:${forwardDc}+S:${shadowDc}/${DRAW_CALL_BUDGET})`;
       movedM3El.textContent = movedM3.toFixed(1);
+      scoreEl.textContent = String(missions.score);
       speedValEl.textContent = String(Math.round(speedKmh));
       hintEl.textContent = hint;
+
+      const m1Text = `1. Load Truck: ${Math.min(MISSION_1_TARGET_M3, missions.truckLoadedM3).toFixed(1)}/${MISSION_1_TARGET_M3.toFixed(0)} m³`;
+      const m2Text = `2. Deliver Drop-Off: ${Math.min(MISSION_2_TARGET_M3, missions.deliveredM3).toFixed(1)}/${MISSION_2_TARGET_M3.toFixed(0)} m³`;
+      missionsEl.innerHTML = `
+        <span class="${missions.mission1Done ? 'hud-mission-done' : ''}">${missions.mission1Done ? '✓' : '○'} ${m1Text}</span>
+        <span class="${missions.mission2Done ? 'hud-mission-done' : ''}">${missions.mission2Done ? '✓' : '○'} ${m2Text}</span>
+      `;
 
       for (const btn of vehButtons) {
         btn.classList.toggle('active', btn.dataset.veh === activeId);
@@ -247,28 +268,76 @@ async function bootstrap(): Promise<void> {
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
 
+  const missions = new MissionManager(6);
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain);
   const excavator = new Excavator(device, materials, terrain, particles);
+  const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher);
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
+  app.root.addChild(dumpTruck.entity);
 
   let dirtMovedM3 = 0;
+  const bedCenterScratch = new Vec3();
+
   excavator.setTransferHost({
-    tryLoadNearbyTruck: () => 0,
-    isTruckBedInRange: () => false,
+    isTruckBedInRange: (x, z) => {
+      dumpTruck.getBedWorldCenter(bedCenterScratch);
+      const exPos = excavator.getTransform().position;
+      const tipToBed = Math.hypot(x - bedCenterScratch.x, z - bedCenterScratch.z);
+      const cabToBed = Math.hypot(exPos.x - bedCenterScratch.x, exPos.z - bedCenterScratch.z);
+      return tipToBed <= 4.8 && cabToBed <= 10.5;
+    },
+    tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
+      const added = dumpTruck.addLoadM3(amountM3);
+      if (added > 0) {
+        dumpTruck.getBedWorldCenter(bedCenterScratch);
+        particles.emitDirtChunk(
+          bx,
+          by,
+          bz,
+          (bedCenterScratch.x - bx) * 1.4,
+          2.8,
+          (bedCenterScratch.z - bz) * 1.4,
+          0.95,
+          0.6,
+        );
+        if (missions.recordTruckLoaded(added)) {
+          hud.showToast('Mission 1 Complete: Truck Loaded!');
+        }
+      }
+      return added;
+    },
     onDirtMoved: (delta) => {
       dirtMovedM3 += delta;
     },
   });
 
+  dumpTruck.setDeliveryHost({
+    isInsideDropOffZone: (x, z) => {
+      const dc = env.zones.dropOffCenter;
+      const hs = env.zones.dropOffHalfSize;
+      return Math.abs(x - dc.x) <= hs && Math.abs(z - dc.z) <= hs;
+    },
+    onTruckDumped: (dumpedM3, insideDropOff) => {
+      dirtMovedM3 += dumpedM3;
+      if (insideDropOff) {
+        const res = missions.recordDelivery(dumpedM3);
+        if (res.completedMission2) {
+          hud.showToast('Mission 2 Complete: Drop-Off Delivered!');
+        }
+      }
+    },
+  });
+
   vehicleManager.register(excavator, false);
+  vehicleManager.register(dumpTruck, false);
   vehicleManager.register(player, true);
 
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController(cameraEntity);
 
-  const hud = buildPhase4Hud(
+  const hud = buildPhase5Hud(
     input.isTouchCapable,
     (id) => {
       vehicleManager.switchTo(id);
@@ -279,8 +348,11 @@ async function bootstrap(): Promise<void> {
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       excavator.setBucketM3(0);
+      dumpTruck.resetUpright(terrain);
+      dumpTruck.setLoadM3(0);
+      missions.resetAll();
       dirtMovedM3 = 0;
-      hud.showToast('Terrain & vehicles reset');
+      hud.showToast('Terrain & missions reset');
     },
   );
   input.attachTouchControls(hud.touchDom);
@@ -396,6 +468,7 @@ async function bootstrap(): Promise<void> {
         cursorRing.setVisible(false);
       }
 
+      missions.step(FIXED_DT);
       env.updateFlags(simTime);
       collision.step(FIXED_DT, terrain);
       particles.step(FIXED_DT, terrain);
@@ -422,6 +495,7 @@ async function bootstrap(): Promise<void> {
         dc.forward,
         dc.shadow,
         dirtMovedM3,
+        missions.getSnapshot(),
         hudState.id,
         hudState.speedKmh,
         hudState.loadPercent,
