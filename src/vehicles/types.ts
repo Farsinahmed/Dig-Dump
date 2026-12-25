@@ -1,8 +1,25 @@
-import type { Vec3 } from 'playcanvas';
+import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainField, ProtectedFootprint } from '../world/terrain';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 
 export type VehicleId = 'excavator' | 'dumpTruck' | 'dirtBike' | 'player';
+
+export type BoardingState =
+  | 'onFoot'
+  | 'walkingToVehicle'
+  | 'entering'
+  | 'seated'
+  | 'exiting';
+
+export interface BoardingMountInfo {
+  entryPos: Vec3;
+  seatPos: Vec3;
+  seatYawDeg: number;
+  seatPitchDeg: number;
+  seatRollDeg: number;
+  pose: 'cab' | 'bike';
+  seatNode: Entity;
+}
 
 export interface ControlInput {
   /** Strafe / steer input in [-1, 1] (+1 = right). */
@@ -78,7 +95,8 @@ export interface IVehicle {
   readonly id: VehicleId;
   readonly label: string;
   getCollider(): ProtectedFootprint;
-  getDynamicCollider(): DynamicVehicleCollider;
+  getDynamicColliders(): readonly DynamicVehicleCollider[];
+  getBoardingMountInfo?(terrain: TerrainField): BoardingMountInfo;
   enter(): void;
   exit(): void;
   resetUpright(terrain: TerrainField): void;
@@ -87,7 +105,7 @@ export interface IVehicle {
     input: ControlInput,
     terrain: TerrainField,
     collision: CollisionWorld,
-    otherVehicles: readonly DynamicVehicleCollider[],
+    otherColliders: readonly DynamicVehicleCollider[],
   ): void;
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };

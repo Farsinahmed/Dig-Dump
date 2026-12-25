@@ -39,8 +39,6 @@ const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
 const DRAW_CALL_BUDGET = 80;
 const EXCAVATOR_BRUSH_RADIUS = 2.2;
-const WORKER_BRUSH_RADIUS = 2.8;
-const WORKER_ACTION_REACH = 8.5;
 const AUTO_SAVE_INTERVAL_SEC = 5.0;
 
 async function bootstrap(): Promise<void> {
@@ -152,6 +150,14 @@ async function bootstrap(): Promise<void> {
       const cabToBed = Math.hypot(exPos.x - bedCenterScratch.x, exPos.z - bedCenterScratch.z);
       return tipToBed <= 4.8 && cabToBed <= 10.5;
     },
+    getTruckUnloadTarget: (out) => {
+      const target = dumpTruck.getBedWorldCenter(out ?? bedCenterScratch);
+      return {
+        center: target,
+        topY: dumpTruck.getBedTopY(),
+        radius: 2.3,
+      };
+    },
     tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
       const added = dumpTruck.addLoadM3(amountM3);
       if (added > 0) {
@@ -217,7 +223,8 @@ async function bootstrap(): Promise<void> {
       const vData = saved.vehicles[v.id];
       if (vData) v.restore(vData);
     }
-    vehicleManager.switchTo(saved.activeVehicle);
+    vehicleManager.switchImmediate(saved.activeVehicle);
+    vehicleManager.updateVisuals(0, terrain);
     missions.restore(saved.missions);
     dirtMovedM3 = saved.dirtMovedM3;
     Object.assign(inventory, saved.inventory);
@@ -256,7 +263,7 @@ async function bootstrap(): Promise<void> {
 
   const hud = new HudController(hudRoot, input.isTouchCapable, {
     onSelectVehicle: (id) => {
-      if (vehicleManager.switchTo(id)) saveManager.markDirty();
+      if (vehicleManager.switchTo(id, terrain, collision)) saveManager.markDirty();
     },
     onCycleBike: () => {
       if (dirtBike.isNearBikeStand() || vehicleManager.getActiveId() === 'dirtBike') {
@@ -302,7 +309,7 @@ async function bootstrap(): Promise<void> {
       missions.resetAll();
       env.setActiveCheckpoint(0);
       dirtMovedM3 = 0;
-      vehicleManager.switchTo('player');
+      vehicleManager.switchImmediate('player');
       void saveManager.clear();
       hud.showToast('Started new sandbox');
     },
@@ -395,26 +402,25 @@ async function bootstrap(): Promise<void> {
         saveManager.markDirty();
       }
 
-      if (stepInput.hasPointer) {
-        const rect = canvas.getBoundingClientRect();
-        const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
-        const sy = (stepInput.tapTriggered ? stepInput.tapY : stepInput.pointerY) - rect.top;
-        cameraComp.screenToWorld(sx, sy, cameraComp.nearClip, rayOrigin);
-        cameraComp.screenToWorld(sx, sy, 220, rayEnd);
-        rayDir.sub2(rayEnd, rayOrigin).normalize();
-        terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
-      } else {
-        const yawRad = (activeTf.yaw * Math.PI) / 180;
-        const reachFallback = active.id === 'excavator' ? 5.2 : 2.6;
-        cursorHit.x = activeTf.position.x + Math.sin(yawRad) * reachFallback;
-        cursorHit.z = activeTf.position.z + Math.cos(yawRad) * reachFallback;
-        cursorHit.y = terrain.sampleHeight(cursorHit.x, cursorHit.z);
-        terrain.sampleNormal(cursorHit.x, cursorHit.z, normalScratch);
-        cursorHit.normal.copy(normalScratch);
-        cursorHit.hit = true;
-      }
+      if (active.id === 'excavator' && vehicleManager.isVehicleSeated()) {
+        if (stepInput.hasPointer) {
+          const rect = canvas.getBoundingClientRect();
+          const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
+          const sy = (stepInput.tapTriggered ? stepInput.tapY : stepInput.pointerY) - rect.top;
+          cameraComp.screenToWorld(sx, sy, cameraComp.nearClip, rayOrigin);
+          cameraComp.screenToWorld(sx, sy, 220, rayEnd);
+          rayDir.sub2(rayEnd, rayOrigin).normalize();
+          terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
+        } else {
+          const yawRad = (activeTf.yaw * Math.PI) / 180;
+          cursorHit.x = activeTf.position.x + Math.sin(yawRad) * 5.2;
+          cursorHit.z = activeTf.position.z + Math.cos(yawRad) * 5.2;
+          cursorHit.y = terrain.sampleHeight(cursorHit.x, cursorHit.z);
+          terrain.sampleNormal(cursorHit.x, cursorHit.z, normalScratch);
+          cursorHit.normal.copy(normalScratch);
+          cursorHit.hit = true;
+        }
 
-      if (active.id === 'excavator') {
         excavator.setTargetPoint(cursorHit.x, cursorHit.y, cursorHit.z, cursorHit.hit);
         const msg = excavator.handleAction(
           FIXED_DT,
@@ -433,35 +439,6 @@ async function bootstrap(): Promise<void> {
             excavator.isTargetInReach(),
             EXCAVATOR_BRUSH_RADIUS,
           );
-        } else {
-          cursorRing.setVisible(false);
-        }
-      } else if (active.id === 'player') {
-        if (cursorHit.hit) {
-          const dist = Math.hypot(cursorHit.x - activeTf.position.x, cursorHit.z - activeTf.position.z);
-          const inReach = dist <= WORKER_ACTION_REACH;
-          cursorRing.updatePose(
-            cursorHit.x,
-            cursorHit.y,
-            cursorHit.z,
-            cursorHit.normal,
-            inReach,
-            WORKER_BRUSH_RADIUS,
-          );
-          if (inReach && (stepInput.tapTriggered || stepInput.actionHeld)) {
-            const dug = terrain.digBrush(
-              cursorHit.x,
-              cursorHit.z,
-              WORKER_BRUSH_RADIUS,
-              stepInput.tapTriggered ? 1.0 : 2.5 * FIXED_DT,
-              vehicleManager.getProtectedFootprints(),
-            );
-            if (dug > 0) {
-              dirtMovedM3 += dug;
-              audio.playDigCrunch();
-              saveManager.markDirty();
-            }
-          }
         } else {
           cursorRing.setVisible(false);
         }
@@ -509,7 +486,7 @@ async function bootstrap(): Promise<void> {
 
     const active = vehicleManager.getActive();
     const activeTf = active.getTransform();
-    vehicleManager.updateVisuals(rawDt);
+    vehicleManager.updateVisuals(rawDt, terrain);
     wheelBatcher.flush();
     cameraCtrl.update(rawDt, active.getCameraConfig(), terrain, activeTf.speedKmh);
     audio.updateEngine(activeTf.speedKmh, active.id !== 'player', active.id === 'dirtBike');
@@ -522,6 +499,9 @@ async function bootstrap(): Promise<void> {
       const fps = fpsFrames / fpsAccum;
       const dc = app.stats.drawCalls;
       const hudState = active.getHudState();
+      const seatedExcavator = vehicleManager.isVehicleSeated() && active.id === 'excavator';
+      const seatedTruckWithLoad =
+        vehicleManager.isVehicleSeated() && active.id === 'dumpTruck' && dumpTruck.getLoadM3() > 0.05;
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
       hud.update({
         fps,
@@ -535,7 +515,9 @@ async function bootstrap(): Promise<void> {
         speedKmh: hudState.speedKmh,
         loadPercent: hudState.loadPercent,
         loadLabel: hudState.loadLabel,
-        hint: hudState.hint,
+        hint: vehicleManager.isControlLocked() ? 'Boarding vehicle...' : hudState.hint,
+        showActionBtn: seatedExcavator || seatedTruckWithLoad,
+        actionBtnLabel: seatedTruckWithLoad ? 'Tip Bed (E)' : 'Dig / Load (E)',
         showBikeTypeBtn: showBikeBtn,
         bikeName: dirtBike.getConfig().name,
         quality,

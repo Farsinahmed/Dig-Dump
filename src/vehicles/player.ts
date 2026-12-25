@@ -1,8 +1,8 @@
 import {
-  CapsuleGeometry,
   Entity,
   GraphicsDevice,
   MeshInstance,
+  Quat,
   RoundedBoxGeometry,
   SphereGeometry,
   Vec3,
@@ -22,29 +22,44 @@ import type {
 
 const GRAVITY = -21;
 const RUN_SPEED = 7.6;
+const AUTO_WALK_SPEED = 6.8;
 const JUMP_SPEED = 7.2;
-const PLAYER_RADIUS = 0.65;
+const PLAYER_RADIUS = 0.58;
+const PLAYER_HEIGHT = 1.75;
 const MIN_CLIMB_NORMAL_Y = 0.56;
+
+export type WorkerVisualPose = 'standing' | 'climbing' | 'cab' | 'bike';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
 function lerpAngleDeg(current: number, target: number, t: number): number {
-  let diff = ((target - current + 540) % 360) - 180;
+  const diff = ((target - current + 540) % 360) - 180;
   return current + diff * t;
 }
 
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 /**
- * On-foot desert construction worker using custom terrain heightfield sampling,
- * slope climb checks, jump physics, and circle/OBB obstacle collision.
+ * On-foot construction worker with articulated limbs for walking, jumping,
+ * climbing into vehicles, and riding visibly in cabs or on dirt bikes.
+ * Cannot dig or dump terrain (excavator-only).
  */
 export class WorkerPlayer implements IVehicle {
   readonly id = 'player' as const;
   readonly label = 'On Foot';
 
   readonly entity: Entity;
-  private readonly bodyVisual: Entity;
+  private readonly hipPivot: Entity;
+  private readonly torsoPivot: Entity;
+  private readonly leftLegPivot: Entity;
+  private readonly rightLegPivot: Entity;
+  private readonly leftArmPivot: Entity;
+  private readonly rightArmPivot: Entity;
+
   private readonly pos = new Vec3(-10, 0, -14);
   private readonly vel = new Vec3(0, 0, 0);
   private yawDeg = 0;
@@ -52,59 +67,125 @@ export class WorkerPlayer implements IVehicle {
   private coyoteTimer = 0;
   private walkPhase = 0;
   private speedKmh = 0;
+  private seated = false;
+  private visualPose: WorkerVisualPose = 'standing';
+  private climbPhase = 0;
+
   private readonly normalScratch = new Vec3(0, 1, 0);
   private readonly camTarget = new Vec3();
+  private readonly rotScratch = new Quat();
 
   constructor(device: GraphicsDevice, materials: ToonMaterialFactory, terrain: TerrainField) {
     this.entity = new Entity('WorkerPlayer');
-    this.bodyVisual = new Entity('WorkerVisual');
-    this.entity.addChild(this.bodyVisual);
+    this.hipPivot = new Entity('WorkerHip');
+    this.torsoPivot = new Entity('WorkerTorso');
+    this.leftLegPivot = new Entity('WorkerLegL');
+    this.rightLegPivot = new Entity('WorkerLegR');
+    this.leftArmPivot = new Entity('WorkerArmL');
+    this.rightArmPivot = new Entity('WorkerArmR');
 
-    // Toy-like capsule worker (safety orange vest, cream helmet, dark boots)
-    const parts: GeometryPart[] = [
-      // Boots / base
+    this.hipPivot.setLocalPosition(0, 0.58, 0);
+    this.leftLegPivot.setLocalPosition(-0.15, 0, 0);
+    this.rightLegPivot.setLocalPosition(0.15, 0, 0);
+    this.leftArmPivot.setLocalPosition(-0.37, 0.52, 0);
+    this.rightArmPivot.setLocalPosition(0.37, 0.52, 0);
+
+    this.entity.addChild(this.hipPivot);
+    this.hipPivot.addChild(this.torsoPivot);
+    this.hipPivot.addChild(this.leftLegPivot);
+    this.hipPivot.addChild(this.rightLegPivot);
+    this.torsoPivot.addChild(this.leftArmPivot);
+    this.torsoPivot.addChild(this.rightArmPivot);
+
+    const mat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+
+    // Torso, safety vest, head, hard hat (merged single draw call)
+    const torsoParts: GeometryPart[] = [
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.24, 0.14, 0.28), radius: 0.06 }),
-        transform: trsMatrix(0, 0.14, 0),
-        colorHex: PALETTE.tyreRubber,
-      },
-      // Capsule torso
-      {
-        geometry: new CapsuleGeometry({ radius: 0.34, height: 1.12, sides: 10 }),
-        transform: trsMatrix(0, 0.78, 0),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.31, 0.2), radius: 0.08 }),
+        transform: trsMatrix(0, 0.31, 0),
         colorHex: PALETTE.excavatorTeal,
       },
-      // High-vis belt/vest band
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.36, 0.24, 0.26), radius: 0.08 }),
-        transform: trsMatrix(0, 0.92, 0),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.29, 0.19, 0.22), radius: 0.06 }),
+        transform: trsMatrix(0, 0.33, 0),
         colorHex: PALETTE.sand,
       },
-      // Head
       {
-        geometry: new SphereGeometry({ radius: 0.24, latitudeBands: 8, longitudeBands: 10 }),
-        transform: trsMatrix(0, 1.48, 0),
+        geometry: new SphereGeometry({ radius: 0.22, latitudeBands: 8, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0.82, 0),
         colorHex: '#FAD3B2',
       },
-      // Hard hat
       {
-        geometry: new SphereGeometry({ radius: 0.27, latitudeBands: 7, longitudeBands: 10 }),
-        transform: trsMatrix(0, 1.56, 0, 0, 0, 0, 1.05, 0.72, 1.15),
+        geometry: new SphereGeometry({ radius: 0.25, latitudeBands: 7, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0.9, 0, 0, 0, 0, 1.05, 0.72, 1.15),
         colorHex: PALETTE.creamWhite,
       },
-      // Visor / brim facing +Z
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.04, 0.14), radius: 0.02 }),
-        transform: trsMatrix(0, 1.53, 0.22),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.2, 0.035, 0.13), radius: 0.02 }),
+        transform: trsMatrix(0, 0.87, 0.2),
         colorHex: PALETTE.truckRed,
       },
     ];
-
-    const mesh = mergeGeometries(device, parts, true);
-    const mat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
-    this.bodyVisual.addComponent('render', {
-      meshInstances: [new MeshInstance(mesh, mat)],
+    this.torsoPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, torsoParts, true), mat)],
       castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Shared leg geometry (thigh + work boot)
+    const legMesh = mergeGeometries(
+      device,
+      [
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.23, 0.1), radius: 0.04 }),
+          transform: trsMatrix(0, -0.23, 0),
+          colorHex: '#2C4257',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.15), radius: 0.04 }),
+          transform: trsMatrix(0, -0.5, 0.04),
+          colorHex: PALETTE.tyreRubber,
+        },
+      ],
+      true,
+    );
+    this.leftLegPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(legMesh, mat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+    this.rightLegPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(legMesh, mat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Shared arm geometry (sleeve + gloved hand, shadow off to save shadow draw calls)
+    const armMesh = mergeGeometries(
+      device,
+      [
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.08, 0.21, 0.08), radius: 0.04 }),
+          transform: trsMatrix(0, -0.2, 0),
+          colorHex: PALETTE.excavatorTeal,
+        },
+        {
+          geometry: new SphereGeometry({ radius: 0.085, latitudeBands: 6, longitudeBands: 8 }),
+          transform: trsMatrix(0, -0.43, 0),
+          colorHex: '#FAD3B2',
+        },
+      ],
+      true,
+    );
+    this.leftArmPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(armMesh, mat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    this.rightArmPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(armMesh, mat)],
+      castShadows: false,
       receiveShadows: true,
     });
 
@@ -112,42 +193,102 @@ export class WorkerPlayer implements IVehicle {
     this.entity.setPosition(this.pos);
   }
 
+  getPosition(): Vec3 {
+    return this.pos;
+  }
+
+  getYawDeg(): number {
+    return this.yawDeg;
+  }
+
+  isSeated(): boolean {
+    return this.seated;
+  }
+
+  setSeated(seated: boolean, pose: WorkerVisualPose = seated ? 'cab' : 'standing'): void {
+    this.seated = seated;
+    this.visualPose = pose;
+    if (!seated) {
+      this.vel.set(0, 0, 0);
+      this.speedKmh = 0;
+    }
+  }
+
+  setClimbingPose(phase: number): void {
+    this.visualPose = 'climbing';
+    this.climbPhase = clamp(phase, 0, 1);
+  }
+
+  /** Sync world transform directly while boarding, seated, or exiting. */
+  setPoseTransform(worldPos: Vec3, worldRot: Quat, pose: WorkerVisualPose, climbPhase = 0): void {
+    this.pos.copy(worldPos);
+    this.rotScratch.copy(worldRot);
+    this.visualPose = pose;
+    this.climbPhase = climbPhase;
+    this.entity.setPosition(this.pos);
+    this.entity.setRotation(this.rotScratch);
+  }
+
+  setWorldYawPosition(x: number, y: number, z: number, yawDeg: number, pose: WorkerVisualPose = 'standing'): void {
+    this.pos.set(x, y, z);
+    this.yawDeg = yawDeg;
+    this.visualPose = pose;
+    this.entity.setPosition(this.pos);
+    this.entity.setEulerAngles(0, this.yawDeg, 0);
+  }
+
   getCollider(): ProtectedFootprint {
     return {
       kind: 'circle',
       x: this.pos.x,
       z: this.pos.z,
-      radius: 0.95,
+      radius: 0.9,
     };
   }
 
-  getDynamicCollider(): DynamicVehicleCollider {
-    return {
-      id: this.id,
-      footprint: {
-        kind: 'circle',
-        x: this.pos.x,
-        z: this.pos.z,
-        radius: PLAYER_RADIUS,
+  getDynamicColliders(): readonly DynamicVehicleCollider[] {
+    if (this.seated) {
+      return [];
+    }
+    return [
+      {
+        id: this.id,
+        footprint: {
+          kind: 'circle',
+          x: this.pos.x,
+          z: this.pos.z,
+          radius: PLAYER_RADIUS,
+        },
+        minY: this.pos.y,
+        maxY: this.pos.y + PLAYER_HEIGHT,
+        tag: 'player',
       },
-    };
+    ];
   }
 
   enter(): void {
+    this.seated = false;
+    this.visualPose = 'standing';
     this.entity.enabled = true;
   }
 
   exit(): void {
-    // Worker stays positioned outside when driving vehicles in Phases 4-5b
     this.vel.set(0, 0, 0);
     this.speedKmh = 0;
   }
 
-  placeBeside(x: number, z: number, terrain: TerrainField): void {
-    this.pos.set(clamp(x, -55, 55), terrain.sampleHeight(x, z), clamp(z, -55, 55));
+  placeAt(x: number, z: number, yawDeg: number, terrain: TerrainField): void {
+    const cx = clamp(x, -56, 56);
+    const cz = clamp(z, -56, 56);
+    this.pos.set(cx, terrain.sampleHeight(cx, cz), cz);
+    this.yawDeg = yawDeg;
     this.vel.set(0, 0, 0);
     this.grounded = true;
+    this.seated = false;
+    this.visualPose = 'standing';
+    this.walkPhase = 0;
     this.entity.setPosition(this.pos);
+    this.entity.setEulerAngles(0, this.yawDeg, 0);
   }
 
   resetUpright(terrain: TerrainField): void {
@@ -156,7 +297,68 @@ export class WorkerPlayer implements IVehicle {
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.15;
     this.vel.set(0, 0, 0);
     this.grounded = true;
+    this.seated = false;
+    this.visualPose = 'standing';
     this.entity.setPosition(this.pos);
+  }
+
+  /**
+   * Auto-walk toward a vehicle boarding entry point. Returns true once arrived.
+   */
+  walkToward(
+    targetX: number,
+    targetZ: number,
+    dt: number,
+    terrain: TerrainField,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): boolean {
+    this.visualPose = 'standing';
+    this.seated = false;
+    const dx = targetX - this.pos.x;
+    const dz = targetZ - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= 0.42) {
+      this.vel.set(0, 0, 0);
+      this.speedKmh = 0;
+      this.walkPhase = 0;
+      return true;
+    }
+
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const stepSpeed = Math.min(AUTO_WALK_SPEED, dist / Math.max(dt, 0.016));
+    this.vel.x = dirX * stepSpeed;
+    this.vel.z = dirZ * stepSpeed;
+    const targetYaw = (Math.atan2(dirX, dirZ) * 180) / Math.PI;
+    this.yawDeg = lerpAngleDeg(this.yawDeg, targetYaw, 1 - Math.exp(-16 * dt));
+
+    const prevX = this.pos.x;
+    const prevZ = this.pos.z;
+    const candX = prevX + this.vel.x * dt;
+    const candZ = prevZ + this.vel.z * dt;
+    const res = collision.resolveSweptCircleMotion(
+      prevX,
+      prevZ,
+      candX,
+      candZ,
+      PLAYER_RADIUS,
+      this.vel.x,
+      this.vel.z,
+      otherVehicles,
+      this.id,
+      this.pos.y,
+      this.pos.y + PLAYER_HEIGHT,
+    );
+    this.pos.x = res.x;
+    this.pos.z = res.z;
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.grounded = true;
+
+    const horizSpeed = Math.hypot(this.pos.x - prevX, this.pos.z - prevZ) / Math.max(dt, 1e-4);
+    this.speedKmh = horizSpeed * 3.6;
+    this.walkPhase += Math.max(2.2, horizSpeed) * dt * 2.1;
+    return Math.hypot(targetX - this.pos.x, targetZ - this.pos.z) <= 0.48;
   }
 
   fixedUpdate(
@@ -166,8 +368,9 @@ export class WorkerPlayer implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
-    // Camera-relative movement direction
-    // Camera looks from (+sin(yaw), +cos(yaw)) toward origin, so forward is (-sin(yaw), -cos(yaw))
+    this.visualPose = 'standing';
+    this.seated = false;
+
     const camYaw = input.cameraYawRad;
     const fwdX = -Math.sin(camYaw);
     const fwdZ = -Math.cos(camYaw);
@@ -196,13 +399,11 @@ export class WorkerPlayer implements IVehicle {
     this.vel.x += (targetVx - this.vel.x) * blend;
     this.vel.z += (targetVz - this.vel.z) * blend;
 
-    // Steep cliff climb prevention
     const nextX = this.pos.x + this.vel.x * dt;
     const nextZ = this.pos.z + this.vel.z * dt;
     terrain.sampleNormal(nextX, nextZ, this.normalScratch);
     const nextGroundY = terrain.sampleHeight(nextX, nextZ);
     if (this.grounded && this.normalScratch.y < MIN_CLIMB_NORMAL_Y && nextGroundY > this.pos.y + 0.15) {
-      // Slide laterally along cliff face
       const nx2d = this.normalScratch.x;
       const nz2d = this.normalScratch.z;
       const nLen = Math.hypot(nx2d, nz2d) || 1;
@@ -215,7 +416,6 @@ export class WorkerPlayer implements IVehicle {
       }
     }
 
-    // Jump & coyote time
     if (this.grounded) {
       this.coyoteTimer = 0.11;
     } else {
@@ -230,10 +430,13 @@ export class WorkerPlayer implements IVehicle {
 
     this.vel.y += GRAVITY * dt;
 
-    // Integrate + resolve circle/OBB collisions & knock-over props
-    const candX = this.pos.x + this.vel.x * dt;
-    const candZ = this.pos.z + this.vel.z * dt;
-    const res = collision.resolveCircleMotion(
+    const prevX = this.pos.x;
+    const prevZ = this.pos.z;
+    const candX = prevX + this.vel.x * dt;
+    const candZ = prevZ + this.vel.z * dt;
+    const res = collision.resolveSweptCircleMotion(
+      prevX,
+      prevZ,
       candX,
       candZ,
       PLAYER_RADIUS,
@@ -241,6 +444,8 @@ export class WorkerPlayer implements IVehicle {
       this.vel.z,
       otherVehicles,
       this.id,
+      this.pos.y,
+      this.pos.y + PLAYER_HEIGHT,
     );
     this.pos.x = res.x;
     this.pos.z = res.z;
@@ -260,7 +465,6 @@ export class WorkerPlayer implements IVehicle {
       this.vel.y = 0;
       this.grounded = true;
     } else if (this.grounded && this.pos.y - groundY < 0.22 && this.vel.y <= 0) {
-      // Stick gently down slopes
       this.pos.y = groundY;
       this.vel.y = 0;
     } else {
@@ -277,13 +481,53 @@ export class WorkerPlayer implements IVehicle {
   }
 
   updateVisuals(): void {
-    this.entity.setPosition(this.pos);
-    this.entity.setEulerAngles(0, this.yawDeg, 0);
+    if (this.visualPose === 'standing') {
+      this.entity.setPosition(this.pos);
+      this.entity.setEulerAngles(0, this.yawDeg, 0);
 
-    const bobY = this.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.08 : 0;
-    const tiltZ = this.grounded ? Math.sin(this.walkPhase) * 4.5 : 0;
-    this.bodyVisual.setLocalPosition(0, bobY, 0);
-    this.bodyVisual.setLocalEulerAngles(0, 0, tiltZ);
+      const swing = this.grounded ? Math.sin(this.walkPhase) : 0.35;
+      const moveScale = this.grounded ? Math.min(1, this.speedKmh / 14) : 1;
+      const bobY = this.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.06 * moveScale : 0;
+
+      this.hipPivot.setLocalPosition(0, 0.58 + bobY, 0);
+      this.torsoPivot.setLocalEulerAngles(moveScale * 6, 0, Math.sin(this.walkPhase) * 3 * moveScale);
+      this.leftLegPivot.setLocalEulerAngles(-swing * 38 * moveScale, 0, 0);
+      this.rightLegPivot.setLocalEulerAngles(swing * 38 * moveScale, 0, 0);
+      this.leftArmPivot.setLocalEulerAngles(swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, -6);
+      this.rightArmPivot.setLocalEulerAngles(-swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, 6);
+      return;
+    }
+
+    if (this.visualPose === 'climbing') {
+      const k = Math.sin(this.climbPhase * Math.PI);
+      this.hipPivot.setLocalPosition(0, 0.52 - 0.1 * this.climbPhase, 0);
+      this.torsoPivot.setLocalEulerAngles(14 * k, 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(-52 * k - 35 * this.climbPhase, 0, 0);
+      this.rightLegPivot.setLocalEulerAngles(-24 - 45 * this.climbPhase, 0, 0);
+      this.leftArmPivot.setLocalEulerAngles(-75 * k - 25 * this.climbPhase, 0, -8);
+      this.rightArmPivot.setLocalEulerAngles(-48 * k - 35 * this.climbPhase, 0, 8);
+      return;
+    }
+
+    if (this.visualPose === 'cab') {
+      // Compact seated cab driving pose inside excavator or truck cab
+      this.hipPivot.setLocalPosition(0, 0.24, 0);
+      this.torsoPivot.setLocalEulerAngles(4, 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(-78, 0, -4);
+      this.rightLegPivot.setLocalEulerAngles(-78, 0, 4);
+      this.leftArmPivot.setLocalEulerAngles(-62, 0, -10);
+      this.rightArmPivot.setLocalEulerAngles(-62, 0, 10);
+      return;
+    }
+
+    // Bike straddle pose: knees out, torso tucked forward, arms gripping bars
+    const tuck = lerp(16, 24, 0.5);
+    this.hipPivot.setLocalPosition(0, 0.28, 0);
+    this.torsoPivot.setLocalEulerAngles(tuck, 0, 0);
+    this.leftLegPivot.setLocalEulerAngles(-42, 0, -22);
+    this.rightLegPivot.setLocalEulerAngles(-42, 0, 22);
+    this.leftArmPivot.setLocalEulerAngles(-72, 0, -14);
+    this.rightArmPivot.setLocalEulerAngles(-72, 0, 14);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
@@ -291,7 +535,7 @@ export class WorkerPlayer implements IVehicle {
   }
 
   getCameraConfig(): CameraTargetConfig {
-    this.camTarget.set(this.pos.x, this.pos.y + 1.1, this.pos.z);
+    this.camTarget.set(this.pos.x, this.pos.y + 1.15, this.pos.z);
     return {
       target: this.camTarget,
       distance: 8.5,
@@ -309,7 +553,7 @@ export class WorkerPlayer implements IVehicle {
       speedKmh: this.speedKmh,
       loadPercent: null,
       loadLabel: null,
-      hint: 'WASD/Joystick to run • Space jump • E/Tap dig/dump • F board nearby • R unstuck',
+      hint: 'WASD/Joystick run • Space jump • F / 1-3 board vehicle • R unstuck',
     };
   }
 
@@ -326,6 +570,9 @@ export class WorkerPlayer implements IVehicle {
     this.pos.set(data.x, data.y, data.z);
     this.yawDeg = data.yaw;
     this.vel.set(0, 0, 0);
+    this.seated = false;
+    this.visualPose = 'standing';
     this.entity.setPosition(this.pos);
+    this.entity.setEulerAngles(0, this.yawDeg, 0);
   }
 }

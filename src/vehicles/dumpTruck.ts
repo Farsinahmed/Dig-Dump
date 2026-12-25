@@ -16,6 +16,7 @@ import type { TerrainField, ProtectedFootprint } from '../world/terrain';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { WheelBatcher } from './wheelBatcher';
 import type {
+  BoardingMountInfo,
   CameraTargetConfig,
   ControlInput,
   IVehicle,
@@ -50,9 +51,9 @@ export interface DumpTruckDeliveryHost {
 }
 
 /**
- * Toy-like white (#F4F1EA) and red (#E8323C) Dump Truck with 4-corner spring-damper
- * suspension, instanced oversized tyres, growing bed dirt mound, mass-scaled
- * handling, and hydraulic tilt dumping onto terrain.
+ * Toy-like white (#F4F1EA) and red (#E8323C) Dump Truck with open-frame cab
+ * (visible driver), 4-corner spring-damper suspension, multi-part bed/cab colliders,
+ * mass/slope/sand-scaled physics, and hydraulic tailgate dumping.
  */
 export class DumpTruck implements IVehicle {
   readonly id = 'dumpTruck' as const;
@@ -60,6 +61,7 @@ export class DumpTruck implements IVehicle {
 
   readonly entity: Entity;
   private readonly chassisPivot: Entity;
+  private readonly seatAnchor: Entity;
   private readonly bedPivot: Entity;
   private readonly bedDirtEntity: Entity;
 
@@ -85,6 +87,8 @@ export class DumpTruck implements IVehicle {
   private readonly camTarget = new Vec3();
   private readonly scratchWheelPos = new Vec3();
   private readonly scratchWheelQuat = new Quat();
+  private readonly mountEntryScratch = new Vec3();
+  private readonly mountSeatScratch = new Vec3();
   private readonly particles: ParticlePool;
   private readonly wheelBatcher: WheelBatcher;
   private deliveryHost: DumpTruckDeliveryHost | null = null;
@@ -103,9 +107,13 @@ export class DumpTruck implements IVehicle {
     this.chassisPivot = new Entity('DumpTruckChassis');
     this.entity.addChild(this.chassisPivot);
 
+    this.seatAnchor = new Entity('DumpTruckSeatAnchor');
+    this.seatAnchor.setLocalPosition(0, 1.58, 1.48);
+    this.chassisPivot.addChild(this.seatAnchor);
+
     const vertexMat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
 
-    // 1. Chassis + Cab + Roll bar + Dual exhaust + Roof lights (#F4F1EA + #E8323C)
+    // 1. Chassis + Open-Frame Cab (driver visible inside) + Roll bar + Exhaust (#F4F1EA + #E8323C)
     const chassisParts: GeometryPart[] = [
       // Frame rails
       {
@@ -119,38 +127,79 @@ export class DumpTruck implements IVehicle {
         transform: trsMatrix(0, 0.78, 2.78),
         colorHex: PALETTE.truckRed,
       },
-      // Hood & Cab body (cream white)
+      // Front hood + cab floor deck
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.52, 0.75), radius: 0.16 }),
-        transform: trsMatrix(0, 1.38, 2.02),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.42, 0.8), radius: 0.14 }),
+        transform: trsMatrix(0, 1.32, 2.02),
         colorHex: PALETTE.creamWhite,
       },
-      // Upper cab
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.16, 0.58, 0.78), radius: 0.16 }),
-        transform: trsMatrix(0, 2.15, 1.48),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.16, 0.14, 0.75), radius: 0.06 }),
+        transform: trsMatrix(0, 1.54, 1.46),
         colorHex: PALETTE.creamWhite,
       },
-      // Cab windshield visor
+      // Seat cushion + backrest + steering wheel inside open cab
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.98, 0.34, 0.12), radius: 0.04 }),
-        transform: trsMatrix(0, 2.22, 2.22),
-        colorHex: '#2C3E50',
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.11, 0.3), radius: 0.04 }),
+        transform: trsMatrix(0, 1.66, 1.44),
+        colorHex: PALETTE.tyreRubber,
       },
-      // Roof rack + red light bar
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.08, 0.52), radius: 0.03 }),
-        transform: trsMatrix(0, 2.78, 1.45),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.34, 0.08), radius: 0.04 }),
+        transform: trsMatrix(0, 1.98, 1.18),
+        colorHex: PALETTE.tyreRubber,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.2, height: 0.06, capSegments: 10 }),
+        transform: trsMatrix(0, 2.06, 1.88, 60, 0, 0),
+        colorHex: PALETTE.tyreRubber,
+      },
+      // Cab rear wall
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.12, 0.56, 0.12), radius: 0.06 }),
+        transform: trsMatrix(0, 2.18, 0.82),
+        colorHex: PALETTE.creamWhite,
+      },
+      // 4 open-frame cab A/B pillars
+      {
+        geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
+        transform: trsMatrix(-1.04, 2.16, 2.08),
+        colorHex: PALETTE.creamWhite,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
+        transform: trsMatrix(1.04, 2.16, 2.08),
+        colorHex: PALETTE.creamWhite,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
+        transform: trsMatrix(-1.04, 2.16, 0.88),
+        colorHex: PALETTE.creamWhite,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
+        transform: trsMatrix(1.04, 2.16, 0.88),
+        colorHex: PALETTE.creamWhite,
+      },
+      // Cab roof cap + roof rack + red light bar
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.14, 0.09, 0.72), radius: 0.05 }),
+        transform: trsMatrix(0, 2.74, 1.48),
+        colorHex: PALETTE.creamWhite,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.07, 0.48), radius: 0.03 }),
+        transform: trsMatrix(0, 2.86, 1.45),
         colorHex: PALETTE.truckRed,
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
-        transform: trsMatrix(-0.48, 2.88, 1.75),
+        transform: trsMatrix(-0.48, 2.94, 1.72),
         colorHex: PALETTE.sand,
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
-        transform: trsMatrix(0.48, 2.88, 1.75),
+        transform: trsMatrix(0.48, 2.94, 1.72),
         colorHex: PALETTE.sand,
       },
       // Roll bar behind cab
@@ -189,31 +238,27 @@ export class DumpTruck implements IVehicle {
     });
     this.chassisPivot.addChild(chassisEntity);
 
-    // 2. Tilting Dump Bed (pivots at rear hinge z = -2.25, y = 1.05)
+    // 2. Tilting Dump Bed
     this.bedPivot = new Entity('DumpTruckBedPivot');
     this.bedPivot.setLocalPosition(0, 1.05, -2.25);
     this.chassisPivot.addChild(this.bedPivot);
 
     const bedParts: GeometryPart[] = [
-      // Bed floor
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.38, 0.14, 1.65), radius: 0.06 }),
         transform: trsMatrix(0, 0.14, 1.4),
         colorHex: PALETTE.creamWhite,
       },
-      // Left wall (red + white)
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(-1.26, 0.72, 1.4),
         colorHex: PALETTE.truckRed,
       },
-      // Right wall
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(1.26, 0.72, 1.4),
         colorHex: PALETTE.truckRed,
       },
-      // Front bulkhead + cab overhang shield
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.36, 0.62, 0.14), radius: 0.06 }),
         transform: trsMatrix(0, 0.78, 2.95),
@@ -288,6 +333,31 @@ export class DumpTruck implements IVehicle {
     return out;
   }
 
+  getBedTopY(): number {
+    return this.pos.y + 2.38 + Math.abs(this.bedTiltDeg) * 0.035;
+  }
+
+  getBoardingMountInfo(terrain: TerrainField): BoardingMountInfo {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+    const ex = clamp(this.pos.x - rightX * 2.15 + fwdX * 1.45, -54, 54);
+    const ez = clamp(this.pos.z - rightZ * 2.15 + fwdZ * 1.45, -54, 54);
+    this.mountEntryScratch.set(ex, terrain.sampleHeight(ex, ez), ez);
+    this.mountSeatScratch.copy(this.seatAnchor.getPosition());
+    return {
+      entryPos: this.mountEntryScratch,
+      seatPos: this.mountSeatScratch,
+      seatYawDeg: this.yawDeg,
+      seatPitchDeg: this.pitchDeg,
+      seatRollDeg: this.rollDeg,
+      pose: 'cab',
+      seatNode: this.seatAnchor,
+    };
+  }
+
   getCollider(): ProtectedFootprint {
     return {
       kind: 'obb',
@@ -299,15 +369,45 @@ export class DumpTruck implements IVehicle {
     };
   }
 
-  getDynamicCollider(): DynamicVehicleCollider {
-    return {
-      id: this.id,
-      footprint: this.getCollider(),
-    };
+  getDynamicColliders(): readonly DynamicVehicleCollider[] {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const tiltRaise = Math.abs(this.bedTiltDeg) * 0.035;
+    return [
+      {
+        id: this.id,
+        footprint: {
+          kind: 'obb',
+          x: this.pos.x + fwdX * 1.5,
+          z: this.pos.z + fwdZ * 1.5,
+          halfWidth: 1.48,
+          halfLength: 1.38,
+          yawRad,
+        },
+        minY: this.pos.y,
+        maxY: this.pos.y + 2.95,
+        tag: 'truck-cab',
+      },
+      {
+        id: this.id,
+        footprint: {
+          kind: 'obb',
+          x: this.pos.x - fwdX * 0.85,
+          z: this.pos.z - fwdZ * 0.85,
+          halfWidth: 1.5,
+          halfLength: 1.75,
+          yawRad,
+        },
+        minY: this.pos.y + 0.35,
+        maxY: this.pos.y + 2.4 + tiltRaise,
+        tag: 'truck-bed',
+      },
+    ];
   }
 
   enter(): void {
-    // Active camera target handled by VehicleManager
+    // Active driver view managed by VehicleManager
   }
 
   exit(): void {
@@ -338,29 +438,39 @@ export class DumpTruck implements IVehicle {
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
     const loadFrac = this.loadM3 / TRUCK_CAPACITY_M3;
+    const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
+    const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0);
 
-    // Heavier handling when loaded
-    const maxFwdSpeed = 17.2 - loadFrac * 4.8;
-    const maxRevSpeed = 7.5 - loadFrac * 1.8;
-    const accel = 13.5 - loadFrac * 5.8;
-    const steerRate = 84 - loadFrac * 24;
+    // Weight + loose dirt inertia
+    const maxFwdSpeed = (16.8 - loadFrac * 4.9) * sandFactor;
+    const maxRevSpeed = (7.4 - loadFrac * 1.8) * sandFactor;
+    const accel = (12.4 - loadFrac * 5.2) * sandFactor;
+    const steerRate = (82 - loadFrac * 24) * (0.85 + 0.15 * sandFactor);
 
     const throttle = input.moveZ;
     const steerInput = input.moveX;
     this.steerAngleDeg += (-steerInput * 28 - this.steerAngleDeg) * (1 - Math.exp(-12 * dt));
 
+    // Gravity along chassis slope pulls uphill/downhill realistically
+    const pitchRad = (this.pitchDeg * Math.PI) / 180;
+    const slopePull = -Math.sin(pitchRad) * (8.5 + loadFrac * 4.5);
+
     if (Math.abs(throttle) > 0.05) {
       const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
       this.speed = moveToward(this.speed, targetSpeed, accel * dt);
+      if (throttle > 0 && slopePull < 0) {
+        this.speed += slopePull * 0.35 * dt;
+      }
     } else {
-      const drag = Math.exp(-3.6 * dt);
-      this.speed *= drag;
-      if (Math.abs(this.speed) < 0.08) this.speed = 0;
+      const rollingDrag = Math.exp(-(2.4 + loadFrac * 1.1 + looseDepth * 0.8) * dt);
+      this.speed = (this.speed + slopePull * dt) * rollingDrag;
+      if (Math.abs(this.speed) < 0.08 && Math.abs(this.pitchDeg) < 6) {
+        this.speed = 0;
+      }
     }
 
-    // Handbrake hop / brake on Space
     if (input.jumpHeld) {
-      this.speed = moveToward(this.speed, 0, 22 * dt);
+      this.speed = moveToward(this.speed, 0, (25 - loadFrac * 6) * dt);
     }
 
     if (Math.abs(this.speed) > 0.25 && Math.abs(steerInput) > 0.04) {
@@ -376,11 +486,13 @@ export class DumpTruck implements IVehicle {
     const vz = fwdZ * this.speed;
 
     if (Math.abs(this.speed) > 0.03) {
-      const candX = this.pos.x + vx * dt;
-      const candZ = this.pos.z + vz * dt;
-      const res = collision.resolveObbMotion(
-        candX,
-        candZ,
+      const prevX = this.pos.x;
+      const prevZ = this.pos.z;
+      const res = collision.resolveSweptObbMotion(
+        prevX,
+        prevZ,
+        prevX + vx * dt,
+        prevZ + vz * dt,
         1.55,
         2.75,
         yawRad,
@@ -388,6 +500,8 @@ export class DumpTruck implements IVehicle {
         vz,
         otherVehicles,
         this.id,
+        this.pos.y,
+        this.pos.y + 2.85,
       );
       this.pos.x = res.x;
       this.pos.z = res.z;
@@ -404,7 +518,7 @@ export class DumpTruck implements IVehicle {
     const hRL = terrain.sampleHeight(this.pos.x - fwdX * 1.75 - rightX * 1.35, this.pos.z - fwdZ * 1.75 - rightZ * 1.35);
     const hRR = terrain.sampleHeight(this.pos.x - fwdX * 1.75 + rightX * 1.35, this.pos.z - fwdZ * 1.75 + rightZ * 1.35);
 
-    const cargoSag = loadFrac * 0.16;
+    const cargoSag = loadFrac * 0.18;
     const targetGroundY = (hFL + hFR + hRL + hRR) * 0.25 - cargoSag;
 
     if (this.pos.y > targetGroundY + 0.08) {
@@ -412,14 +526,16 @@ export class DumpTruck implements IVehicle {
       this.pos.y += this.verticalVel * dt;
       if (this.pos.y <= targetGroundY) {
         this.pos.y = targetGroundY;
-        this.verticalVel = -this.verticalVel * 0.18;
+        this.verticalVel = -this.verticalVel * 0.2;
       }
     } else {
-      const springF = (targetGroundY - this.pos.y) * 62 - this.verticalVel * 9.5;
+      const springK = 60 - loadFrac * 14;
+      const damperC = 9.5 + loadFrac * 2.5;
+      const springF = (targetGroundY - this.pos.y) * springK - this.verticalVel * damperC;
       this.verticalVel += springF * dt;
       this.pos.y += this.verticalVel * dt;
-      if (this.pos.y < targetGroundY - 0.28) {
-        this.pos.y = targetGroundY - 0.28;
+      if (this.pos.y < targetGroundY - 0.3) {
+        this.pos.y = targetGroundY - 0.3;
         this.verticalVel = 0;
       }
     }
@@ -432,18 +548,16 @@ export class DumpTruck implements IVehicle {
     const targetPitch = clamp((Math.atan2(rearY - frontY, 3.7) * 180) / Math.PI, -34, 34);
     const targetRoll = clamp((Math.atan2(rightY - leftY, 2.7) * 180) / Math.PI, -28, 28);
 
-    this.pitchVel += ((targetPitch - this.pitchDeg) * 48 - this.pitchVel * 8.5) * dt;
-    this.rollVel += ((targetRoll - this.rollDeg) * 48 - this.rollVel * 8.5) * dt;
+    const rotSpring = 46 - loadFrac * 10;
+    this.pitchVel += ((targetPitch - this.pitchDeg) * rotSpring - this.pitchVel * 8.5) * dt;
+    this.rollVel += ((targetRoll - this.rollDeg) * rotSpring - this.rollVel * 8.5) * dt;
     this.pitchDeg += this.pitchVel * dt;
     this.rollDeg += this.rollVel * dt;
 
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
-    // Hydraulic bed dump on E / Dig-Dump button
-    if (input.actionJustPressed && this.loadM3 > 0.01) {
-      this.isDumping = true;
-    }
-    if (input.actionHeld && this.loadM3 > 0.01) {
+    // Hydraulic bed dump: ONLY tips the truck's own loaded dirt
+    if ((input.actionJustPressed || input.actionHeld) && this.loadM3 > 0.01) {
       this.isDumping = true;
     }
 
@@ -474,36 +588,34 @@ export class DumpTruck implements IVehicle {
       this.bedTiltDeg = moveToward(this.bedTiltDeg, 0, 62 * dt);
     }
 
-    // Speed-scaled dust trail
     const speedAbs = Math.abs(this.speed);
     if (speedAbs > 1.4) {
       this.dustTimer += dt * (speedAbs / 5.5);
       if (this.dustTimer >= 0.14) {
         this.dustTimer = 0;
-        const bx = this.pos.x - fwdX * 2.4 + (Math.random() - 0.5) * 2.0;
-        const bz = this.pos.z - fwdZ * 2.4 + (Math.random() - 0.5) * 2.0;
-        const by = terrain.sampleHeight(bx, bz) + 0.28;
+        const backX = this.pos.x - fwdX * 2.5 + (Math.random() - 0.5) * 1.8;
+        const backZ = this.pos.z - fwdZ * 2.5 + (Math.random() - 0.5) * 1.8;
         this.particles.emitDust(
-          bx,
-          by,
-          bz,
-          -fwdX * 1.1 + (Math.random() - 0.5) * 0.9,
-          0.95 + Math.random() * 0.55,
-          -fwdZ * 1.1 + (Math.random() - 0.5) * 0.9,
+          backX,
+          terrain.sampleHeight(backX, backZ) + 0.25,
+          backZ,
+          -fwdX * 1.2,
+          0.95 + Math.random() * 0.5,
+          -fwdZ * 1.2,
           0.5,
-          1.45,
-          0.78,
+          1.35,
+          0.72,
         );
       }
     }
   }
 
   private collectDumpProtection(otherVehicles: readonly DynamicVehicleCollider[]): ProtectedFootprint[] {
-    const fps: ProtectedFootprint[] = [this.getCollider()];
+    const list: ProtectedFootprint[] = [this.getCollider()];
     for (const v of otherVehicles) {
-      fps.push(v.footprint);
+      list.push(v.footprint);
     }
-    return fps;
+    return list;
   }
 
   private emitDumpParticles(
@@ -545,7 +657,6 @@ export class DumpTruck implements IVehicle {
       this.bedDirtEntity.setLocalPosition(0, 0.24 + sy * 0.34, 1.42);
     }
 
-    // Update 4 instanced wheels in world space
     const chassisWorldRot = this.chassisPivot.getRotation();
     const localOff = new Vec3();
     const localSpinQ = new Quat();
@@ -588,7 +699,10 @@ export class DumpTruck implements IVehicle {
       speedKmh: Math.abs(this.speed) * 3.6,
       loadPercent: pct,
       loadLabel: `Bed ${pct}% (${this.loadM3.toFixed(1)} m³)`,
-      hint: 'WASD drive • Space brake • E tilt bed & dump (at Drop-Off Zone for score) • F exit • R unstuck',
+      hint:
+        this.loadM3 > 0.01
+          ? 'WASD drive • Space brake • E tip bed at Drop-Off Zone • F exit • R unstuck'
+          : 'WASD drive • Space brake • Park by Excavator to load • F exit • R unstuck',
     };
   }
 

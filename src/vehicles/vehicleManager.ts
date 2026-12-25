@@ -1,17 +1,47 @@
+import { Quat, Vec3 } from 'playcanvas';
 import type { TerrainField, ProtectedFootprint } from '../world/terrain';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
-import type { ControlInput, IVehicle, VehicleId } from './types';
+import type { WorkerPlayer } from './player';
+import type { BoardingState, ControlInput, IVehicle, VehicleId } from './types';
 
-const BOARD_RADIUS = 5.0;
+const BOARD_RADIUS = 12.0;
+const ENTER_DURATION_SEC = 0.38;
+const EXIT_DURATION_SEC = 0.38;
+const MAX_WALK_SEC = 4.5;
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
 
 /**
- * Coordinates registered `IVehicle` instances, vehicle switching (`1-4` / `Tab`),
- * proximity boarding/exiting (`F`), unstuck resets (`R`), and footprint protection.
+ * Coordinates registered `IVehicle` instances, realistic walk-to-door/climb-in/seated/exit
+ * boarding animations, clear-ground exit spot selection, multi-part vehicle colliders,
+ * and footprint protection.
  */
 export class VehicleManager {
   private readonly vehicles = new Map<VehicleId, IVehicle>();
   private readonly order: VehicleId[] = [];
   private activeId: VehicleId = 'player';
+
+  private boardingState: BoardingState = 'onFoot';
+  private targetVehicleId: VehicleId | null = null;
+  private queuedTargetVehicleId: VehicleId | null = null;
+  private animTimer = 0;
+  private walkTimer = 0;
+  private readonly exitPos = new Vec3();
+  private exitYawDeg = 0;
+  private readonly exitStartPos = new Vec3();
+  private readonly exitStartRot = new Quat();
+
+  private readonly animStartPos = new Vec3();
+  private readonly animStartRot = new Quat();
+  private readonly animEndPos = new Vec3();
+  private readonly animEndRot = new Quat();
+  private readonly lerpedPos = new Vec3();
+  private readonly lerpedRot = new Quat();
+  private readonly exitTargetRot = new Quat();
+  private readonly walkNormalScratch = new Vec3();
+
   private readonly footprintsScratch: ProtectedFootprint[] = [];
   private readonly collidersScratch: DynamicVehicleCollider[] = [];
 
@@ -23,7 +53,19 @@ export class VehicleManager {
     if (makeActive) {
       this.activeId = vehicle.id;
       vehicle.enter();
+      if (vehicle.id === 'player') {
+        this.boardingState = 'onFoot';
+      } else {
+        this.boardingState = 'seated';
+        const player = this.getWorkerPlayer();
+        player?.setSeated(true);
+      }
     }
+  }
+
+  private getWorkerPlayer(): WorkerPlayer | null {
+    const p = this.vehicles.get('player');
+    return p ? (p as unknown as WorkerPlayer) : null;
   }
 
   getActive(): IVehicle {
@@ -34,8 +76,32 @@ export class VehicleManager {
     return v;
   }
 
+  /**
+   * Returns the vehicle currently controlled (or the vehicle the player is boarding/seated in),
+   * or WorkerPlayer when on foot / walking.
+   */
   getActiveId(): VehicleId {
     return this.activeId;
+  }
+
+  getBoardingState(): BoardingState {
+    return this.boardingState;
+  }
+
+  isControlLocked(): boolean {
+    return (
+      this.boardingState === 'walkingToVehicle' ||
+      this.boardingState === 'entering' ||
+      this.boardingState === 'exiting'
+    );
+  }
+
+  isVehicleSeated(): boolean {
+    return this.boardingState === 'seated' && this.activeId !== 'player';
+  }
+
+  getAll(): readonly IVehicle[] {
+    return Array.from(this.vehicles.values());
   }
 
   getProtectedFootprints(): readonly ProtectedFootprint[] {
@@ -50,37 +116,102 @@ export class VehicleManager {
     this.collidersScratch.length = 0;
     for (const v of this.vehicles.values()) {
       if (v.id === excludeId) continue;
-      // On-foot worker doesn't block driving when already driving a vehicle
       if (excludeId !== 'player' && v.id === 'player') continue;
-      this.collidersScratch.push(v.getDynamicCollider());
+      const parts = v.getDynamicColliders();
+      for (const part of parts) {
+        this.collidersScratch.push(part);
+      }
     }
     return this.collidersScratch;
   }
 
-  switchTo(id: VehicleId): boolean {
-    if (!this.vehicles.has(id) || id === this.activeId) return false;
+  /**
+   * Immediate switch (used on save-state restore at startup so reload does not replay a walk).
+   */
+  switchImmediate(id: VehicleId): boolean {
+    if (!this.vehicles.has(id)) return false;
     this.vehicles.get(this.activeId)?.exit();
     this.activeId = id;
-    this.vehicles.get(this.activeId)?.enter();
+    this.targetVehicleId = null;
+    this.queuedTargetVehicleId = null;
+
+    const player = this.getWorkerPlayer();
+    if (id === 'player') {
+      this.boardingState = 'onFoot';
+      player?.setSeated(false, 'standing');
+    } else {
+      this.boardingState = 'seated';
+      player?.setSeated(true, id === 'dirtBike' ? 'bike' : 'cab');
+    }
+    this.vehicles.get(id)?.enter();
     return true;
   }
 
-  cycleNext(): VehicleId {
+  /**
+   * Requests boarding/switching to `id` via walk -> climb-in -> seated (or exit to on-foot).
+   */
+  switchTo(id: VehicleId, terrain?: TerrainField, collision?: CollisionWorld): boolean {
+    if (!this.vehicles.has(id)) return false;
+    if (id === this.activeId && this.boardingState !== 'exiting') return false;
+
+    if (id === 'player') {
+      if (this.boardingState === 'walkingToVehicle') {
+        // Cancel walk back to on-foot control
+        this.boardingState = 'onFoot';
+        this.targetVehicleId = null;
+        this.queuedTargetVehicleId = null;
+        return true;
+      }
+      if (this.activeId !== 'player' && this.boardingState === 'seated' && terrain && collision) {
+        this.beginExiting(terrain, collision);
+        return true;
+      }
+      return this.switchImmediate('player');
+    }
+
+    // Switching from another driven vehicle: climb out cleanly first, then walk to target
+    if (this.activeId !== 'player' && this.boardingState === 'seated') {
+      if (terrain && collision) {
+        this.queuedTargetVehicleId = id;
+        this.beginExiting(terrain, collision);
+        return true;
+      }
+      return this.switchImmediate(id);
+    }
+
+    // Already on foot: begin walking toward target vehicle door/seat
+    if (this.boardingState === 'onFoot' || this.boardingState === 'walkingToVehicle') {
+      this.targetVehicleId = id;
+      this.boardingState = 'walkingToVehicle';
+      this.walkTimer = 0;
+      return true;
+    }
+
+    return false;
+  }
+
+  cycleNext(terrain?: TerrainField, collision?: CollisionWorld): VehicleId {
     if (this.order.length <= 1) return this.activeId;
-    const idx = this.order.indexOf(this.activeId);
+    const baseId = this.targetVehicleId ?? this.activeId;
+    const idx = this.order.indexOf(baseId);
     const nextId = this.order[(idx + 1) % this.order.length];
-    this.switchTo(nextId);
+    this.switchTo(nextId, terrain, collision);
     return nextId;
   }
 
   /**
-   * Handles `F` (enter nearest vehicle when on foot; exit back to on-foot beside vehicle).
+   * Handles `F`: if on foot, walk to & board nearest vehicle; if in a vehicle, climb out onto clear ground.
    */
-  handleEnterExit(terrain: TerrainField): string | null {
-    if (this.activeId === 'player') {
-      const player = this.vehicles.get('player');
+  handleEnterExit(terrain: TerrainField, collision: CollisionWorld): string | null {
+    if (this.boardingState === 'seated' && this.activeId !== 'player') {
+      this.beginExiting(terrain, collision);
+      return null;
+    }
+
+    if (this.boardingState === 'onFoot' || this.boardingState === 'walkingToVehicle') {
+      const player = this.getWorkerPlayer();
       if (!player) return null;
-      const pPos = player.getTransform().position;
+      const pPos = player.getPosition();
 
       let nearest: IVehicle | null = null;
       let nearestDist = BOARD_RADIUS;
@@ -95,31 +226,104 @@ export class VehicleManager {
       }
 
       if (nearest) {
-        this.switchTo(nearest.id);
-        return `Boarded ${nearest.label}`;
+        this.switchTo(nearest.id, terrain, collision);
+        return `Walking to ${nearest.label}...`;
       }
-      return 'No vehicle nearby (Excavator, Truck & Bikes arrive in Phases 4–5b)';
+      return 'Move closer to Excavator, Truck, or Bike (or press 1-3)';
     }
 
-    // Exit current vehicle onto on-foot worker beside it
-    const active = this.getActive();
-    const aTf = active.getTransform();
-    const player = this.vehicles.get('player') as
-      | (IVehicle & { placeBeside?: (x: number, z: number, t: TerrainField) => void })
-      | undefined;
-    if (player) {
-      const sideRad = ((aTf.yaw + 90) * Math.PI) / 180;
-      const px = aTf.position.x + Math.sin(sideRad) * 3.2;
-      const pz = aTf.position.z + Math.cos(sideRad) * 3.2;
-      player.placeBeside?.(px, pz, terrain);
-      this.switchTo('player');
-      return 'Exited to On Foot';
-    }
     return null;
   }
 
-  getAll(): readonly IVehicle[] {
-    return Array.from(this.vehicles.values());
+  private beginEntering(target: IVehicle, terrain: TerrainField): void {
+    const player = this.getWorkerPlayer();
+    if (!player || !target.getBoardingMountInfo) {
+      this.switchImmediate(target.id);
+      return;
+    }
+
+    const mount = target.getBoardingMountInfo(terrain);
+    this.boardingState = 'entering';
+    this.animTimer = 0;
+
+    this.animStartPos.copy(player.getPosition());
+    this.animStartRot.setFromEulerAngles(0, player.getYawDeg(), 0);
+    this.animEndPos.copy(mount.seatNode.getPosition());
+    this.animEndRot.copy(mount.seatNode.getRotation());
+    player.setClimbingPose(0);
+  }
+
+  private beginExiting(terrain: TerrainField, collision: CollisionWorld): void {
+    const active = this.getActive();
+    const player = this.getWorkerPlayer();
+    if (!player || !active.getBoardingMountInfo) {
+      this.switchImmediate('player');
+      return;
+    }
+
+    active.exit();
+    const mount = active.getBoardingMountInfo(terrain);
+    this.exitStartPos.copy(mount.seatNode.getPosition());
+    this.exitStartRot.copy(mount.seatNode.getRotation());
+
+    const clearSpot = this.findClearExitSpot(active, terrain, collision);
+    this.exitPos.copy(clearSpot);
+    const activeTf = active.getTransform();
+    const dx = clearSpot.x - activeTf.position.x;
+    const dz = clearSpot.z - activeTf.position.z;
+    this.exitYawDeg =
+      Math.hypot(dx, dz) > 0.2 ? (Math.atan2(dx, dz) * 180) / Math.PI : activeTf.yaw;
+    this.exitTargetRot.setFromEulerAngles(0, this.exitYawDeg, 0);
+
+    this.boardingState = 'exiting';
+    this.animTimer = 0;
+    player.setSeated(true, 'climbing');
+    player.setClimbingPose(1);
+  }
+
+  private findClearExitSpot(
+    vehicle: IVehicle,
+    terrain: TerrainField,
+    collision: CollisionWorld,
+  ): Vec3 {
+    const mount = vehicle.getBoardingMountInfo?.(terrain);
+    const tf = vehicle.getTransform();
+    const yawRad = (tf.yaw * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+
+    const dynamicVehicleParts = this.getOtherDynamicColliders('player');
+    const candidates: [number, number][] = [];
+    if (mount) {
+      candidates.push([mount.entryPos.x, mount.entryPos.z]);
+    }
+    candidates.push(
+      [tf.position.x - rightX * 2.5, tf.position.z - rightZ * 2.5],
+      [tf.position.x + rightX * 2.5, tf.position.z + rightZ * 2.5],
+      [tf.position.x - rightX * 2.4 - fwdX * 1.9, tf.position.z - rightZ * 2.4 - fwdZ * 1.9],
+      [tf.position.x + rightX * 2.4 - fwdX * 1.9, tf.position.z + rightZ * 2.4 - fwdZ * 1.9],
+      [tf.position.x - fwdX * 3.8, tf.position.z - fwdZ * 3.8],
+      [tf.position.x + fwdX * 3.6, tf.position.z + fwdZ * 3.6],
+      [tf.position.x - rightX * 3.8, tf.position.z - rightZ * 3.8],
+      [tf.position.x + rightX * 3.8, tf.position.z + rightZ * 3.8],
+    );
+
+    for (const [rx, rz] of candidates) {
+      const cx = clamp(rx, -55, 55);
+      const cz = clamp(rz, -55, 55);
+      const gy = terrain.sampleHeight(cx, cz);
+      terrain.sampleNormal(cx, cz, this.walkNormalScratch);
+      if (this.walkNormalScratch.y < 0.56) continue;
+      if (collision.isSpotClear(cx, cz, 0.65, gy, gy + 1.8, dynamicVehicleParts)) {
+        return new Vec3(cx, gy, cz);
+      }
+    }
+
+    const fallbackX = clamp(mount ? mount.entryPos.x : tf.position.x - rightX * 2.6, -54, 54);
+    const fallbackZ = clamp(mount ? mount.entryPos.z : tf.position.z - rightZ * 2.6, -54, 54);
+    return new Vec3(fallbackX, terrain.sampleHeight(fallbackX, fallbackZ), fallbackZ);
   }
 
   fixedUpdate(
@@ -131,30 +335,141 @@ export class VehicleManager {
     let statusMessage: string | null = null;
 
     if (input.selectVehicleId) {
-      this.switchTo(input.selectVehicleId);
+      this.switchTo(input.selectVehicleId, terrain, collision);
     }
     if (input.cycleVehicleJustPressed) {
-      this.cycleNext();
+      this.cycleNext(terrain, collision);
     }
     if (input.enterExitJustPressed) {
-      statusMessage = this.handleEnterExit(terrain);
+      statusMessage = this.handleEnterExit(terrain, collision);
     }
 
     const active = this.getActive();
-    if (input.resetJustPressed) {
+    if (input.resetJustPressed && !this.isControlLocked()) {
       active.resetUpright(terrain);
       statusMessage = `Reset ${active.label}`;
     }
 
+    const player = this.getWorkerPlayer();
+
+    if (this.boardingState === 'walkingToVehicle' && player && this.targetVehicleId) {
+      const target = this.vehicles.get(this.targetVehicleId);
+      if (!target || target.id === 'player' || !target.getBoardingMountInfo) {
+        this.boardingState = 'onFoot';
+        this.targetVehicleId = null;
+      } else {
+        this.walkTimer += dt;
+        const mount = target.getBoardingMountInfo(terrain);
+        const others = this.getOtherDynamicColliders(player.id);
+        const arrived = player.walkToward(
+          mount.entryPos.x,
+          mount.entryPos.z,
+          dt,
+          terrain,
+          collision,
+          others,
+        );
+        if (arrived || this.walkTimer >= MAX_WALK_SEC) {
+          player.placeAt(mount.entryPos.x, mount.entryPos.z, player.getYawDeg(), terrain);
+          this.beginEntering(target, terrain);
+        }
+      }
+      return { statusMessage };
+    }
+
+    if (this.boardingState === 'entering' && player && this.targetVehicleId) {
+      const target = this.vehicles.get(this.targetVehicleId);
+      if (!target || !target.getBoardingMountInfo) {
+        this.boardingState = 'onFoot';
+        this.targetVehicleId = null;
+        return { statusMessage };
+      }
+
+      this.animTimer += dt;
+      const t = clamp(this.animTimer / ENTER_DURATION_SEC, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+      const mount = target.getBoardingMountInfo(terrain);
+      this.animEndPos.copy(mount.seatNode.getPosition());
+      this.animEndRot.copy(mount.seatNode.getRotation());
+
+      this.lerpedPos.lerp(this.animStartPos, this.animEndPos, smooth);
+      this.lerpedPos.y += Math.sin(t * Math.PI) * 0.42;
+      this.lerpedRot.slerp(this.animStartRot, this.animEndRot, smooth);
+      player.setPoseTransform(this.lerpedPos, this.lerpedRot, 'climbing', smooth);
+
+      if (t >= 1) {
+        this.activeId = target.id;
+        this.targetVehicleId = null;
+        this.boardingState = 'seated';
+        target.enter();
+        player.setSeated(true, mount.pose);
+        player.setPoseTransform(this.animEndPos, this.animEndRot, mount.pose, 1);
+        statusMessage = `Boarded ${target.label}`;
+      }
+      return { statusMessage };
+    }
+
+    if (this.boardingState === 'exiting' && player) {
+      this.animTimer += dt;
+      const t = clamp(this.animTimer / EXIT_DURATION_SEC, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+
+      this.lerpedPos.lerp(this.exitStartPos, this.exitPos, smooth);
+      this.lerpedPos.y += Math.sin(t * Math.PI) * 0.42;
+      this.lerpedRot.slerp(this.exitStartRot, this.exitTargetRot, smooth);
+      player.setPoseTransform(this.lerpedPos, this.lerpedRot, 'climbing', 1 - smooth);
+
+      if (t >= 1) {
+        active.exit();
+        this.activeId = 'player';
+        this.boardingState = 'onFoot';
+        player.placeAt(this.exitPos.x, this.exitPos.z, this.exitYawDeg, terrain);
+        player.enter();
+
+        if (this.queuedTargetVehicleId && this.queuedTargetVehicleId !== 'player') {
+          const nextId = this.queuedTargetVehicleId;
+          this.queuedTargetVehicleId = null;
+          this.targetVehicleId = nextId;
+          this.boardingState = 'walkingToVehicle';
+          this.walkTimer = 0;
+        } else {
+          statusMessage = 'Exited to On Foot';
+        }
+      }
+      return { statusMessage };
+    }
+
+    // Normal simulation (controls active only when fully onFoot or seated)
     const others = this.getOtherDynamicColliders(active.id);
     active.fixedUpdate(dt, input, terrain, collision, others);
 
     return { statusMessage };
   }
 
-  updateVisuals(dt: number): void {
+  updateVisuals(dt: number, terrain?: TerrainField): void {
     for (const v of this.vehicles.values()) {
       v.updateVisuals(dt);
+    }
+
+    // Keep visibly seated player locked onto active vehicle seat anchor
+    const player = this.getWorkerPlayer();
+    if (
+      player &&
+      this.boardingState === 'seated' &&
+      this.activeId !== 'player' &&
+      terrain
+    ) {
+      const active = this.getActive();
+      const mount = active.getBoardingMountInfo?.(terrain);
+      if (mount) {
+        player.setPoseTransform(
+          mount.seatNode.getPosition(),
+          mount.seatNode.getRotation(),
+          mount.pose,
+          1,
+        );
+        player.updateVisuals();
+      }
     }
   }
 }

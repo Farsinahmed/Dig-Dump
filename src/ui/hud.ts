@@ -31,6 +31,8 @@ export interface HudViewState {
   loadPercent: number | null;
   loadLabel: string | null;
   hint: string;
+  showActionBtn: boolean;
+  actionBtnLabel: string;
   showBikeTypeBtn: boolean;
   bikeName: string;
   quality: QualityPreset;
@@ -48,6 +50,7 @@ export class HudController {
   private readonly vehButtons: HTMLButtonElement[];
   private readonly btnBike: HTMLButtonElement;
   private readonly tbtnBike: HTMLButtonElement;
+  private readonly tbtnAction: HTMLButtonElement;
   private readonly btnQuality: HTMLButtonElement;
   private readonly btnMute: HTMLButtonElement;
   private readonly btnTouch: HTMLButtonElement;
@@ -132,7 +135,7 @@ export class HudController {
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
           <div class="touch-actions">
-            <button type="button" class="touch-btn primary" id="tbtn-action">Dig/Dump</button>
+            <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig/Dump</button>
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
@@ -161,6 +164,7 @@ export class HudController {
 
     this.btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
     this.tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
+    this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
     this.btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
     this.btnTouch = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
@@ -285,6 +289,8 @@ export class HudController {
     this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.btnBike.textContent = `Q: ${state.bikeName}`;
+    this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
+    this.tbtnAction.textContent = state.actionBtnLabel;
 
     const m = state.missions;
     const m1Text = `1. Load Truck: ${Math.min(MISSION_1_TARGET_M3, m.truckLoadedM3).toFixed(1)}/${MISSION_1_TARGET_M3.toFixed(0)} m³`;

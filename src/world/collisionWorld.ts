@@ -19,10 +19,14 @@ import type { TerrainField, ProtectedFootprint, CircleFootprint, ObbFootprint } 
 
 export interface StaticCircleObstacle extends CircleFootprint {
   id: string;
+  minY?: number;
+  maxY?: number;
 }
 
 export interface StaticObbObstacle extends ObbFootprint {
   id: string;
+  minY?: number;
+  maxY?: number;
 }
 
 export type StaticObstacle = StaticCircleObstacle | StaticObbObstacle;
@@ -50,6 +54,9 @@ export interface KnockOverProp {
 export interface DynamicVehicleCollider {
   id: string;
   footprint: ProtectedFootprint;
+  minY?: number;
+  maxY?: number;
+  tag?: string;
 }
 
 export interface CollisionResolution {
@@ -58,18 +65,28 @@ export interface CollisionResolution {
   collided: boolean;
   normalX: number;
   normalZ: number;
+  hitTag?: string;
 }
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+function overlapsY(
+  aMinY: number,
+  aMaxY: number,
+  bMinY?: number,
+  bMaxY?: number,
+): boolean {
+  if (bMinY !== undefined && aMaxY < bMinY) return false;
+  if (bMaxY !== undefined && aMinY > bMaxY) return false;
+  return true;
+}
+
 /**
- * Custom zero-WASM collision world using analytical circles and OBBs for:
- * - vehicle-to-wall (canyon perimeter)
- * - vehicle-to-obstacle (rocks, barriers, signposts, bike stand)
- * - vehicle-to-vehicle separation
- * - knock-over physics for cones and barrels rendered via hardware instancing
+ * Custom zero-WASM collision world using height-bounded circles, OBBs, and swept
+ * substeps to prevent high-speed tunneling against walls, obstacles, vehicles,
+ * animated excavator arm segments, tilting truck beds, and knock-over props.
  */
 export class CollisionWorld {
   readonly basinLimit: number;
@@ -152,7 +169,6 @@ export class CollisionWorld {
   }
 
   private setupDefaultProps(): void {
-    // Staging yard & drop-off zone perimeter cones
     const coneCoords: [number, number][] = [
       [-10.5, -24],
       [-5.5, -24],
@@ -169,7 +185,6 @@ export class CollisionWorld {
       this.addKnockOverProp('cone', x, z);
     }
 
-    // Staging yard & dig pit barrels
     const barrelCoords: [number, number][] = [
       [-23, -22],
       [-21.8, -22.3],
@@ -240,8 +255,40 @@ export class CollisionWorld {
   }
 
   /**
-   * Resolves a moving circle (vehicle/player) against canyon walls, static obstacles,
-   * other active vehicles, and knocks over any touched cones/barrels.
+   * Tests whether a standing circle (e.g. exiting worker) is clear of walls,
+   * static obstacles, and all height-overlapping dynamic colliders.
+   */
+  isSpotClear(
+    x: number,
+    z: number,
+    radius: number,
+    minY: number,
+    maxY: number,
+    dynamicColliders: readonly DynamicVehicleCollider[] = [],
+  ): boolean {
+    const maxCoord = this.basinLimit - radius;
+    if (x < -maxCoord || x > maxCoord || z < -maxCoord || z > maxCoord) {
+      return false;
+    }
+    for (let i = 0; i < this.staticObstacles.length; i++) {
+      const obs = this.staticObstacles[i];
+      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+      if (this.pushOutFromFootprint(x, z, radius, obs).hit) {
+        return false;
+      }
+    }
+    for (let i = 0; i < dynamicColliders.length; i++) {
+      const col = dynamicColliders[i];
+      if (!overlapsY(minY, maxY, col.minY, col.maxY)) continue;
+      if (this.pushOutFromFootprint(x, z, radius, col.footprint).hit) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Single-step circle resolution with vertical overlap check.
    */
   resolveCircleMotion(
     x: number,
@@ -249,39 +296,45 @@ export class CollisionWorld {
     radius: number,
     vx: number,
     vz: number,
-    otherVehicles: readonly DynamicVehicleCollider[] = [],
+    otherColliders: readonly DynamicVehicleCollider[] = [],
     selfId = '',
+    minY = -10,
+    maxY = 20,
   ): CollisionResolution {
     let rx = x;
     let rz = z;
     let collided = false;
     let nxOut = 0;
     let nzOut = 0;
+    let hitTag: string | undefined;
 
-    // 1. Canyon perimeter walls
     const maxCoord = this.basinLimit - radius;
     if (rx < -maxCoord) {
       rx = -maxCoord;
       collided = true;
       nxOut = 1;
+      hitTag = 'wall';
     } else if (rx > maxCoord) {
       rx = maxCoord;
       collided = true;
       nxOut = -1;
+      hitTag = 'wall';
     }
     if (rz < -maxCoord) {
       rz = -maxCoord;
       collided = true;
       nzOut = 1;
+      hitTag = 'wall';
     } else if (rz > maxCoord) {
       rz = maxCoord;
       collided = true;
       nzOut = -1;
+      hitTag = 'wall';
     }
 
-    // 2. Static obstacles (circles + OBBs)
     for (let i = 0; i < this.staticObstacles.length; i++) {
       const obs = this.staticObstacles[i];
+      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
       const res = this.pushOutFromFootprint(rx, rz, radius, obs);
       if (res.hit) {
         rx = res.x;
@@ -289,13 +342,14 @@ export class CollisionWorld {
         collided = true;
         nxOut = res.nx;
         nzOut = res.nz;
+        hitTag = obs.id;
       }
     }
 
-    // 3. Vehicle-to-vehicle collisions
-    for (let i = 0; i < otherVehicles.length; i++) {
-      const other = otherVehicles[i];
+    for (let i = 0; i < otherColliders.length; i++) {
+      const other = otherColliders[i];
       if (other.id === selfId) continue;
+      if (!overlapsY(minY, maxY, other.minY, other.maxY)) continue;
       const res = this.pushOutFromFootprint(rx, rz, radius, other.footprint);
       if (res.hit) {
         rx = res.x;
@@ -303,64 +357,170 @@ export class CollisionWorld {
         collided = true;
         nxOut = res.nx;
         nzOut = res.nz;
+        hitTag = other.tag ?? other.id;
       }
     }
 
-    // 4. Knock over cones & barrels
-    this.impulseKnockProps(rx, rz, radius, vx, vz);
+    this.impulseKnockProps(rx, rz, radius, vx, vz, minY, maxY);
 
-    return { x: rx, z: rz, collided, normalX: nxOut, normalZ: nzOut };
+    return { x: rx, z: rz, collided, normalX: nxOut, normalZ: nzOut, hitTag };
   }
 
   /**
-   * Resolves an OBB mover against walls, static obstacles, and other vehicles
-   * by approximating its envelope with 2 longitudinal circles + OBB checks.
+   * Swept substep circle collision to prevent high-speed tunneling past thin barriers,
+   * flag poles, excavator boom/stick/bucket segments, and truck beds.
    */
-  resolveObbMotion(
-    x: number,
-    z: number,
+  resolveSweptCircleMotion(
+    startX: number,
+    startZ: number,
+    endX: number,
+    endZ: number,
+    radius: number,
+    vx: number,
+    vz: number,
+    otherColliders: readonly DynamicVehicleCollider[] = [],
+    selfId = '',
+    minY = -10,
+    maxY = 20,
+  ): CollisionResolution {
+    const dx = endX - startX;
+    const dz = endZ - startZ;
+    const dist = Math.hypot(dx, dz);
+    const maxStep = Math.max(0.14, Math.min(radius * 0.45, 0.24));
+    const steps = Math.min(16, Math.max(1, Math.ceil(dist / maxStep)));
+
+    let curX = startX;
+    let curZ = startZ;
+    const stepX = dx / steps;
+    const stepZ = dz / steps;
+
+    let anyCollided = false;
+    let nxOut = 0;
+    let nzOut = 0;
+    let hitTag: string | undefined;
+
+    for (let s = 0; s < steps; s++) {
+      const res = this.resolveCircleMotion(
+        curX + stepX,
+        curZ + stepZ,
+        radius,
+        vx,
+        vz,
+        otherColliders,
+        selfId,
+        minY,
+        maxY,
+      );
+      curX = res.x;
+      curZ = res.z;
+      if (res.collided) {
+        anyCollided = true;
+        nxOut = res.normalX;
+        nzOut = res.normalZ;
+        hitTag = res.hitTag;
+      }
+    }
+
+    return {
+      x: curX,
+      z: curZ,
+      collided: anyCollided,
+      normalX: nxOut,
+      normalZ: nzOut,
+      hitTag,
+    };
+  }
+
+  /**
+   * Swept substep OBB collision using 2 longitudinal envelope circles.
+   */
+  resolveSweptObbMotion(
+    startX: number,
+    startZ: number,
+    endX: number,
+    endZ: number,
     halfWidth: number,
     halfLength: number,
     yawRad: number,
     vx: number,
     vz: number,
-    otherVehicles: readonly DynamicVehicleCollider[] = [],
+    otherColliders: readonly DynamicVehicleCollider[] = [],
     selfId = '',
+    minY = -10,
+    maxY = 20,
   ): CollisionResolution {
+    const dx = endX - startX;
+    const dz = endZ - startZ;
+    const dist = Math.hypot(dx, dz);
+    const maxStep = Math.max(0.18, Math.min(halfWidth * 0.4, 0.28));
+    const steps = Math.min(12, Math.max(1, Math.ceil(dist / maxStep)));
+
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
     const sampleRadius = halfWidth;
     const offset = Math.max(0, halfLength - halfWidth);
 
-    let cx = x;
-    let cz = z;
-    let collided = false;
+    let cx = startX;
+    let cz = startZ;
+    const stepX = dx / steps;
+    const stepZ = dz / steps;
+
+    let anyCollided = false;
     let nxOut = 0;
     let nzOut = 0;
+    let hitTag: string | undefined;
 
-    for (const sign of [-1, 1]) {
-      const sx = cx + fwdX * offset * sign;
-      const sz = cz + fwdZ * offset * sign;
-      const res = this.resolveCircleMotion(sx, sz, sampleRadius, vx, vz, otherVehicles, selfId);
-      if (res.collided) {
-        cx += res.x - sx;
-        cz += res.z - sz;
-        collided = true;
-        nxOut = res.normalX;
-        nzOut = res.normalZ;
+    for (let s = 0; s < steps; s++) {
+      cx += stepX;
+      cz += stepZ;
+      for (const sign of [-1, 1]) {
+        const sx = cx + fwdX * offset * sign;
+        const sz = cz + fwdZ * offset * sign;
+        const res = this.resolveCircleMotion(
+          sx,
+          sz,
+          sampleRadius,
+          vx,
+          vz,
+          otherColliders,
+          selfId,
+          minY,
+          maxY,
+        );
+        if (res.collided) {
+          cx += res.x - sx;
+          cz += res.z - sz;
+          anyCollided = true;
+          nxOut = res.normalX;
+          nzOut = res.normalZ;
+          hitTag = res.hitTag;
+        }
       }
     }
 
-    return { x: cx, z: cz, collided, normalX: nxOut, normalZ: nzOut };
+    return {
+      x: cx,
+      z: cz,
+      collided: anyCollided,
+      normalX: nxOut,
+      normalZ: nzOut,
+      hitTag,
+    };
   }
 
-  /**
-   * Applies an impulse to cones/barrels inside a radius (also useful for testing in Phase 2).
-   */
-  impulseKnockProps(x: number, z: number, radius: number, vx: number, vz: number): void {
+  impulseKnockProps(
+    x: number,
+    z: number,
+    radius: number,
+    vx: number,
+    vz: number,
+    minY = -10,
+    maxY = 20,
+  ): void {
     const speed = Math.hypot(vx, vz);
     for (let i = 0; i < this.knockProps.length; i++) {
       const p = this.knockProps[i];
+      if (!overlapsY(minY, maxY, p.y, p.y + p.height)) continue;
       const dx = p.x - x;
       const dz = p.z - z;
       const minDist = radius + p.radius;
@@ -383,9 +543,6 @@ export class CollisionWorld {
     }
   }
 
-  /**
-   * Steps knock-over prop motion, terrain height settling, and updates GPU instance buffers.
-   */
   step(dt: number, terrain: TerrainField): void {
     let anyActive = false;
 
@@ -416,7 +573,6 @@ export class CollisionWorld {
           p.vz = 0;
         }
 
-        // Tip over to ~86 deg (1.5 rad) and damp bounce
         p.tipAngle += p.tipVel * dt;
         if (p.tipAngle >= 1.5) {
           p.tipAngle = 1.5;
@@ -462,7 +618,6 @@ export class CollisionWorld {
 
       this.scratchQuat.setFromEulerAngles(0, p.yaw, 0);
       if (p.tipAngle > 0.001) {
-        // Rotate around horizontal axis perpendicular to tip direction
         this.scratchAxis.set(-p.tipDirZ, 0, p.tipDirX);
         if (this.scratchAxis.lengthSq() < 1e-5) this.scratchAxis.set(1, 0, 0);
         this.scratchAxis.normalize();
@@ -504,7 +659,6 @@ export class CollisionWorld {
       };
     }
 
-    // OBB vs Circle in OBB local space
     const dx = cx - fp.x;
     const dz = cz - fp.z;
     const cos = Math.cos(-fp.yawRad);
@@ -535,7 +689,6 @@ export class CollisionWorld {
       pushLx = localNx * pen;
       pushLz = localNz * pen;
     } else {
-      // Circle center inside OBB: push out nearest edge
       const penX = fp.halfWidth - Math.abs(lx) + radius;
       const penZ = fp.halfLength - Math.abs(lz) + radius;
       if (penX < penZ) {

@@ -1,12 +1,10 @@
 import {
-  CapsuleGeometry,
   CylinderGeometry,
   Entity,
   GraphicsDevice,
   MeshInstance,
   Quat,
   RoundedBoxGeometry,
-  SphereGeometry,
   StandardMaterial,
   Vec3,
 } from 'playcanvas';
@@ -24,6 +22,7 @@ import {
   type BikeVariantId,
 } from './bikeConfigs';
 import type {
+  BoardingMountInfo,
   CameraTargetConfig,
   ControlInput,
   IVehicle,
@@ -48,8 +47,8 @@ function moveToward(current: number, target: number, maxDelta: number): number {
 
 /**
  * Shared Dirt Bike controller parameterized by `BikeConfig` (`Scrambler`, `Trail`, `Motocross`).
- * Features 2-wheel heightfield sampling, turn lean, wheelie, Space hop, ramp launches,
- * mid-air pitch control, speed-scaled dust trail, and crash upright recovery.
+ * Features single-rider seat sync (no duplicate ghost rider), 2-wheel height sampling,
+ * sand traction, suspension landing compression, crash reaction, and swept anti-tunneling collision.
  */
 export class DirtBike implements IVehicle {
   readonly id = 'dirtBike' as const;
@@ -57,8 +56,8 @@ export class DirtBike implements IVehicle {
 
   readonly entity: Entity;
   private readonly bikePivot: Entity;
+  private readonly seatAnchor: Entity;
   private readonly frameMat: StandardMaterial;
-  private readonly riderEntity: Entity;
 
   private readonly wheelSlots: [number, number];
   private wheelSpinDeg = 0;
@@ -76,6 +75,8 @@ export class DirtBike implements IVehicle {
   private airPitchOffsetDeg = 0;
   private wheelieDeg = 0;
   private leanDeg = 0;
+  private suspensionSquat = 0;
+  private suspensionVel = 0;
 
   private crashedTimer = 0;
   private crashRollDeg = 0;
@@ -87,6 +88,8 @@ export class DirtBike implements IVehicle {
   private readonly normalScratch = new Vec3();
   private readonly scratchWheelPos = new Vec3();
   private readonly scratchWheelQuat = new Quat();
+  private readonly mountEntryScratch = new Vec3();
+  private readonly mountSeatScratch = new Vec3();
   private readonly particles: ParticlePool;
   private readonly wheelBatcher: WheelBatcher;
 
@@ -106,7 +109,11 @@ export class DirtBike implements IVehicle {
     this.bikePivot = new Entity('DirtBikePivot');
     this.entity.addChild(this.bikePivot);
 
-    // Paintable bike plastics material (instant color swap for Scrambler / Trail / Motocross)
+    this.seatAnchor = new Entity('DirtBikeSeatAnchor');
+    this.seatAnchor.setLocalPosition(0, 0.78, -0.18);
+    this.bikePivot.addChild(this.seatAnchor);
+
+    // Paintable bike plastics material
     this.frameMat = new StandardMaterial();
     const baseToon = materials.getToonMaterial({ color: this.config.colorHex });
     this.frameMat.copy(baseToon);
@@ -114,17 +121,14 @@ export class DirtBike implements IVehicle {
     this.frameMat.update();
 
     const frameParts: GeometryPart[] = [
-      // Tank & body fairing
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.2, 0.56), radius: 0.08 }),
         transform: trsMatrix(0, 0.88, 0.12),
       },
-      // Front fender
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.06, 0.34), radius: 0.03 }),
         transform: trsMatrix(0, 0.86, 0.82, -16, 0, 0),
       },
-      // Rear tail fender
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.15, 0.06, 0.38), radius: 0.03 }),
         transform: trsMatrix(0, 0.96, -0.68, 16, 0, 0),
@@ -138,22 +142,18 @@ export class DirtBike implements IVehicle {
     });
     this.bikePivot.addChild(frameEntity);
 
-    // Engine, fork, handlebars, seat, exhaust + stylized rider (merged dark/white)
     const vertexMat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
     const trimParts: GeometryPart[] = [
-      // Engine block
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.19, 0.22, 0.32), radius: 0.06 }),
         transform: trsMatrix(0, 0.58, 0),
         colorHex: PALETTE.tyreRubber,
       },
-      // Seat
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.17, 0.09, 0.42), radius: 0.04 }),
         transform: trsMatrix(0, 1.02, -0.18),
         colorHex: PALETTE.tyreRubber,
       },
-      // Front forks + handlebars
       {
         geometry: new CylinderGeometry({ radius: 0.05, height: 0.9, capSegments: 8 }),
         transform: trsMatrix(-0.12, 0.82, 0.68, -22, 0, 0),
@@ -169,7 +169,6 @@ export class DirtBike implements IVehicle {
         transform: trsMatrix(0, 1.24, 0.52, 0, 0, 90),
         colorHex: PALETTE.tyreRubber,
       },
-      // Exhaust pipe
       {
         geometry: new CylinderGeometry({ radius: 0.055, height: 0.72, capSegments: 8 }),
         transform: trsMatrix(0.18, 0.66, -0.58, 76, 0, 0),
@@ -184,34 +183,6 @@ export class DirtBike implements IVehicle {
     });
     this.bikePivot.addChild(trimEntity);
 
-    // Rider entity (visible when active or parked ready)
-    const riderParts: GeometryPart[] = [
-      {
-        geometry: new CapsuleGeometry({ radius: 0.22, height: 0.78, sides: 8 }),
-        transform: trsMatrix(0, 1.38, -0.12, 18, 0, 0),
-        colorHex: PALETTE.creamWhite,
-      },
-      {
-        geometry: new SphereGeometry({ radius: 0.22, latitudeBands: 7, longitudeBands: 10 }),
-        transform: trsMatrix(0, 1.85, -0.02),
-        colorHex: PALETTE.tyreRubber,
-      },
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.16, 0.06, 0.14), radius: 0.02 }),
-        transform: trsMatrix(0, 1.88, 0.18, 12, 0, 0),
-        colorHex: PALETTE.truckRed,
-      },
-    ];
-    this.riderEntity = new Entity('DirtBikeRider');
-    this.riderEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, riderParts, true), vertexMat)],
-      castShadows: true,
-      receiveShadows: true,
-    });
-    this.riderEntity.enabled = false;
-    this.bikePivot.addChild(this.riderEntity);
-
-    // Register front & rear instanced wheels
     this.wheelSlots = [
       this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
       this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
@@ -247,6 +218,25 @@ export class DirtBike implements IVehicle {
     return this.nearStand;
   }
 
+  getBoardingMountInfo(terrain: TerrainField): BoardingMountInfo {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+    const ex = clamp(this.pos.x - rightX * 1.18, -54, 54);
+    const ez = clamp(this.pos.z - rightZ * 1.18, -54, 54);
+    this.mountEntryScratch.set(ex, terrain.sampleHeight(ex, ez), ez);
+    this.mountSeatScratch.copy(this.seatAnchor.getPosition());
+    return {
+      entryPos: this.mountEntryScratch,
+      seatPos: this.mountSeatScratch,
+      seatYawDeg: this.yawDeg,
+      seatPitchDeg: this.pitchDeg,
+      seatRollDeg: this.leanDeg + this.crashRollDeg,
+      pose: 'bike',
+      seatNode: this.seatAnchor,
+    };
+  }
+
   getCollider(): ProtectedFootprint {
     return {
       kind: 'circle',
@@ -256,24 +246,28 @@ export class DirtBike implements IVehicle {
     };
   }
 
-  getDynamicCollider(): DynamicVehicleCollider {
-    return {
-      id: this.id,
-      footprint: {
-        kind: 'circle',
-        x: this.pos.x,
-        z: this.pos.z,
-        radius: 0.95,
+  getDynamicColliders(): readonly DynamicVehicleCollider[] {
+    return [
+      {
+        id: this.id,
+        footprint: {
+          kind: 'circle',
+          x: this.pos.x,
+          z: this.pos.z,
+          radius: 0.95,
+        },
+        minY: this.pos.y,
+        maxY: this.pos.y + 1.65,
+        tag: 'dirt-bike',
       },
-    };
+    ];
   }
 
   enter(): void {
-    this.riderEntity.enabled = true;
+    // WorkerPlayer sits visually via VehicleManager + seatAnchor
   }
 
   exit(): void {
-    this.riderEntity.enabled = false;
     this.speed *= 0.2;
     this.leanDeg = 0;
     this.wheelieDeg = 0;
@@ -282,7 +276,7 @@ export class DirtBike implements IVehicle {
   resetUpright(terrain: TerrainField): void {
     this.pos.x = clamp(this.pos.x, -53, 53);
     this.pos.z = clamp(this.pos.z, -53, 53);
-    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.15;
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z) + 0.12;
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
@@ -291,6 +285,8 @@ export class DirtBike implements IVehicle {
     this.leanDeg = 0;
     this.crashedTimer = 0;
     this.crashRollDeg = 0;
+    this.suspensionSquat = 0;
+    this.suspensionVel = 0;
     this.updateVisuals();
   }
 
@@ -308,10 +304,15 @@ export class DirtBike implements IVehicle {
       this.cycleVariant();
     }
 
-    // Handle brief crash tumble -> upright respawn
+    // Spring-damper suspension rebound
+    const springF = -this.suspensionSquat * 78 - this.suspensionVel * 12;
+    this.suspensionVel += springF * dt;
+    this.suspensionSquat = clamp(this.suspensionSquat + this.suspensionVel * dt, -0.24, 0.08);
+
+    // Crash slide/tumble -> upright recovery
     if (this.crashedTimer > 0) {
       this.crashedTimer -= dt;
-      this.crashRollDeg = moveToward(this.crashRollDeg, 88, 280 * dt);
+      this.crashRollDeg = moveToward(this.crashRollDeg, 88, 290 * dt);
       this.speed = moveToward(this.speed, 0, 14 * dt);
       if (this.crashedTimer <= 0) {
         this.resetUpright(terrain);
@@ -324,38 +325,42 @@ export class DirtBike implements IVehicle {
     const steer = input.moveX;
     this.steerVisualDeg += (-steer * 26 - this.steerVisualDeg) * (1 - Math.exp(-14 * dt));
 
-    // Steering & lean
+    const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
+    const sandGrip = clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0);
+
     if (this.grounded) {
+      const pitchRad = (this.pitchDeg * Math.PI) / 180;
+      const slopeGravity = -Math.sin(pitchRad) * 9.5;
+
       if (Math.abs(throttle) > 0.05) {
         const slopeFactor =
           this.pitchDeg < -8
-            ? clamp(1 - (Math.abs(this.pitchDeg) - 8) / 55 * (1 - cfg.slopeSpeedRetention), 0.45, 1.0)
+            ? clamp(1 - ((Math.abs(this.pitchDeg) - 8) / 55) * (1 - cfg.slopeSpeedRetention), 0.48, 1.0)
             : 1.0;
         const targetSpeed =
-          throttle > 0 ? throttle * cfg.topSpeed * slopeFactor : throttle * 6.5;
-        this.speed = moveToward(this.speed, targetSpeed, cfg.accel * dt);
+          throttle > 0 ? throttle * cfg.topSpeed * slopeFactor * sandGrip : throttle * 6.5;
+        this.speed = moveToward(this.speed, targetSpeed, cfg.accel * sandGrip * dt);
       } else {
-        this.speed *= Math.exp(-2.8 * dt);
-        if (Math.abs(this.speed) < 0.1) this.speed = 0;
+        this.speed = (this.speed + slopeGravity * 0.55 * dt) * Math.exp(-2.6 * dt);
+        if (Math.abs(this.speed) < 0.1 && Math.abs(this.pitchDeg) < 7) {
+          this.speed = 0;
+        }
       }
 
       if (Math.abs(this.speed) > 0.4 && Math.abs(steer) > 0.04) {
         const steerScale = clamp(Math.abs(this.speed) / 6.0, 0.35, 1.0);
         const dirSign = this.speed >= 0 ? 1 : -1;
-        this.yawDeg -= steer * cfg.steerRateDeg * steerScale * dirSign * dt;
+        this.yawDeg -= steer * cfg.steerRateDeg * steerScale * sandGrip * dirSign * dt;
       }
 
-      // Lean smoothly into turns
       const targetLean =
         -steer * cfg.maxLeanDeg * clamp(Math.abs(this.speed) / (cfg.topSpeed * 0.65), 0, 1);
       this.leanDeg += (targetLean - this.leanDeg) * (1 - Math.exp(-11 * dt));
 
-      // Throttle wheelie on hard launch
       const wheelieTarget =
-        throttle > 0.6 && this.speed > 2 && this.speed < cfg.topSpeed * 0.7 ? -cfg.wheelieDeg : 0;
+        throttle > 0.6 && this.speed > 2 && this.speed < cfg.topSpeed * 0.72 ? -cfg.wheelieDeg : 0;
       this.wheelieDeg += (wheelieTarget - this.wheelieDeg) * (1 - Math.exp(-8 * dt));
     } else {
-      // Mid-air pitch control (W pitches nose down, S pulls nose up) + gentle yaw steer
       this.airPitchOffsetDeg = clamp(
         this.airPitchOffsetDeg + throttle * cfg.airPitchRateDeg * dt,
         -88,
@@ -372,7 +377,7 @@ export class DirtBike implements IVehicle {
     const vx = fwdX * this.speed;
     const vz = fwdZ * this.speed;
 
-    // Steep rock slope limit (Trail bike climbs steepest!)
+    // Steep cliff climb clamp
     const nextX = this.pos.x + vx * dt;
     const nextZ = this.pos.z + vz * dt;
     terrain.sampleNormal(nextX, nextZ, this.normalScratch);
@@ -383,26 +388,39 @@ export class DirtBike implements IVehicle {
       this.normalScratch.y < cfg.minClimbNormalY &&
       nextY > this.pos.y + 0.12
     ) {
-      this.speed *= 0.4;
+      this.speed *= 0.42;
     }
 
-    // Circle collision resolution + knock-over props
-    const res = collision.resolveCircleMotion(
-      this.pos.x + vx * dt,
-      this.pos.z + vz * dt,
+    // Swept collision resolution: prevents high-speed tunneling past arm/bed/trees
+    const prevX = this.pos.x;
+    const prevZ = this.pos.z;
+    const preHitSpeed = Math.abs(this.speed);
+    const res = collision.resolveSweptCircleMotion(
+      prevX,
+      prevZ,
+      prevX + vx * dt,
+      prevZ + vz * dt,
       0.95,
       vx,
       vz,
       otherVehicles,
       this.id,
+      this.pos.y,
+      this.pos.y + 1.65,
     );
     this.pos.x = res.x;
     this.pos.z = res.z;
     if (res.collided) {
-      this.speed *= 0.35;
+      if (preHitSpeed > 15.5) {
+        this.crashedTimer = 0.78;
+        this.speed *= -0.22;
+        this.particles.emitDust(this.pos.x, this.pos.y + 0.6, this.pos.z, 0, 1.5, 0, 0.5, 1.4, 0.7);
+      } else {
+        this.speed *= 0.35;
+      }
     }
 
-    // 2-wheel height sampling (front & rear wheel contacts)
+    // 2-wheel height sampling
     const frontY = terrain.sampleHeight(
       this.pos.x + fwdX * WHEEL_BASE_HALF,
       this.pos.z + fwdZ * WHEEL_BASE_HALF,
@@ -414,14 +432,13 @@ export class DirtBike implements IVehicle {
     const wheelGroundY = (frontY + rearY) * 0.5;
     const terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
 
-    // Space to hop / jump ramp launch
     if (this.grounded) {
       const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
       if (input.jumpJustPressed) {
         this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
         this.grounded = false;
+        this.suspensionSquat = 0.06;
       } else if (this.pos.y > wheelGroundY + 0.25 && this.speed > 7) {
-        // Launched off ramp crest!
         this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
         this.grounded = false;
       }
@@ -431,14 +448,18 @@ export class DirtBike implements IVehicle {
       this.verticalVel += GRAVITY * dt;
       this.pos.y += this.verticalVel * dt;
       if (this.pos.y <= wheelGroundY) {
+        const impactVel = this.verticalVel;
         this.pos.y = wheelGroundY;
         const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
-        if (badLanding && this.verticalVel < -5.5) {
+        if ((badLanding && impactVel < -5.5) || impactVel < -16.5) {
           this.crashedTimer = 0.85;
           this.verticalVel = 0;
           this.grounded = true;
+          this.suspensionSquat = -0.22;
           return;
         }
+        // Absorb jump compression in bike suspension
+        this.suspensionVel = clamp(impactVel * 0.28, -3.5, 0);
         this.verticalVel = 0;
         this.grounded = true;
         this.airPitchOffsetDeg = 0;
@@ -452,7 +473,6 @@ export class DirtBike implements IVehicle {
 
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
-    // Speed-scaled dust trail behind rear wheel
     const absSpeed = Math.abs(this.speed);
     if (this.grounded && absSpeed > 2.2) {
       this.dustTimer += dt * (absSpeed / 5.0);
@@ -477,7 +497,7 @@ export class DirtBike implements IVehicle {
   }
 
   updateVisuals(): void {
-    this.entity.setPosition(this.pos);
+    this.entity.setPosition(this.pos.x, this.pos.y + this.suspensionSquat, this.pos.z);
     this.bikePivot.setEulerAngles(
       this.pitchDeg,
       this.yawDeg,
@@ -488,7 +508,6 @@ export class DirtBike implements IVehicle {
     const localOff = new Vec3();
     const spinQ = new Quat();
 
-    // Rear (0) & Front (1) wheels
     for (let i = 0; i < 2; i++) {
       const zOff = i === 0 ? -WHEEL_BASE_HALF : WHEEL_BASE_HALF;
       localOff.set(0, WHEEL_RADIUS, zOff);
@@ -552,6 +571,8 @@ export class DirtBike implements IVehicle {
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
+    this.crashedTimer = 0;
+    this.crashRollDeg = 0;
     this.updateVisuals();
   }
 }
