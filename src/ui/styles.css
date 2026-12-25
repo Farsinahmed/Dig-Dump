@@ -2,8 +2,8 @@
   --hud-font: 'Nunito', 'Quicksand', 'Segoe UI Rounded', 'Arial Rounded MT Bold', system-ui, -apple-system, sans-serif;
   --hud-white: #ffffff;
   --hud-shadow: 0 3px 0 rgba(48, 22, 10, 0.45), 0 6px 14px rgba(0, 0, 0, 0.25);
-  --hud-panel: rgba(34, 24, 18, 0.5);
-  --hud-border: rgba(255, 255, 255, 0.28);
+  --hud-panel: rgba(34, 24, 18, 0.52);
+  --hud-border: rgba(255, 255, 255, 0.3);
   --target-size: 28px;
 }
 
@@ -44,10 +44,10 @@ body {
   inset: 0;
   pointer-events: none;
   padding:
-    max(12px, env(safe-area-inset-top, 0px))
-    max(14px, env(safe-area-inset-right, 0px))
-    max(12px, env(safe-area-inset-bottom, 0px))
-    max(14px, env(safe-area-inset-left, 0px));
+    max(10px, env(safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px))
+    max(10px, env(safe-area-inset-bottom, 0px))
+    max(12px, env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -65,7 +65,26 @@ body {
 .hud-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  align-items: center;
+}
+
+.hud-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hud-right-stack {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.hud-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
   align-items: center;
 }
 
@@ -73,15 +92,15 @@ body {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 6px;
+  padding: 5px 11px;
   border-radius: 999px;
   background: var(--hud-panel);
   border: 2px solid var(--hud-border);
   backdrop-filter: blur(6px);
   color: var(--hud-white);
   font-weight: 800;
-  font-size: clamp(0.75rem, 0.7rem + 0.3vw, 0.92rem);
+  font-size: clamp(0.72rem, 0.68rem + 0.28vw, 0.9rem);
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
 }
 
@@ -94,14 +113,14 @@ body {
   cursor: pointer;
   min-block-size: var(--target-size);
   min-inline-size: var(--target-size);
-  padding: 6px 12px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(34, 24, 18, 0.56);
+  background: rgba(34, 24, 18, 0.58);
   color: #ffffff;
   font-family: inherit;
   font-weight: 800;
-  font-size: clamp(0.75rem, 0.7rem + 0.3vw, 0.9rem);
+  font-size: clamp(0.72rem, 0.68rem + 0.28vw, 0.88rem);
   transition: transform 0.08s ease, background-color 0.12s ease;
 }
 
@@ -135,7 +154,7 @@ body {
 }
 
 .hud-meter-track {
-  inline-size: 74px;
+  inline-size: 68px;
   block-size: 10px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
@@ -153,14 +172,14 @@ body {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 7px 12px;
+  gap: 2px;
+  padding: 6px 12px;
   border-radius: 14px;
   background: var(--hud-panel);
   border: 2px solid var(--hud-border);
   backdrop-filter: blur(6px);
   color: #ffffff;
-  font-size: 0.78rem;
+  font-size: clamp(0.7rem, 0.66rem + 0.24vw, 0.82rem);
   font-weight: 800;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
@@ -173,11 +192,11 @@ body {
   align-self: center;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(34, 24, 18, 0.68);
-  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(34, 24, 18, 0.76);
+  border: 2px solid rgba(255, 255, 255, 0.4);
   color: #ffffff;
   font-weight: 800;
-  font-size: 0.9rem;
+  font-size: clamp(0.8rem, 0.74rem + 0.3vw, 0.95rem);
   opacity: 0;
   transition: opacity 0.18s ease;
 }
@@ -189,7 +208,7 @@ body {
 .hud-bottom {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .hud-bottom-bar {
@@ -202,7 +221,7 @@ body {
 .hud-hint {
   color: var(--hud-white);
   font-weight: 800;
-  font-size: clamp(0.78rem, 0.72rem + 0.34vw, 0.98rem);
+  font-size: clamp(0.76rem, 0.7rem + 0.32vw, 0.95rem);
   text-shadow: var(--hud-shadow);
   max-inline-size: 46ch;
   text-wrap: pretty;
@@ -220,22 +239,22 @@ body {
 
 .hud-speed-value {
   display: block;
-  font-size: clamp(2rem, 1.4rem + 2.8vw, 3.4rem);
+  font-size: clamp(1.9rem, 1.3rem + 2.6vw, 3.4rem);
   letter-spacing: -0.02em;
 }
 
 .hud-speed-unit {
-  font-size: clamp(0.8rem, 0.72rem + 0.4vw, 1.05rem);
+  font-size: clamp(0.78rem, 0.7rem + 0.38vw, 1.05rem);
   letter-spacing: 0.08em;
   opacity: 0.92;
 }
 
-/* Basic Multi-Touch Controls (Phase 3) */
+/* Multi-Touch Controls */
 .touch-layer {
   display: none;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   inline-size: 100%;
 }
 
@@ -247,8 +266,8 @@ body {
   pointer-events: auto;
   touch-action: none;
   position: relative;
-  inline-size: 116px;
-  block-size: 116px;
+  inline-size: 112px;
+  block-size: 112px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.16);
   border: 3px solid rgba(255, 255, 255, 0.45);
@@ -260,8 +279,8 @@ body {
 }
 
 .touch-joystick-knob {
-  inline-size: 50px;
-  block-size: 50px;
+  inline-size: 48px;
+  block-size: 48px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.85);
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
@@ -280,23 +299,23 @@ body {
 .touch-btn {
   pointer-events: auto;
   touch-action: none;
-  min-inline-size: 52px;
-  min-block-size: 48px;
-  padding: 8px 10px;
-  border-radius: 16px;
+  min-inline-size: 50px;
+  min-block-size: 46px;
+  padding: 7px 9px;
+  border-radius: 14px;
   border: 2px solid rgba(255, 255, 255, 0.6);
   background: rgba(34, 24, 18, 0.62);
   color: #ffffff;
   font-family: inherit;
   font-weight: 900;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
   transition: transform 0.06s ease, background-color 0.08s ease;
 }
 
 .touch-btn.primary {
-  background: rgba(25, 200, 200, 0.88);
+  background: rgba(25, 200, 200, 0.9);
   color: #102022;
 }
 
@@ -305,8 +324,61 @@ body {
   filter: brightness(1.12);
 }
 
+/* Native confirmation <dialog> */
+dialog {
+  pointer-events: auto;
+  border: 2px solid rgba(255, 255, 255, 0.38);
+  border-radius: 20px;
+  background: #241914;
+  color: #ffffff;
+  padding: 20px 22px;
+  max-inline-size: min(92vw, 380px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  font-family: inherit;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(16, 12, 9, 0.6);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog h1 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+  text-wrap: balance;
+}
+
+dialog p {
+  margin: 0 0 16px;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  color: #f4f1ea;
+  text-wrap: pretty;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
 @media (pointer: coarse) {
   .hud-hint {
     display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .hud-right-stack {
+    align-items: flex-start;
+  }
+  .hud-controls-row {
+    justify-content: flex-start;
   }
 }

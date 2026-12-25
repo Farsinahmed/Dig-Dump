@@ -1,0 +1,316 @@
+import type { TouchControlsDom } from '../input/inputManager';
+import type { VehicleId } from '../vehicles/types';
+import {
+  MISSION_1_TARGET_M3,
+  MISSION_2_TARGET_M3,
+  MISSION_3_PAR_SEC,
+  type MissionProgressSnapshot,
+} from '../world/missions';
+
+export type QualityPreset = 'high' | 'eco';
+
+export interface HudCallbacks {
+  onSelectVehicle: (id: VehicleId) => void;
+  onCycleBike: () => void;
+  onToggleQuality: () => void;
+  onToggleMute: () => void;
+  onConfirmResetTerrain: () => void;
+  onConfirmNewGame: () => void;
+}
+
+export interface HudViewState {
+  fps: number;
+  totalDc: number;
+  forwardDc: number;
+  shadowDc: number;
+  drawCallBudget: number;
+  movedM3: number;
+  missions: MissionProgressSnapshot;
+  activeId: VehicleId;
+  speedKmh: number;
+  loadPercent: number | null;
+  loadLabel: string | null;
+  hint: string;
+  showBikeTypeBtn: boolean;
+  bikeName: string;
+  quality: QualityPreset;
+  muted: boolean;
+}
+
+/**
+ * Lightweight DOM HUD overlay with vehicle switcher pills, load %, m^3 counter,
+ * 3-mission tracker, bold bottom-right speedometer, multi-touch controls, and
+ * native `<dialog>` confirmations for destructive terrain/game resets.
+ */
+export class HudController {
+  readonly touchDom: TouchControlsDom;
+
+  private readonly vehButtons: HTMLButtonElement[];
+  private readonly btnBike: HTMLButtonElement;
+  private readonly tbtnBike: HTMLButtonElement;
+  private readonly btnQuality: HTMLButtonElement;
+  private readonly btnMute: HTMLButtonElement;
+  private readonly btnTouch: HTMLButtonElement;
+  private readonly touchLayer: HTMLElement;
+
+  private readonly fpsEl: HTMLElement;
+  private readonly dcTotalEl: HTMLElement;
+  private readonly dcBreakEl: HTMLElement;
+  private readonly movedM3El: HTMLElement;
+  private readonly scoreEl: HTMLElement;
+  private readonly missionsEl: HTMLElement;
+  private readonly loadWrapEl: HTMLElement;
+  private readonly loadLabelEl: HTMLElement;
+  private readonly loadFillEl: HTMLElement;
+  private readonly speedValEl: HTMLElement;
+  private readonly hintEl: HTMLElement;
+  private readonly toastEl: HTMLElement;
+
+  private readonly confirmDialog: HTMLDialogElement;
+  private readonly confirmTitle: HTMLElement;
+  private readonly confirmBody: HTMLElement;
+  private readonly confirmActionBtn: HTMLButtonElement;
+  private pendingAction: 'resetTerrain' | 'newGame' | null = null;
+
+  private touchVisible: boolean;
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement, touchDefault: boolean, callbacks: HudCallbacks) {
+    this.touchVisible = touchDefault;
+
+    root.innerHTML = `
+      <div class="hud-top">
+        <div class="hud-group">
+          <div class="hud-pills" role="group" aria-label="Vehicle switcher">
+            <button type="button" class="hud-btn" data-veh="excavator">1 Excavator</button>
+            <button type="button" class="hud-btn" data-veh="dumpTruck">2 Truck</button>
+            <button type="button" class="hud-btn" data-veh="dirtBike">3 Bike</button>
+            <button type="button" class="hud-btn active" data-veh="player">4 Foot</button>
+          </div>
+          <button type="button" class="hud-btn" id="btn-bike-type" style="display:none">Q: Scrambler</button>
+          <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
+            <span id="hud-load-label">Load 0%</span>
+            <div class="hud-meter-track"><div class="hud-meter-fill" id="hud-load-fill"></div></div>
+          </div>
+          <div class="hud-badge">Moved <strong id="hud-moved-m3">0.0</strong> m&sup3;</div>
+          <div class="hud-badge">Score <strong id="hud-score">0</strong></div>
+        </div>
+
+        <div class="hud-group hud-right-stack">
+          <div class="hud-missions-mini" id="hud-missions" aria-label="Sandbox missions"></div>
+          <div class="hud-controls-row">
+            <div class="hud-badge hud-telemetry" id="draw-telemetry">
+              FPS <strong id="hud-fps">60</strong>
+              <span>|</span>
+              DC <strong id="hud-dc-total">0</strong>
+              <span id="hud-dc-breakdown">(M:0+S:0/80)</span>
+            </div>
+            <button type="button" class="hud-btn" id="btn-quality">High</button>
+            <button type="button" class="hud-btn" id="btn-mute">Sound: Off</button>
+            <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch</button>
+            <button type="button" class="hud-btn warn" id="btn-reset-terrain">Reset Terrain</button>
+            <button type="button" class="hud-btn warn" id="btn-new-game">New Game</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-status-toast" id="hud-toast"></div>
+
+      <div class="hud-bottom">
+        <div class="hud-bottom-bar">
+          <div class="hud-hint" id="hud-hint">
+            WASD/Arrows move &bull; E dig/dump &bull; F board/exit &bull; R unstuck &bull; Tab switch
+          </div>
+          <div class="hud-speed">
+            <span class="hud-speed-value" id="hud-speed-val">0</span>
+            <span class="hud-speed-unit">KM/H</span>
+          </div>
+        </div>
+
+        <div class="touch-layer ${touchDefault ? 'visible' : ''}" id="touch-layer">
+          <div class="touch-joystick" id="touch-joystick" aria-label="Movement joystick">
+            <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
+          </div>
+          <div class="touch-actions">
+            <button type="button" class="touch-btn primary" id="tbtn-action">Dig/Dump</button>
+            <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
+            <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
+            <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
+            <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
+            <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
+          </div>
+        </div>
+      </div>
+
+      <dialog id="hud-confirm-dialog" aria-labelledby="confirm-title">
+        <h1 id="confirm-title">Confirm Action</h1>
+        <p id="confirm-body">Are you sure?</p>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit" value="cancel" class="hud-btn" autofocus>Cancel</button>
+          <button type="submit" value="confirm" class="hud-btn warn" id="confirm-ok-btn">Confirm</button>
+        </form>
+      </dialog>
+    `;
+
+    this.vehButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-veh]'));
+    for (const btn of this.vehButtons) {
+      btn.addEventListener('click', () => {
+        callbacks.onSelectVehicle(btn.dataset.veh as VehicleId);
+      });
+    }
+
+    this.btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
+    this.tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
+    this.btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
+    this.btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
+    this.btnTouch = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
+    this.touchLayer = document.getElementById('touch-layer')!;
+
+    this.btnBike.addEventListener('click', callbacks.onCycleBike);
+    this.btnQuality.addEventListener('click', callbacks.onToggleQuality);
+    this.btnMute.addEventListener('click', callbacks.onToggleMute);
+    this.btnTouch.addEventListener('click', () => {
+      this.touchVisible = !this.touchVisible;
+      this.touchLayer.classList.toggle('visible', this.touchVisible);
+      this.btnTouch.classList.toggle('active', this.touchVisible);
+    });
+
+    this.confirmDialog = document.getElementById('hud-confirm-dialog') as HTMLDialogElement;
+    this.confirmTitle = document.getElementById('confirm-title')!;
+    this.confirmBody = document.getElementById('confirm-body')!;
+    this.confirmActionBtn = document.getElementById('confirm-ok-btn') as HTMLButtonElement;
+
+    document.getElementById('btn-reset-terrain')!.addEventListener('click', () => {
+      this.openConfirm(
+        'resetTerrain',
+        'Reset terrain?',
+        'This restores all dug pits and dumped piles to the default desert canyon while keeping your vehicles and score.',
+        'Reset Terrain',
+      );
+    });
+
+    document.getElementById('btn-new-game')!.addEventListener('click', () => {
+      this.openConfirm(
+        'newGame',
+        'Start a new game?',
+        'This resets terrain, vehicle positions, loads, missions, and score back to the beginning.',
+        'New Game',
+      );
+    });
+
+    this.confirmDialog.addEventListener('close', () => {
+      const choice = this.confirmDialog.returnValue;
+      this.confirmDialog.returnValue = '';
+      const action = this.pendingAction;
+      this.pendingAction = null;
+      if (choice === 'confirm') {
+        if (action === 'resetTerrain') callbacks.onConfirmResetTerrain();
+        else if (action === 'newGame') callbacks.onConfirmNewGame();
+      }
+    });
+
+    this.touchDom = {
+      root: this.touchLayer,
+      joystickZone: document.getElementById('touch-joystick')!,
+      joystickKnob: document.getElementById('touch-joystick-knob')!,
+      btnAction: document.getElementById('tbtn-action') as HTMLButtonElement,
+      btnEnterExit: document.getElementById('tbtn-enter') as HTMLButtonElement,
+      btnJump: document.getElementById('tbtn-jump') as HTMLButtonElement,
+      btnReset: document.getElementById('tbtn-reset') as HTMLButtonElement,
+      btnSwitch: document.getElementById('tbtn-switch') as HTMLButtonElement,
+      btnBikeVariant: this.tbtnBike,
+    };
+
+    this.fpsEl = document.getElementById('hud-fps')!;
+    this.dcTotalEl = document.getElementById('hud-dc-total')!;
+    this.dcBreakEl = document.getElementById('hud-dc-breakdown')!;
+    this.movedM3El = document.getElementById('hud-moved-m3')!;
+    this.scoreEl = document.getElementById('hud-score')!;
+    this.missionsEl = document.getElementById('hud-missions')!;
+    this.loadWrapEl = document.getElementById('hud-load-wrap')!;
+    this.loadLabelEl = document.getElementById('hud-load-label')!;
+    this.loadFillEl = document.getElementById('hud-load-fill')!;
+    this.speedValEl = document.getElementById('hud-speed-val')!;
+    this.hintEl = document.getElementById('hud-hint')!;
+    this.toastEl = document.getElementById('hud-toast')!;
+  }
+
+  private openConfirm(
+    action: 'resetTerrain' | 'newGame',
+    title: string,
+    body: string,
+    confirmText: string,
+  ): void {
+    this.pendingAction = action;
+    this.confirmTitle.textContent = title;
+    this.confirmBody.textContent = body;
+    this.confirmActionBtn.textContent = confirmText;
+    this.confirmDialog.showModal();
+  }
+
+  setMuteSupported(visible: boolean): void {
+    this.btnMute.style.display = visible ? 'inline-flex' : 'none';
+  }
+
+  showToast(msg: string): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.add('visible');
+    this.toastTimer = 2.4;
+  }
+
+  tickToast(dt: number): void {
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) {
+        this.toastEl.classList.remove('visible');
+      }
+    }
+  }
+
+  update(state: HudViewState): void {
+    this.fpsEl.textContent = String(Math.round(state.fps));
+    this.dcTotalEl.textContent = String(state.totalDc);
+    this.dcTotalEl.classList.toggle('budget-warn', state.totalDc >= state.drawCallBudget);
+    this.dcBreakEl.textContent = `(M:${state.forwardDc}+S:${state.shadowDc}/${state.drawCallBudget})`;
+    this.movedM3El.textContent = state.movedM3.toFixed(1);
+    this.scoreEl.textContent = String(state.missions.score);
+    this.speedValEl.textContent = String(Math.round(state.speedKmh));
+    this.hintEl.textContent = state.hint;
+
+    this.btnQuality.textContent = state.quality === 'eco' ? 'Eco' : 'High';
+    this.btnQuality.classList.toggle('active', state.quality === 'eco');
+    this.btnMute.textContent = state.muted ? 'Muted' : 'Sound';
+    this.btnMute.classList.toggle('active', !state.muted);
+
+    this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
+    this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
+    this.btnBike.textContent = `Q: ${state.bikeName}`;
+
+    const m = state.missions;
+    const m1Text = `1. Load Truck: ${Math.min(MISSION_1_TARGET_M3, m.truckLoadedM3).toFixed(1)}/${MISSION_1_TARGET_M3.toFixed(0)} m³`;
+    const m2Text = `2. Deliver: ${Math.min(MISSION_2_TARGET_M3, m.deliveredM3).toFixed(1)}/${MISSION_2_TARGET_M3.toFixed(0)} m³`;
+    const m3Text = m.trialActive
+      ? `3. Flag Trial: ${m.trialCheckpointsHit}/${m.trialTotalCheckpoints} (${m.trialElapsedSec.toFixed(1)}s / ${MISSION_3_PAR_SEC}s)`
+      : `3. Flag Trial (<${MISSION_3_PAR_SEC}s)${m.trialBestSec !== null ? ` Best ${m.trialBestSec.toFixed(1)}s` : ''}`;
+
+    this.missionsEl.innerHTML = `
+      <span class="${m.mission1Done ? 'hud-mission-done' : ''}">${m.mission1Done ? '✓' : '○'} ${m1Text}</span>
+      <span class="${m.mission2Done ? 'hud-mission-done' : ''}">${m.mission2Done ? '✓' : '○'} ${m2Text}</span>
+      <span class="${m.mission3Done ? 'hud-mission-done' : ''}">${m.mission3Done ? '✓' : '○'} ${m3Text}</span>
+    `;
+
+    for (const btn of this.vehButtons) {
+      btn.classList.toggle('active', btn.dataset.veh === state.activeId);
+    }
+
+    if (state.loadPercent !== null && state.loadLabel) {
+      this.loadWrapEl.style.display = 'inline-flex';
+      this.loadLabelEl.textContent = state.loadLabel;
+      this.loadFillEl.style.width = `${Math.max(0, Math.min(100, state.loadPercent))}%`;
+      this.loadFillEl.style.background =
+        state.activeId === 'dumpTruck' ? '#e8323c' : '#19c8c8';
+    } else {
+      this.loadWrapEl.style.display = 'none';
+    }
+  }
+}

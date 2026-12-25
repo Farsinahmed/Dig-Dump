@@ -18,25 +18,19 @@ import { PALETTE, hexColor } from './core/palette';
 import { ToonMaterialFactory } from './core/toonMaterial';
 import { CameraController } from './core/cameraController';
 import { ParticlePool } from './core/particlePool';
-import { InputManager, type TouchControlsDom } from './input/inputManager';
+import { InputManager } from './input/inputManager';
 import { DEFAULT_CELL_SIZE, TerrainField, type RaycastHit } from './world/terrain';
 import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
 import { buildDesertEnvironment } from './world/environment';
-import {
-  MISSION_1_TARGET_M3,
-  MISSION_2_TARGET_M3,
-  MISSION_3_PAR_SEC,
-  MissionManager,
-  type MissionProgressSnapshot,
-} from './world/missions';
+import { MISSION_3_PAR_SEC, MissionManager } from './world/missions';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
 import { DumpTruck } from './vehicles/dumpTruck';
 import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
-import type { VehicleId } from './vehicles/types';
+import { HudController, type QualityPreset } from './ui/hud';
 
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
@@ -45,201 +39,32 @@ const EXCAVATOR_BRUSH_RADIUS = 2.2;
 const WORKER_BRUSH_RADIUS = 2.8;
 const WORKER_ACTION_REACH = 8.5;
 
-function buildPhase5bHud(
-  touchDefault: boolean,
-  onSelectVehicle: (id: VehicleId) => void,
-  onCycleBike: () => void,
-  onResetTerrain: () => void,
-) {
-  const root = document.getElementById('hud-root');
-  if (!root) throw new Error('#hud-root element is missing');
-
-  root.innerHTML = `
-    <div class="hud-top">
-      <div class="hud-group">
-        <button type="button" class="hud-btn" data-veh="excavator">1 Excavator</button>
-        <button type="button" class="hud-btn" data-veh="dumpTruck">2 Truck</button>
-        <button type="button" class="hud-btn" data-veh="dirtBike">3 Bike</button>
-        <button type="button" class="hud-btn active" data-veh="player">4 On Foot</button>
-        <button type="button" class="hud-btn" id="btn-bike-type" style="display:none">Q: Scrambler</button>
-        <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
-          <span id="hud-load-label">Load 0%</span>
-          <div class="hud-meter-track"><div class="hud-meter-fill" id="hud-load-fill"></div></div>
-        </div>
-        <div class="hud-badge">Moved <strong id="hud-moved-m3">0.0</strong> m&sup3;</div>
-        <div class="hud-badge">Score <strong id="hud-score">0</strong></div>
-      </div>
-      <div class="hud-group">
-        <div class="hud-missions-mini" id="hud-missions"></div>
-        <div class="hud-badge hud-telemetry" id="draw-telemetry">
-          FPS <strong id="hud-fps">60</strong>
-          <span>|</span>
-          DC <strong id="hud-dc-total">0</strong>
-          <span id="hud-dc-breakdown">(M:0+S:0/${DRAW_CALL_BUDGET})</span>
-        </div>
-        <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch UI</button>
-        <button type="button" class="hud-btn warn" id="btn-reset">Reset</button>
-      </div>
-    </div>
-
-    <div class="hud-status-toast" id="hud-toast"></div>
-
-    <div class="hud-bottom">
-      <div class="hud-bottom-bar">
-        <div class="hud-hint" id="hud-hint">
-          WASD/Joystick move &bull; F board/exit &bull; 1-4/Tab switch &bull; Q at stand bike type &bull; R unstuck
-        </div>
-        <div class="hud-speed">
-          <span class="hud-speed-value" id="hud-speed-val">0</span>
-          <span class="hud-speed-unit">KM/H</span>
-        </div>
-      </div>
-
-      <div class="touch-layer ${touchDefault ? 'visible' : ''}" id="touch-layer">
-        <div class="touch-joystick" id="touch-joystick" aria-label="Movement joystick">
-          <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
-        </div>
-        <div class="touch-actions">
-          <button type="button" class="touch-btn primary" id="tbtn-action">Dig/Dump</button>
-          <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
-          <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
-          <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
-          <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
-          <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  const vehButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-veh]'));
-  for (const btn of vehButtons) {
-    btn.addEventListener('click', () => {
-      onSelectVehicle(btn.dataset.veh as VehicleId);
-    });
-  }
-
-  const btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
-  const tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
-  const btnTouch = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
-  const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
-  const touchLayer = document.getElementById('touch-layer')!;
-
-  btnBike.addEventListener('click', onCycleBike);
-
-  let touchVisible = touchDefault;
-  btnTouch.addEventListener('click', () => {
-    touchVisible = !touchVisible;
-    touchLayer.classList.toggle('visible', touchVisible);
-    btnTouch.classList.toggle('active', touchVisible);
-  });
-  btnReset.addEventListener('click', onResetTerrain);
-
-  const touchDom: TouchControlsDom = {
-    root: touchLayer,
-    joystickZone: document.getElementById('touch-joystick')!,
-    joystickKnob: document.getElementById('touch-joystick-knob')!,
-    btnAction: document.getElementById('tbtn-action') as HTMLButtonElement,
-    btnEnterExit: document.getElementById('tbtn-enter') as HTMLButtonElement,
-    btnJump: document.getElementById('tbtn-jump') as HTMLButtonElement,
-    btnReset: document.getElementById('tbtn-reset') as HTMLButtonElement,
-    btnSwitch: document.getElementById('tbtn-switch') as HTMLButtonElement,
-    btnBikeVariant: tbtnBike,
-  };
-
-  const fpsEl = document.getElementById('hud-fps')!;
-  const dcTotalEl = document.getElementById('hud-dc-total')!;
-  const dcBreakEl = document.getElementById('hud-dc-breakdown')!;
-  const movedM3El = document.getElementById('hud-moved-m3')!;
-  const scoreEl = document.getElementById('hud-score')!;
-  const missionsEl = document.getElementById('hud-missions')!;
-  const loadWrapEl = document.getElementById('hud-load-wrap')!;
-  const loadLabelEl = document.getElementById('hud-load-label')!;
-  const loadFillEl = document.getElementById('hud-load-fill')!;
-  const speedValEl = document.getElementById('hud-speed-val')!;
-  const hintEl = document.getElementById('hud-hint')!;
-  const toastEl = document.getElementById('hud-toast')!;
-  let toastTimer = 0;
-
-  return {
-    touchDom,
-    showToast(msg: string) {
-      toastEl.textContent = msg;
-      toastEl.classList.add('visible');
-      toastTimer = 2.4;
-    },
-    tickToast(dt: number) {
-      if (toastTimer > 0) {
-        toastTimer -= dt;
-        if (toastTimer <= 0) {
-          toastEl.classList.remove('visible');
-        }
-      }
-    },
-    updateHud(
-      fps: number,
-      totalDc: number,
-      forwardDc: number,
-      shadowDc: number,
-      movedM3: number,
-      missions: MissionProgressSnapshot,
-      activeId: VehicleId,
-      speedKmh: number,
-      loadPercent: number | null,
-      loadLabel: string | null,
-      hint: string,
-      showBikeTypeBtn: boolean,
-      bikeName: string,
-    ) {
-      fpsEl.textContent = String(Math.round(fps));
-      dcTotalEl.textContent = String(totalDc);
-      dcTotalEl.classList.toggle('budget-warn', totalDc >= DRAW_CALL_BUDGET);
-      dcBreakEl.textContent = `(M:${forwardDc}+S:${shadowDc}/${DRAW_CALL_BUDGET})`;
-      movedM3El.textContent = movedM3.toFixed(1);
-      scoreEl.textContent = String(missions.score);
-      speedValEl.textContent = String(Math.round(speedKmh));
-      hintEl.textContent = hint;
-
-      btnBike.style.display = showBikeTypeBtn ? 'inline-flex' : 'none';
-      tbtnBike.style.display = showBikeTypeBtn ? 'inline-flex' : 'none';
-      btnBike.textContent = `Q: ${bikeName}`;
-
-      const m1Text = `1. Load Truck: ${Math.min(MISSION_1_TARGET_M3, missions.truckLoadedM3).toFixed(1)}/${MISSION_1_TARGET_M3.toFixed(0)} m³`;
-      const m2Text = `2. Deliver: ${Math.min(MISSION_2_TARGET_M3, missions.deliveredM3).toFixed(1)}/${MISSION_2_TARGET_M3.toFixed(0)} m³`;
-      const m3Text = missions.trialActive
-        ? `3. Flag Trial: ${missions.trialCheckpointsHit}/${missions.trialTotalCheckpoints} (${missions.trialElapsedSec.toFixed(1)}s / ${MISSION_3_PAR_SEC}s)`
-        : `3. Flag Trial (<${MISSION_3_PAR_SEC}s)${missions.trialBestSec !== null ? ` Best ${missions.trialBestSec.toFixed(1)}s` : ''}`;
-
-      missionsEl.innerHTML = `
-        <span class="${missions.mission1Done ? 'hud-mission-done' : ''}">${missions.mission1Done ? '✓' : '○'} ${m1Text}</span>
-        <span class="${missions.mission2Done ? 'hud-mission-done' : ''}">${missions.mission2Done ? '✓' : '○'} ${m2Text}</span>
-        <span class="${missions.mission3Done ? 'hud-mission-done' : ''}">${missions.mission3Done ? '✓' : '○'} ${m3Text}</span>
-      `;
-
-      for (const btn of vehButtons) {
-        btn.classList.toggle('active', btn.dataset.veh === activeId);
-      }
-
-      if (loadPercent !== null && loadLabel) {
-        loadWrapEl.style.display = 'inline-flex';
-        loadLabelEl.textContent = loadLabel;
-        loadFillEl.style.width = `${Math.max(0, Math.min(100, loadPercent))}%`;
-      } else {
-        loadWrapEl.style.display = 'none';
-      }
-    },
-  };
-}
-
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('#game-canvas element is missing');
+  const hudRoot = document.getElementById('hud-root');
+  if (!hudRoot) throw new Error('#hud-root element is missing');
 
   const device = await createGraphicsDevice(canvas, {
     deviceTypes: [DEVICETYPE_WEBGL2],
     antialias: true,
     powerPreference: 'high-performance',
   });
-  device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+  let quality: QualityPreset =
+    window.matchMedia('(pointer: coarse)').matches && (navigator.hardwareConcurrency || 4) <= 4
+      ? 'eco'
+      : 'high';
+
+  const applyQualityPreset = (preset: QualityPreset) => {
+    quality = preset;
+    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    particles.setEcoMode(preset === 'eco');
+    if (env.sunLightEntity.light) {
+      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
+    }
+    app.resizeCanvas();
+  };
 
   const options = new AppOptions();
   options.graphicsDevice = device;
@@ -309,6 +134,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(dirtBike.entity);
 
   let dirtMovedM3 = 0;
+  let muted = true;
   const bedCenterScratch = new Vec3();
 
   excavator.setTransferHost({
@@ -369,37 +195,61 @@ async function bootstrap(): Promise<void> {
   const input = new InputManager(canvas);
   const cameraCtrl = new CameraController(cameraEntity);
 
-  const hud = buildPhase5bHud(
-    input.isTouchCapable,
-    (id) => {
+  const hud = new HudController(hudRoot, input.isTouchCapable, {
+    onSelectVehicle: (id) => {
       vehicleManager.switchTo(id);
     },
-    () => {
+    onCycleBike: () => {
       if (dirtBike.isNearBikeStand() || vehicleManager.getActiveId() === 'dirtBike') {
         const cfg = dirtBike.cycleVariant();
         hud.showToast(`Bike: ${cfg.name} (${cfg.description})`);
       }
     },
-    () => {
+    onToggleQuality: () => {
+      applyQualityPreset(quality === 'high' ? 'eco' : 'high');
+      hud.showToast(`Quality: ${quality === 'eco' ? 'Eco (Mobile)' : 'High'}`);
+    },
+    onToggleMute: () => {
+      muted = !muted;
+      hud.showToast(muted ? 'Audio muted' : 'Audio on (Phase 8 optional)');
+    },
+    onConfirmResetTerrain: () => {
       terrain.reset();
       collision.resetProps(terrain);
+      env.repositionProps(terrain);
+      player.resetUpright(terrain);
+      excavator.resetUpright(terrain);
+      dumpTruck.resetUpright(terrain);
+      dirtBike.resetUpright(terrain);
+      hud.showToast('Terrain reset');
+    },
+    onConfirmNewGame: () => {
+      terrain.reset();
+      collision.resetProps(terrain);
+      env.repositionProps(terrain);
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       excavator.setBucketM3(0);
       dumpTruck.resetUpright(terrain);
       dumpTruck.setLoadM3(0);
       dirtBike.resetUpright(terrain);
+      dirtBike.setVariant('scrambler');
       missions.resetAll();
       env.setActiveCheckpoint(0);
       dirtMovedM3 = 0;
-      hud.showToast('Terrain & missions reset');
+      vehicleManager.switchTo('player');
+      hud.showToast('Started new sandbox');
     },
-  );
+  });
+
+  // Optional audio arrives in Phase 8
+  hud.setMuteSupported(false);
   input.attachTouchControls(hud.touchDom);
+  applyQualityPreset(quality);
   cameraCtrl.update(0.016, player.getCameraConfig(), terrain, 0);
 
   window.addEventListener('resize', () => {
-    device.maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
     app.resizeCanvas();
   });
 
@@ -513,7 +363,6 @@ async function bootstrap(): Promise<void> {
         cursorRing.setVisible(false);
       }
 
-      // Dirt Bike Time Trial Flag Checkpoints (Mission 3)
       if (active.id === 'dirtBike') {
         const snap = missions.getSnapshot();
         const targetCpIdx = snap.trialActive ? snap.trialCheckpointsHit : 0;
@@ -557,21 +406,24 @@ async function bootstrap(): Promise<void> {
       const dc = app.stats.drawCalls;
       const hudState = active.getHudState();
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
-      hud.updateHud(
+      hud.update({
         fps,
-        dc.total,
-        dc.forward,
-        dc.shadow,
-        dirtMovedM3,
-        missions.getSnapshot(),
-        hudState.id,
-        hudState.speedKmh,
-        hudState.loadPercent,
-        hudState.loadLabel,
-        hudState.hint,
-        showBikeBtn,
-        dirtBike.getConfig().name,
-      );
+        totalDc: dc.total,
+        forwardDc: dc.forward,
+        shadowDc: dc.shadow,
+        drawCallBudget: DRAW_CALL_BUDGET,
+        movedM3: dirtMovedM3,
+        missions: missions.getSnapshot(),
+        activeId: hudState.id,
+        speedKmh: hudState.speedKmh,
+        loadPercent: hudState.loadPercent,
+        loadLabel: hudState.loadLabel,
+        hint: hudState.hint,
+        showBikeTypeBtn: showBikeBtn,
+        bikeName: dirtBike.getConfig().name,
+        quality,
+        muted,
+      });
       fpsAccum = 0;
       fpsFrames = 0;
       telemetryTimer = 0;
