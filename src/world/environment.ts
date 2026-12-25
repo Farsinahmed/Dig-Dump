@@ -17,12 +17,14 @@ import {
   SHADOW_PCF3_32F,
   SphereGeometry,
   TorusGeometry,
+  Vec2,
   Vec3,
   VertexBuffer,
   VertexFormat,
 } from 'playcanvas';
 import { PALETTE, hexColor } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { TerrainField } from './terrain';
 import type { CollisionWorld } from './collisionWorld';
@@ -32,6 +34,8 @@ export interface ZoneMarkers {
   dropOffHalfSize: number;
   bikeStandPos: Vec3;
   digPitCenter: Vec3;
+  waterCenter: Vec3;
+  sampleWaterDepth: (x: number, z: number) => number;
   trialCheckpoints: Vec3[];
 }
 
@@ -75,6 +79,7 @@ export function buildDesertEnvironment(
   materials: ToonMaterialFactory,
   terrain: TerrainField,
   collision: CollisionWorld,
+  textures?: ProceduralTextureBank,
 ): EnvironmentBuildResult {
   const root = new Entity('EnvironmentRoot');
 
@@ -152,6 +157,11 @@ export function buildDesertEnvironment(
     color: '#FFFFFF',
     flatShading: true,
     vertexColors: true,
+    diffuseMap: textures?.rockTex,
+    diffuseDetailMap: textures?.groundDetailTex,
+    tiling: [4, 2],
+    detailTiling: [9.3, 4.7],
+    keyTag: textures ? 'canyon-rock-tex' : undefined,
   });
   canyonEntity.addComponent('render', {
     meshInstances: [new MeshInstance(canyonMesh, canyonMat)],
@@ -170,11 +180,24 @@ export function buildDesertEnvironment(
     new Vec3(-2, 0, -22),  // Gate 5 (Finish back at Staging)
   ];
 
+  const waterCenter = new Vec3(-35, 0, -28);
+  const waterHalfX = 6.2;
+  const waterHalfZ = 9.0;
+  const sampleWaterDepth = (wx: number, wz: number): number => {
+    const nx = (wx - waterCenter.x) / waterHalfX;
+    const nz = (wz - waterCenter.z) / waterHalfZ;
+    const d2 = nx * nx + nz * nz;
+    if (d2 >= 1) return 0;
+    return (1 - d2) * 0.55;
+  };
+
   const zones: ZoneMarkers = {
     dropOffCenter: new Vec3(-4, 0, 32),
     dropOffHalfSize: 6.5,
     bikeStandPos: new Vec3(-18, 0, -14),
     digPitCenter: new Vec3(-24, 0, 14),
+    waterCenter,
+    sampleWaterDepth,
     trialCheckpoints,
   };
 
@@ -404,7 +427,15 @@ export function buildDesertEnvironment(
     device,
     new ConeGeometry({ baseRadius: 1.4, height: 2.0, capSegments: 6 }),
   );
-  const rockMat = materials.getToonMaterial({ color: PALETTE.shadedRock, flatShading: true });
+  const rockMat = materials.getToonMaterial({
+    color: PALETTE.shadedRock,
+    flatShading: true,
+    diffuseMap: textures?.rockTex,
+    diffuseDetailMap: textures?.groundDetailTex,
+    tiling: [2, 2],
+    detailTiling: [3.7, 3.7],
+    keyTag: textures ? 'boulder-rock-tex' : undefined,
+  });
   const rockMatrices = new Float32Array(rockPlacements.length * 16);
   const rockVb = createInstancedBuffer(device, rockPlacements, terrain, rockMatrices);
   const rockMi = new MeshInstance(rockMesh, rockMat);
@@ -421,7 +452,7 @@ export function buildDesertEnvironment(
   }
   root.addChild(rocksEntity);
 
-  // 7. Hardware-Instanced Dry Desert Shrubs (#7A8C42, castShadows: false)
+  // 7. Hardware-Instanced Foliage Shrubs & Creekside Trees (bark + leaves textures)
   const shrubPlacements: PlacedProp[] = [
     { x: -30, z: -30, rotY: 10, scale: 0.9, yOffset: 0.32 },
     { x: -32, z: -6, rotY: 50, scale: 1.1, yOffset: 0.36 },
@@ -438,7 +469,13 @@ export function buildDesertEnvironment(
     device,
     new SphereGeometry({ radius: 0.65, latitudeBands: 6, longitudeBands: 8 }),
   );
-  const shrubMat = materials.getToonMaterial({ color: PALETTE.shrubSage, flatShading: true });
+  const shrubMat = materials.getToonMaterial({
+    color: PALETTE.shrubSage,
+    flatShading: true,
+    diffuseMap: textures?.leafTex,
+    tiling: [2, 2],
+    keyTag: textures ? 'leaf-shrub' : undefined,
+  });
   const shrubMatrices = new Float32Array(shrubPlacements.length * 16);
   const shrubVb = createInstancedBuffer(device, shrubPlacements, terrain, shrubMatrices);
   const shrubMi = new MeshInstance(shrubMesh, shrubMat);
@@ -455,18 +492,147 @@ export function buildDesertEnvironment(
   }
   root.addChild(shrubsEntity);
 
+  // Creekside Oasis Trees (4 instanced trunks + 4 instanced canopies = 4 draw calls incl. shadows)
+  const treePlacements: PlacedProp[] = [
+    { x: -43, z: -24, rotY: 15, scale: 1.05, yOffset: 0 },
+    { x: -28, z: -38, rotY: 75, scale: 0.95, yOffset: 0 },
+    { x: -41, z: -36, rotY: 145, scale: 1.15, yOffset: 0 },
+    { x: -29, z: -18, rotY: 220, scale: 0.9, yOffset: 0 },
+  ];
+  for (let i = 0; i < treePlacements.length; i++) {
+    const tr = treePlacements[i];
+    const ty = terrain.sampleHeight(tr.x, tr.z);
+    collision.addStaticObstacle({
+      id: `oasis-tree-${i}`,
+      kind: 'circle',
+      x: tr.x,
+      z: tr.z,
+      radius: 0.65 * tr.scale,
+      minY: ty,
+      maxY: ty + 6.8 * tr.scale,
+    });
+  }
+  const trunkMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new CylinderGeometry({ radius: 0.3, height: 3.8, capSegments: 8 }),
+        transform: trsMatrix(0, 1.9, 0),
+        uvScale: 2,
+      },
+    ],
+    false,
+  );
+  const barkMat = materials.getToonMaterial({
+    color: '#8D5836',
+    flatShading: true,
+    diffuseMap: textures?.barkTex,
+    tiling: [1, 2],
+    keyTag: textures ? 'bark-tex' : undefined,
+  });
+  const trunkMatrices = new Float32Array(treePlacements.length * 16);
+  const trunkVb = createInstancedBuffer(device, treePlacements, terrain, trunkMatrices);
+  const trunkMi = new MeshInstance(trunkMesh, barkMat);
+  trunkMi.setInstancing(trunkVb, true);
+  trunkMi.instancingCount = treePlacements.length;
+  const trunksEntity = new Entity('InstancedTreeTrunks');
+  trunksEntity.addComponent('render', {
+    meshInstances: [trunkMi],
+    castShadows: true,
+    receiveShadows: true,
+  });
+  if (trunksEntity.render) {
+    trunksEntity.render.customAabb = new BoundingBox(new Vec3(0, 3, 0), new Vec3(62, 16, 62));
+  }
+  root.addChild(trunksEntity);
+
+  const canopyMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new SphereGeometry({ radius: 1.9, latitudeBands: 6, longitudeBands: 9 }),
+        transform: trsMatrix(0, 4.4, 0, 0, 0, 0, 1.15, 0.72, 1.15),
+        uvScale: 2,
+      },
+      {
+        geometry: new SphereGeometry({ radius: 1.35, latitudeBands: 5, longitudeBands: 8 }),
+        transform: trsMatrix(0.7, 5.1, 0.4, 0, 0, 0, 1.0, 0.65, 1.0),
+        uvScale: 2,
+      },
+    ],
+    false,
+  );
+  const canopyMat = materials.getToonMaterial({
+    color: '#5B9A3E',
+    flatShading: true,
+    diffuseMap: textures?.leafTex,
+    tiling: [2, 2],
+    keyTag: textures ? 'canopy-leaves' : undefined,
+  });
+  const canopyMatrices = new Float32Array(treePlacements.length * 16);
+  const canopyVb = createInstancedBuffer(device, treePlacements, terrain, canopyMatrices);
+  const canopyMi = new MeshInstance(canopyMesh, canopyMat);
+  canopyMi.setInstancing(canopyVb, true);
+  canopyMi.instancingCount = treePlacements.length;
+  const canopiesEntity = new Entity('InstancedTreeCanopies');
+  canopiesEntity.addComponent('render', {
+    meshInstances: [canopyMi],
+    castShadows: true,
+    receiveShadows: true,
+  });
+  if (canopiesEntity.render) {
+    canopiesEntity.render.customAabb = new BoundingBox(new Vec3(0, 4, 0), new Vec3(62, 16, 62));
+  }
+  root.addChild(canopiesEntity);
+
+  // Shallow Animated Oasis Creek Pool (textured rippling caustics + 3D river audio anchor)
+  const waterMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new CylinderGeometry({ radius: 1, height: 0.08, capSegments: 18 }),
+        transform: trsMatrix(0, 0, 0, 0, 0, 0, waterHalfX, 1, waterHalfZ),
+        uvScale: 3,
+      },
+    ],
+    false,
+  );
+  const waterMat = materials.getToonMaterial({
+    color: '#63DCF2',
+    diffuseMap: textures?.waterTex,
+    tiling: [2.2, 3.0],
+    gloss: 0.88,
+    opacity: 0.78,
+    depthWrite: false,
+    keyTag: textures ? 'water-creek-tex' : 'water-creek',
+  });
+  const waterEntity = new Entity('OasisWaterPool');
+  waterEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(waterMesh, waterMat)],
+    castShadows: false,
+    receiveShadows: true,
+  });
+  const wy = terrain.sampleHeight(waterCenter.x, waterCenter.z) + 0.08;
+  waterCenter.y = wy;
+  waterEntity.setPosition(waterCenter.x, wy, waterCenter.z);
+  root.addChild(waterEntity);
+
   collision.syncInstanceBuffers(terrain);
 
   const fMat = new Mat4();
   const fPos = new Vec3();
   const fRot = new Quat();
   const fScale = new Vec3();
+  const waterOffset = new Vec2(0, 0);
 
   return {
     root,
     sunLightEntity,
     zones,
     updateFlags(timeSec: number) {
+      waterOffset.set(timeSec * 0.045, timeSec * 0.075);
+      waterMat.diffuseMapOffset = waterOffset;
+      waterMat.update();
       for (let i = 0; i < flagInfos.length; i++) {
         const f = flagInfos[i];
         const phase = timeSec * 4.5 + i * 0.9;
@@ -492,6 +658,11 @@ export function buildDesertEnvironment(
     repositionProps(nextTerrain: TerrainField) {
       updateInstancedBuffer(rockVb, rockPlacements, nextTerrain, rockMatrices);
       updateInstancedBuffer(shrubVb, shrubPlacements, nextTerrain, shrubMatrices);
+      updateInstancedBuffer(trunkVb, treePlacements, nextTerrain, trunkMatrices);
+      updateInstancedBuffer(canopyVb, treePlacements, nextTerrain, canopyMatrices);
+      const nwy = nextTerrain.sampleHeight(waterCenter.x, waterCenter.z) + 0.08;
+      waterCenter.y = nwy;
+      waterEntity.setPosition(waterCenter.x, nwy, waterCenter.z);
       for (let i = 0; i < landmarkFlagCoords.length; i++) {
         flagInfos[i].y = nextTerrain.sampleHeight(flagInfos[i].x, flagInfos[i].z);
       }

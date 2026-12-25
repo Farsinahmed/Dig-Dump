@@ -16,6 +16,7 @@ import {
 } from 'playcanvas';
 import { PALETTE, hexColor } from './core/palette';
 import { ToonMaterialFactory } from './core/toonMaterial';
+import { ProceduralTextureBank } from './core/textureAtlas';
 import { CameraController } from './core/cameraController';
 import { ParticlePool } from './core/particlePool';
 import { ProceduralAudio } from './core/audio';
@@ -84,9 +85,16 @@ async function bootstrap(): Promise<void> {
   const cameraComp = cameraEntity.camera!;
 
   const materials = new ToonMaterialFactory();
+  const textures = new ProceduralTextureBank(device, quality);
   const terrainMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
+    diffuseMap: textures.groundBaseTex,
+    diffuseDetailMap: textures.groundDetailTex,
+    tiling: [1.6, 1.6],
+    detailTiling: [3.7, 3.7],
+    detailOffset: [0.37, 0.61],
+    keyTag: 'terrain-anti-tile',
   });
 
   const terrain = new TerrainField({ cellSize: DEFAULT_CELL_SIZE }, device, terrainMat);
@@ -95,13 +103,13 @@ async function bootstrap(): Promise<void> {
   const collision = new CollisionWorld(56.5, device, materials);
   app.root.addChild(collision.getRootEntity()!);
 
-  const env = buildDesertEnvironment(device, app.scene, materials, terrain, collision);
+  const env = buildDesertEnvironment(device, app.scene, materials, terrain, collision, textures);
   app.root.addChild(env.root);
 
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
 
-  const wheelBatcher = new WheelBatcher(device, materials);
+  const wheelBatcher = new WheelBatcher(device, materials, textures);
   app.root.addChild(wheelBatcher.entity);
 
   const cursorRing = new CursorRing(device);
@@ -110,8 +118,8 @@ async function bootstrap(): Promise<void> {
   const missions = new MissionManager(env.zones.trialCheckpoints.length);
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain);
-  const excavator = new Excavator(device, materials, terrain, particles);
-  const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher);
+  const excavator = new Excavator(device, materials, terrain, particles, textures);
+  const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
   const dirtBike = new DirtBike(
     device,
     materials,
@@ -119,6 +127,7 @@ async function bootstrap(): Promise<void> {
     particles,
     wheelBatcher,
     env.zones.bikeStandPos,
+    textures,
   );
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
@@ -128,13 +137,14 @@ async function bootstrap(): Promise<void> {
   const saveManager = new SaveManager();
   const audio = new ProceduralAudio();
   let dirtMovedM3 = 0;
-  let muted = true;
+  let muted = false;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
 
   const applyQualityPreset = (preset: QualityPreset) => {
     quality = preset;
     device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    textures.setQuality(preset);
     particles.setEcoMode(preset === 'eco');
     if (env.sunLightEntity.light) {
       env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
@@ -230,6 +240,9 @@ async function bootstrap(): Promise<void> {
     Object.assign(inventory, saved.inventory);
     quality = saved.settings.quality;
     muted = saved.settings.muted;
+    if (saved.settings.volumes) {
+      audio.setVolumes(saved.settings.volumes);
+    }
   }
 
   const input = new InputManager(canvas);
@@ -257,6 +270,7 @@ async function bootstrap(): Promise<void> {
       settings: {
         quality,
         muted,
+        volumes: audio.getVolumes(),
       },
     };
   };
@@ -275,13 +289,18 @@ async function bootstrap(): Promise<void> {
     onToggleQuality: () => {
       applyQualityPreset(quality === 'high' ? 'eco' : 'high');
       saveManager.markDirty();
-      hud.showToast(`Quality: ${quality === 'eco' ? 'Eco (Mobile)' : 'High'}`);
+      hud.showToast(`Quality: ${quality === 'eco' ? 'Low (Mobile)' : 'High'}`);
     },
     onToggleMute: () => {
       muted = !muted;
       audio.setMuted(muted);
       saveManager.markDirty();
       hud.showToast(muted ? 'Sound muted' : 'Sound enabled');
+    },
+    onVolumeChange: (bus, val) => {
+      audio.unlock();
+      audio.setVolume(bus, val);
+      saveManager.markDirty();
     },
     onConfirmResetTerrain: () => {
       terrain.reset();
@@ -324,13 +343,12 @@ async function bootstrap(): Promise<void> {
     hud.showToast('Restored saved sandbox');
   }
 
-  window.addEventListener(
-    'pointerdown',
-    () => {
-      audio.unlock();
-    },
-    { passive: true },
-  );
+  const unlockFirstGesture = () => {
+    audio.unlock();
+    audio.setRiverPosition(env.zones.waterCenter.x, env.zones.waterCenter.y, env.zones.waterCenter.z);
+  };
+  window.addEventListener('pointerdown', unlockFirstGesture, { passive: true });
+  window.addEventListener('keydown', unlockFirstGesture, { passive: true });
 
   window.addEventListener('resize', () => {
     device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
@@ -368,6 +386,10 @@ async function bootstrap(): Promise<void> {
   let lastSavedActiveId = vehicleManager.getActiveId();
   let lastRayPointerX = -1;
   let lastRayPointerY = -1;
+
+  let prevWaterDepth = 0;
+  let waterSplashTimer = 0;
+  let prevStepSpeedMs = 0;
 
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
@@ -491,6 +513,34 @@ async function bootstrap(): Promise<void> {
       const nextSnap = missions.getSnapshot();
       env.setActiveCheckpoint(nextSnap.trialActive ? nextSnap.trialCheckpointsHit : 0);
 
+      // Sample shallow water crossing drag, splashes, footsteps & hard collision impacts
+      const wDepth = env.zones.sampleWaterDepth(activeTf.position.x, activeTf.position.z);
+      if (active.id === 'excavator') excavator.setWaterDepth(wDepth);
+      if (active.id === 'dumpTruck') dumpTruck.setWaterDepth(wDepth);
+      if (active.id === 'dirtBike') dirtBike.setWaterDepth(wDepth);
+
+      const curSpeedMs = activeTf.speedKmh / 3.6;
+      if (wDepth > 0.05 && prevWaterDepth <= 0.05 && curSpeedMs > 1.2) {
+        audio.playSplash(Math.min(1, 0.35 + curSpeedMs / 14), activeTf.position.x, activeTf.position.y, activeTf.position.z);
+      } else if (wDepth > 0.05 && curSpeedMs > 3.2) {
+        waterSplashTimer += FIXED_DT;
+        if (waterSplashTimer >= 0.32) {
+          waterSplashTimer = 0;
+          audio.playSplash(Math.min(0.8, 0.25 + curSpeedMs / 18), activeTf.position.x, activeTf.position.y, activeTf.position.z);
+        }
+      }
+      prevWaterDepth = wDepth;
+
+      if (active.id === 'player' && player.consumeStepAudioEvent()) {
+        audio.playFootstep(activeTf.position.x, activeTf.position.y, activeTf.position.z, wDepth > 0.05);
+      }
+
+      const speedDrop = prevStepSpeedMs - curSpeedMs;
+      if (speedDrop > 5.2 && !stepInput.jumpHeld) {
+        audio.playImpact(Math.min(1, speedDrop / 14), activeTf.position.x, activeTf.position.y + 0.5, activeTf.position.z);
+      }
+      prevStepSpeedMs = curSpeedMs;
+
       missions.step(FIXED_DT);
       env.updateFlags(simTime);
       collision.step(FIXED_DT, terrain);
@@ -519,7 +569,84 @@ async function bootstrap(): Promise<void> {
       vehicleManager.getOtherDynamicColliders(active.id),
       active.id,
     );
-    audio.updateEngine(activeTf.speedKmh, active.id !== 'player', active.id === 'dirtBike');
+    audio.setRiverPosition(env.zones.waterCenter.x, env.zones.waterCenter.y, env.zones.waterCenter.z);
+    audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);
+
+    const exAudio = excavator.getAudioState();
+    const trAudio = dumpTruck.getAudioState();
+    const bkAudio = dirtBike.getAudioState();
+    const isSeated = vehicleManager.isVehicleSeated();
+
+    const activeTele =
+      active.id === 'excavator'
+        ? {
+            activeVehicleId: active.id,
+            vehiclePos: activeTf.position,
+            speedKmh: activeTf.speedKmh,
+            signedSpeedMs: exAudio.signedSpeed,
+            throttle: exAudio.throttle,
+            loadStrain: exAudio.loadStrain,
+            isBike: false,
+            isReversing: false,
+            isSeated,
+            excavatorHydRate: exAudio.hydRate,
+            excavatorBucketScrape: exAudio.scraping,
+            excavatorPouring: exAudio.pouring,
+            truckBedLifting: false,
+            truckDumping: false,
+          }
+        : active.id === 'dumpTruck'
+          ? {
+              activeVehicleId: active.id,
+              vehiclePos: activeTf.position,
+              speedKmh: activeTf.speedKmh,
+              signedSpeedMs: trAudio.signedSpeed,
+              throttle: trAudio.throttle,
+              loadStrain: trAudio.loadStrain,
+              isBike: false,
+              isReversing: trAudio.isReversing,
+              isSeated,
+              excavatorHydRate: 0,
+              excavatorBucketScrape: false,
+              excavatorPouring: false,
+              truckBedLifting: trAudio.bedLifting,
+              truckDumping: trAudio.dumping,
+            }
+          : active.id === 'dirtBike'
+            ? {
+                activeVehicleId: active.id,
+                vehiclePos: activeTf.position,
+                speedKmh: activeTf.speedKmh,
+                signedSpeedMs: bkAudio.signedSpeed,
+                throttle: bkAudio.throttle,
+                loadStrain: bkAudio.loadStrain,
+                isBike: true,
+                bikeToneScale: bkAudio.toneScale,
+                isReversing: false,
+                isSeated,
+                excavatorHydRate: 0,
+                excavatorBucketScrape: false,
+                excavatorPouring: false,
+                truckBedLifting: false,
+                truckDumping: false,
+              }
+            : {
+                activeVehicleId: active.id,
+                vehiclePos: activeTf.position,
+                speedKmh: activeTf.speedKmh,
+                signedSpeedMs: activeTf.speedKmh / 3.6,
+                throttle: 0,
+                loadStrain: 0,
+                isBike: false,
+                isReversing: false,
+                isSeated: false,
+                excavatorHydRate: 0,
+                excavatorBucketScrape: false,
+                excavatorPouring: false,
+                truckBedLifting: false,
+                truckDumping: false,
+              };
+    audio.updateFrame(rawDt, activeTele, 1 + Math.sin(simTime * 0.25) * 0.25);
     hud.tickToast(rawDt);
 
     fpsAccum += rawDt;
@@ -552,6 +679,7 @@ async function bootstrap(): Promise<void> {
         bikeName: dirtBike.getConfig().name,
         quality,
         muted,
+        volumes: audio.getVolumes(),
       });
       fpsAccum = 0;
       fpsFrames = 0;

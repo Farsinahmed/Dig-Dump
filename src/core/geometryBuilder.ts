@@ -13,6 +13,10 @@ export interface GeometryPart {
   geometry: Geometry;
   transform?: Mat4;
   colorHex?: string;
+  /** Optional `[col, row, cols, rows]` UV remap into a texture atlas. */
+  atlasTile?: readonly [number, number, number, number];
+  /** Optional UV repeat scale before atlas remap. */
+  uvScale?: number;
 }
 
 const _pos = new Vec3();
@@ -20,9 +24,13 @@ const _norm = new Vec3();
 const _normalMatrix = new Mat4();
 const _tempColor = new Color();
 
+function fract(x: number): number {
+  return x - Math.floor(x);
+}
+
 /**
- * Merges multiple procedural `Geometry` pieces (with optional local transforms and
- * per-part sRGB vertex colors) into a single GPU `Mesh` to minimize draw calls.
+ * Merges multiple procedural `Geometry` pieces (with optional transforms,
+ * sRGB vertex colors, and texture-atlas UV remapping) into a single GPU `Mesh`.
  */
 export function mergeGeometries(
   device: GraphicsDevice,
@@ -39,10 +47,12 @@ export function mergeGeometries(
 
   const positions = new Float32Array(totalVertices * 3);
   const normals = new Float32Array(totalVertices * 3);
+  const uvs = new Float32Array(totalVertices * 2);
   const colors = includeColors ? new Uint8Array(totalVertices * 4) : null;
-  const indices = totalVertices > 65535
-    ? new Uint32Array(totalIndices)
-    : new Uint16Array(totalIndices);
+  const indices =
+    totalVertices > 65535
+      ? new Uint32Array(totalIndices)
+      : new Uint16Array(totalIndices);
 
   let vOffset = 0;
   let iOffset = 0;
@@ -50,9 +60,12 @@ export function mergeGeometries(
   for (const part of parts) {
     const srcPos = part.geometry.positions ?? [];
     const srcNorm = part.geometry.normals ?? [];
+    const srcUv = part.geometry.uvs;
     const srcIdx = part.geometry.indices ?? [];
     const vertCount = srcPos.length / 3;
     const xform = part.transform;
+    const uvScale = part.uvScale ?? 1;
+    const tile = part.atlasTile;
 
     if (xform) {
       _normalMatrix.copy(xform).invert().transpose();
@@ -69,6 +82,8 @@ export function mergeGeometries(
     }
 
     for (let v = 0; v < vertCount; v++) {
+      const s2 = v * 2;
+      const d2 = (vOffset + v) * 2;
       const s3 = v * 3;
       const d3 = (vOffset + v) * 3;
 
@@ -93,6 +108,17 @@ export function mergeGeometries(
       normals[d3 + 1] = _norm.y;
       normals[d3 + 2] = _norm.z;
 
+      let u = srcUv && srcUv.length > s2 + 1 ? srcUv[s2] * uvScale : 0;
+      let vCoord = srcUv && srcUv.length > s2 + 1 ? srcUv[s2 + 1] * uvScale : 0;
+      if (tile) {
+        const [col, row, cols, rows] = tile;
+        // 3% padding inside each tile prevents mipmap bleeding across atlas boundaries
+        u = (col + 0.03 + fract(u) * 0.94) / cols;
+        vCoord = (row + 0.03 + fract(vCoord) * 0.94) / rows;
+      }
+      uvs[d2] = u;
+      uvs[d2 + 1] = vCoord;
+
       if (colors) {
         const c4 = (vOffset + v) * 4;
         colors[c4] = r;
@@ -113,6 +139,7 @@ export function mergeGeometries(
   const mesh = new Mesh(device);
   mesh.setPositions(positions);
   mesh.setNormals(normals);
+  mesh.setUvs(0, uvs);
   if (colors) {
     mesh.setColors32(colors);
   }

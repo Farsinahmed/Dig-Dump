@@ -10,6 +10,7 @@ import {
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
 import type { TerrainField, ProtectedFootprint } from '../world/terrain';
@@ -81,8 +82,10 @@ export class DumpTruck implements IVehicle {
   private rollVel = 0;
 
   private loadM3 = 0;
+  private waterDepth = 0;
   private bedTiltDeg = 0;
   private isDumping = false;
+  private activeDumping = false;
   private dumpParticleTimer = 0;
   private dustTimer = 0;
 
@@ -101,6 +104,7 @@ export class DumpTruck implements IVehicle {
     terrain: TerrainField,
     particles: ParticlePool,
     wheelBatcher: WheelBatcher,
+    textures?: ProceduralTextureBank,
   ) {
     this.particles = particles;
     this.wheelBatcher = wheelBatcher;
@@ -113,123 +117,129 @@ export class DumpTruck implements IVehicle {
     this.seatAnchor.setLocalPosition(0, 1.58, 1.48);
     this.chassisPivot.addChild(this.seatAnchor);
 
-    const vertexMat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+    const vertexMat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      gloss: 0.28,
+      keyTag: textures ? 'veh-atlas-metal' : 'notex',
+    });
 
-    // 1. Chassis + Open-Frame Cab (driver visible inside) + Roll bar + Exhaust (#F4F1EA + #E8323C)
+    // 1. Chassis + Open-Frame Cab (panel seams/bolts, hazard decals, mud skirt)
     const chassisParts: GeometryPart[] = [
-      // Frame rails
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.24, 2.7), radius: 0.08 }),
         transform: trsMatrix(0, 0.72, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
-      // Front bumper (red accent)
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.36, 0.24, 0.28), radius: 0.1 }),
         transform: trsMatrix(0, 0.78, 2.78),
         colorHex: PALETTE.truckRed,
+        atlasTile: [1, 1, 2, 2],
       },
-      // Front hood + cab floor deck
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.42, 0.8), radius: 0.14 }),
         transform: trsMatrix(0, 1.32, 2.02),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.16, 0.14, 0.75), radius: 0.06 }),
         transform: trsMatrix(0, 1.54, 1.46),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
-      // Seat cushion + backrest + steering wheel inside open cab
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.11, 0.3), radius: 0.04 }),
         transform: trsMatrix(0, 1.66, 1.44),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.34, 0.08), radius: 0.04 }),
         transform: trsMatrix(0, 1.98, 1.18),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.2, height: 0.06, capSegments: 10 }),
         transform: trsMatrix(0, 2.06, 1.88, 60, 0, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
-      // Cab rear wall
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.12, 0.56, 0.12), radius: 0.06 }),
         transform: trsMatrix(0, 2.18, 0.82),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
-      // 4 open-frame cab A/B pillars
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
         transform: trsMatrix(-1.04, 2.16, 2.08),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
         transform: trsMatrix(1.04, 2.16, 2.08),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
         transform: trsMatrix(-1.04, 2.16, 0.88),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.12, capSegments: 8 }),
         transform: trsMatrix(1.04, 2.16, 0.88),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
-      // Cab roof cap + roof rack + red light bar
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.14, 0.09, 0.72), radius: 0.05 }),
         transform: trsMatrix(0, 2.74, 1.48),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.07, 0.48), radius: 0.03 }),
         transform: trsMatrix(0, 2.86, 1.45),
         colorHex: PALETTE.truckRed,
+        atlasTile: [1, 1, 2, 2],
       },
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
-        transform: trsMatrix(-0.48, 2.94, 1.72),
-        colorHex: PALETTE.sand,
-      },
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
-        transform: trsMatrix(0.48, 2.94, 1.72),
-        colorHex: PALETTE.sand,
-      },
-      // Roll bar behind cab
       {
         geometry: new CylinderGeometry({ radius: 0.09, height: 1.5, capSegments: 8 }),
         transform: trsMatrix(-1.05, 1.9, 0.62),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.09, height: 1.5, capSegments: 8 }),
         transform: trsMatrix(1.05, 1.9, 0.62),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.09, height: 2.2, capSegments: 8 }),
         transform: trsMatrix(0, 2.65, 0.62, 0, 0, 90),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
-      // Exhaust pipes
       {
         geometry: new CylinderGeometry({ radius: 0.08, height: 1.55, capSegments: 8 }),
         transform: trsMatrix(-1.16, 1.95, 0.85),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.08, height: 1.55, capSegments: 8 }),
         transform: trsMatrix(1.16, 1.95, 0.85),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
     ];
     const chassisEntity = new Entity('DumpTruckBody');
@@ -240,36 +250,124 @@ export class DumpTruck implements IVehicle {
     });
     this.chassisPivot.addChild(chassisEntity);
 
+    // Reflective glass windshield strip & side mirrors (castShadows off)
+    const truckGlassParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.16, 0.03), radius: 0.01 }),
+        transform: trsMatrix(0, 2.52, 2.12),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.15, 0.03), radius: 0.01 }),
+        transform: trsMatrix(-1.26, 2.14, 1.95, 0, 20, 0),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.15, 0.03), radius: 0.01 }),
+        transform: trsMatrix(1.26, 2.14, 1.95, 0, -20, 0),
+      },
+    ];
+    const truckGlassEntity = new Entity('DumpTruckGlass');
+    truckGlassEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(device, truckGlassParts, false),
+          materials.getReflectiveGlassMaterial(),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.chassisPivot.addChild(truckGlassEntity);
+
+    // Glowing front headlights + roof lights + rear tail lamps
+    const truckLightsParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.12, 0.04), radius: 0.02 }),
+        transform: trsMatrix(-0.88, 1.18, 2.83),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.12, 0.04), radius: 0.02 }),
+        transform: trsMatrix(0.88, 1.18, 2.83),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
+        transform: trsMatrix(-0.48, 2.94, 1.72),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.09, 0.14), radius: 0.04 }),
+        transform: trsMatrix(0.48, 2.94, 1.72),
+      },
+    ];
+    const truckLightsEntity = new Entity('DumpTruckLights');
+    truckLightsEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(device, truckLightsParts, false),
+          materials.getGlowingLightMaterial('#FFEFA8', 1.45),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.chassisPivot.addChild(truckLightsEntity);
+
     // 2. Tilting Dump Bed
     this.bedPivot = new Entity('DumpTruckBedPivot');
     this.bedPivot.setLocalPosition(0, 1.05, -2.25);
     this.chassisPivot.addChild(this.bedPivot);
+
+    // Hydraulic lift piston cylinder under bed
+    const liftCylinderEntity = new Entity('DumpTruckLiftPiston');
+    liftCylinderEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(
+            device,
+            [
+              {
+                geometry: new CylinderGeometry({ radius: 0.11, height: 1.5, capSegments: 8 }),
+                transform: trsMatrix(0, -0.08, 1.9, 70, 0, 0),
+              },
+            ],
+            false,
+          ),
+          materials.getChromePistonMaterial(),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    this.bedPivot.addChild(liftCylinderEntity);
 
     const bedParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.38, 0.14, 1.65), radius: 0.06 }),
         transform: trsMatrix(0, 0.14, 1.4),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(-1.26, 0.72, 1.4),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.56, 1.65), radius: 0.06 }),
         transform: trsMatrix(1.26, 0.72, 1.4),
         colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.36, 0.62, 0.14), radius: 0.06 }),
         transform: trsMatrix(0, 0.78, 2.95),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [1, 1, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.32, 0.09, 0.45), radius: 0.04 }),
         transform: trsMatrix(0, 1.44, 3.25),
         colorHex: PALETTE.truckRed,
+        atlasTile: [1, 1, 2, 2],
       },
     ];
     const bedEntity = new Entity('DumpTruckBedMesh');
@@ -307,6 +405,30 @@ export class DumpTruck implements IVehicle {
 
   setDeliveryHost(host: DumpTruckDeliveryHost): void {
     this.deliveryHost = host;
+  }
+
+  setWaterDepth(depth: number): void {
+    this.waterDepth = clamp(depth, 0, 1);
+  }
+
+  getAudioState(): {
+    isReversing: boolean;
+    bedLifting: boolean;
+    dumping: boolean;
+    loadStrain: number;
+    signedSpeed: number;
+    throttle: number;
+  } {
+    const loadFrac = this.loadM3 / TRUCK_CAPACITY_M3;
+    const slopeStrain = clamp(Math.abs(this.pitchDeg) / 26, 0, 1);
+    return {
+      isReversing: this.speed < -0.45 || (this.lastThrottle < -0.15 && this.speed <= -0.08),
+      bedLifting: this.isDumping && this.bedTiltDeg > -44,
+      dumping: this.activeDumping,
+      loadStrain: clamp(loadFrac * 0.5 + slopeStrain * 0.45 + this.waterDepth * 0.55, 0, 1),
+      signedSpeed: this.speed,
+      throttle: this.lastThrottle,
+    };
   }
 
   getLoadM3(): number {
@@ -441,7 +563,8 @@ export class DumpTruck implements IVehicle {
   ): void {
     const loadFrac = this.loadM3 / TRUCK_CAPACITY_M3;
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
-    const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0);
+    const waterSlow = 1 - this.waterDepth * 0.36;
+    const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0) * waterSlow;
 
     // Weight + loose dirt inertia
     const maxFwdSpeed = (16.8 - loadFrac * 4.9) * sandFactor;
@@ -561,6 +684,7 @@ export class DumpTruck implements IVehicle {
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     // Hydraulic bed dump: ONLY tips the truck's own loaded dirt
+    this.activeDumping = false;
     if ((input.actionJustPressed || input.actionHeld) && this.loadM3 > 0.01) {
       this.isDumping = true;
     }
@@ -574,6 +698,7 @@ export class DumpTruck implements IVehicle {
         const protectedFootprints = this.collectDumpProtection(otherVehicles);
         const added = terrain.dumpBrush(tailX, tailZ, 2.6, dumpAmount, protectedFootprints);
         if (added > 0) {
+          this.activeDumping = true;
           this.loadM3 = Math.max(0, this.loadM3 - added);
           const insideDropOff = this.deliveryHost?.isInsideDropOffZone(tailX, tailZ) ?? false;
           this.deliveryHost?.onTruckDumped(added, insideDropOff);

@@ -10,6 +10,7 @@ import {
 } from 'playcanvas';
 import { PALETTE, hexColor } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
 import type { TerrainField, ProtectedFootprint } from '../world/terrain';
@@ -83,6 +84,7 @@ export class DirtBike implements IVehicle {
   private crashedTimer = 0;
   private crashRollDeg = 0;
   private dustTimer = 0;
+  private waterDepth = 0;
   private nearStand = false;
 
   private readonly standPos: Vec3;
@@ -102,6 +104,7 @@ export class DirtBike implements IVehicle {
     particles: ParticlePool,
     wheelBatcher: WheelBatcher,
     bikeStandPos: Vec3,
+    textures?: ProceduralTextureBank,
   ) {
     this.particles = particles;
     this.wheelBatcher = wheelBatcher;
@@ -115,9 +118,14 @@ export class DirtBike implements IVehicle {
     this.seatAnchor.setLocalPosition(0, 0.78, -0.18);
     this.bikePivot.addChild(this.seatAnchor);
 
-    // Paintable bike plastics material
+    // Paintable bike plastics material with panel seams & decals
     this.frameMat = new StandardMaterial();
-    const baseToon = materials.getToonMaterial({ color: this.config.colorHex });
+    const baseToon = materials.getToonMaterial({
+      color: this.config.colorHex,
+      diffuseMap: textures?.vehicleAtlas,
+      gloss: 0.3,
+      keyTag: textures ? 'bike-atlas-base' : 'bike-base',
+    });
     this.frameMat.copy(baseToon);
     this.frameMat.diffuse = hexColor(this.config.colorHex);
     this.frameMat.update();
@@ -126,14 +134,17 @@ export class DirtBike implements IVehicle {
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.2, 0.56), radius: 0.08 }),
         transform: trsMatrix(0, 0.88, 0.12),
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.14, 0.06, 0.34), radius: 0.03 }),
         transform: trsMatrix(0, 0.86, 0.82, -16, 0, 0),
+        atlasTile: [1, 1, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.15, 0.06, 0.38), radius: 0.03 }),
         transform: trsMatrix(0, 0.96, -0.68, 16, 0, 0),
+        atlasTile: [1, 1, 2, 2],
       },
     ];
     const frameEntity = new Entity('DirtBikeFairing');
@@ -144,37 +155,49 @@ export class DirtBike implements IVehicle {
     });
     this.bikePivot.addChild(frameEntity);
 
-    const vertexMat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+    const vertexMat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      gloss: 0.25,
+      keyTag: textures ? 'veh-atlas-metal' : 'notex',
+    });
     const trimParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.19, 0.22, 0.32), radius: 0.06 }),
         transform: trsMatrix(0, 0.58, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.17, 0.09, 0.42), radius: 0.04 }),
         transform: trsMatrix(0, 1.02, -0.18),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.05, height: 0.9, capSegments: 8 }),
         transform: trsMatrix(-0.12, 0.82, 0.68, -22, 0, 0),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.05, height: 0.9, capSegments: 8 }),
         transform: trsMatrix(0.12, 0.82, 0.68, -22, 0, 0),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.045, height: 0.72, capSegments: 8 }),
         transform: trsMatrix(0, 1.24, 0.52, 0, 0, 90),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.055, height: 0.72, capSegments: 8 }),
         transform: trsMatrix(0.18, 0.66, -0.58, 76, 0, 0),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 1, 2, 2],
       },
     ];
     const trimEntity = new Entity('DirtBikeHardware');
@@ -184,6 +207,29 @@ export class DirtBike implements IVehicle {
       receiveShadows: true,
     });
     this.bikePivot.addChild(trimEntity);
+
+    // Glowing front headlight lens
+    const lampEntity = new Entity('DirtBikeLamp');
+    lampEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(
+            device,
+            [
+              {
+                geometry: new CylinderGeometry({ radius: 0.1, height: 0.06, capSegments: 10 }),
+                transform: trsMatrix(0, 1.12, 0.68, 90, 0, 0),
+              },
+            ],
+            false,
+          ),
+          materials.getGlowingLightMaterial('#FFF4BA', 1.4),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.bikePivot.addChild(lampEntity);
 
     this.wheelSlots = [
       this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
@@ -218,6 +264,27 @@ export class DirtBike implements IVehicle {
 
   isNearBikeStand(): boolean {
     return this.nearStand;
+  }
+
+  setWaterDepth(depth: number): void {
+    this.waterDepth = clamp(depth, 0, 1);
+  }
+
+  getAudioState(): {
+    toneScale: number;
+    loadStrain: number;
+    signedSpeed: number;
+    throttle: number;
+  } {
+    const toneScale =
+      this.config.id === 'motocross' ? 1.15 : this.config.id === 'trail' ? 0.88 : 1.0;
+    const climbStrain = this.pitchDeg < -6 ? clamp(Math.abs(this.pitchDeg) / 28, 0, 1) : 0;
+    return {
+      toneScale,
+      loadStrain: clamp(climbStrain * 0.75 + this.waterDepth * 0.6, 0, 1),
+      signedSpeed: this.speed,
+      throttle: this.lastThrottle,
+    };
   }
 
   getBoardingMountInfo(terrain: TerrainField): BoardingMountInfo {
@@ -330,7 +397,8 @@ export class DirtBike implements IVehicle {
     this.steerVisualDeg += (-steer * 26 - this.steerVisualDeg) * (1 - Math.exp(-14 * dt));
 
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
-    const sandGrip = clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0);
+    const waterSlow = 1 - this.waterDepth * 0.35;
+    const sandGrip = clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0) * waterSlow;
 
     if (this.grounded) {
       const pitchRad = (this.pitchDeg * Math.PI) / 180;

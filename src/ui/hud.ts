@@ -1,4 +1,5 @@
 import type { TouchControlsDom } from '../input/inputManager';
+import type { AudioBus, AudioVolumeSettings } from '../core/audio';
 import type { VehicleId } from '../vehicles/types';
 import {
   MISSION_1_TARGET_M3,
@@ -14,6 +15,7 @@ export interface HudCallbacks {
   onCycleBike: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
+  onVolumeChange: (bus: AudioBus, value: number) => void;
   onConfirmResetTerrain: () => void;
   onConfirmNewGame: () => void;
 }
@@ -37,6 +39,7 @@ export interface HudViewState {
   bikeName: string;
   quality: QualityPreset;
   muted: boolean;
+  volumes: AudioVolumeSettings;
 }
 
 /**
@@ -53,6 +56,12 @@ export class HudController {
   private readonly tbtnAction: HTMLButtonElement;
   private readonly btnQuality: HTMLButtonElement;
   private readonly btnMute: HTMLButtonElement;
+  private readonly btnMixer: HTMLButtonElement;
+  private readonly mixerPanel: HTMLElement;
+  private readonly sliderMaster: HTMLInputElement;
+  private readonly sliderEngine: HTMLInputElement;
+  private readonly sliderSfx: HTMLInputElement;
+  private readonly sliderAmbience: HTMLInputElement;
   private readonly btnTouch: HTMLButtonElement;
   private readonly touchLayer: HTMLElement;
 
@@ -109,10 +118,17 @@ export class HudController {
               <span id="hud-dc-breakdown">(M:0+S:0/80)</span>
             </div>
             <button type="button" class="hud-btn" id="btn-quality">High</button>
-            <button type="button" class="hud-btn" id="btn-mute">Sound: Off</button>
+            <button type="button" class="hud-btn" id="btn-mute">Sound</button>
+            <button type="button" class="hud-btn" id="btn-mixer" title="Volume sliders">Mix</button>
             <button type="button" class="hud-btn ${touchDefault ? 'active' : ''}" id="btn-touch-toggle">Touch</button>
             <button type="button" class="hud-btn warn" id="btn-reset-terrain">Reset Terrain</button>
             <button type="button" class="hud-btn warn" id="btn-new-game">New Game</button>
+          </div>
+          <div class="hud-mixer" id="hud-mixer" style="display:none" aria-label="Volume sliders">
+            <label>Master <input type="range" id="vol-master" min="0" max="100" value="78" /></label>
+            <label>Engine <input type="range" id="vol-engine" min="0" max="100" value="72" /></label>
+            <label>SFX <input type="range" id="vol-sfx" min="0" max="100" value="85" /></label>
+            <label>Ambience <input type="range" id="vol-ambience" min="0" max="100" value="62" /></label>
           </div>
         </div>
       </div>
@@ -168,12 +184,32 @@ export class HudController {
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
     this.btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
+    this.btnMixer = document.getElementById('btn-mixer') as HTMLButtonElement;
+    this.mixerPanel = document.getElementById('hud-mixer')!;
+    this.sliderMaster = document.getElementById('vol-master') as HTMLInputElement;
+    this.sliderEngine = document.getElementById('vol-engine') as HTMLInputElement;
+    this.sliderSfx = document.getElementById('vol-sfx') as HTMLInputElement;
+    this.sliderAmbience = document.getElementById('vol-ambience') as HTMLInputElement;
     this.btnTouch = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
     this.touchLayer = document.getElementById('touch-layer')!;
 
     this.btnBike.addEventListener('click', callbacks.onCycleBike);
     this.btnQuality.addEventListener('click', callbacks.onToggleQuality);
     this.btnMute.addEventListener('click', callbacks.onToggleMute);
+    this.btnMixer.addEventListener('click', () => {
+      const open = this.mixerPanel.style.display !== 'none';
+      this.mixerPanel.style.display = open ? 'none' : 'flex';
+      this.btnMixer.classList.toggle('active', !open);
+    });
+    const wireSlider = (el: HTMLInputElement, bus: AudioBus) => {
+      el.addEventListener('input', () => {
+        callbacks.onVolumeChange(bus, Number(el.value) / 100);
+      });
+    };
+    wireSlider(this.sliderMaster, 'master');
+    wireSlider(this.sliderEngine, 'engine');
+    wireSlider(this.sliderSfx, 'sfx');
+    wireSlider(this.sliderAmbience, 'ambience');
     this.btnTouch.addEventListener('click', () => {
       this.touchVisible = !this.touchVisible;
       this.touchLayer.classList.toggle('visible', this.touchVisible);
@@ -283,10 +319,14 @@ export class HudController {
     this.speedValEl.textContent = String(Math.round(state.speedKmh));
     this.hintEl.textContent = state.hint;
 
-    this.btnQuality.textContent = state.quality === 'eco' ? 'Eco' : 'High';
+    this.btnQuality.textContent = state.quality === 'eco' ? 'Low' : 'High';
     this.btnQuality.classList.toggle('active', state.quality === 'eco');
     this.btnMute.textContent = state.muted ? 'Muted' : 'Sound';
     this.btnMute.classList.toggle('active', !state.muted);
+    this.sliderMaster.value = String(Math.round(state.volumes.master * 100));
+    this.sliderEngine.value = String(Math.round(state.volumes.engine * 100));
+    this.sliderSfx.value = String(Math.round(state.volumes.sfx * 100));
+    this.sliderAmbience.value = String(Math.round(state.volumes.ambience * 100));
 
     this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';

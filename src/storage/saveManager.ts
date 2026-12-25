@@ -1,4 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
+import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { MissionProgressSnapshot } from '../world/missions';
 import type { CellResolution } from '../world/terrain';
@@ -26,6 +27,7 @@ export interface SaveStateV1 {
   settings: {
     quality: QualityPreset;
     muted: boolean;
+    volumes?: AudioVolumeSettings;
   };
 }
 
@@ -108,7 +110,16 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
       : {};
 
   const quality: QualityPreset = settingsRaw.quality === 'eco' ? 'eco' : 'high';
-  const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : true;
+  const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : false;
+  const volRaw = settingsRaw.volumes as Record<string, unknown> | undefined;
+  const clampVol = (n: unknown, def: number): number =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : def;
+  const volumes: AudioVolumeSettings = {
+    master: clampVol(volRaw?.master, 0.78),
+    engine: clampVol(volRaw?.engine, 0.72),
+    sfx: clampVol(volRaw?.sfx, 0.85),
+    ambience: clampVol(volRaw?.ambience, 0.62),
+  };
 
   return {
     schemaVersion: 1,
@@ -126,6 +137,7 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     settings: {
       quality,
       muted,
+      volumes,
     },
   };
 }

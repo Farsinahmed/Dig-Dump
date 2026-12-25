@@ -188,6 +188,33 @@ body {
   color: #6ef79a;
 }
 
+.hud-mixer {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--hud-panel);
+  border: 2px solid var(--hud-border);
+  backdrop-filter: blur(6px);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.hud-mixer label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hud-mixer input[type='range'] {
+  inline-size: 108px;
+  accent-color: #19c8c8;
+}
+
 .hud-status-toast {
   align-self: center;
   padding: 6px 14px;

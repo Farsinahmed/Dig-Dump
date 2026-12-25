@@ -14,6 +14,7 @@ import {
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 
 interface WheelSlot {
   visible: boolean;
@@ -46,7 +47,11 @@ export class WheelBatcher {
   private readonly scratchQuat = new Quat();
   private readonly scratchScale = new Vec3();
 
-  constructor(device: GraphicsDevice, materials: ToonMaterialFactory) {
+  constructor(
+    device: GraphicsDevice,
+    materials: ToonMaterialFactory,
+    textures?: ProceduralTextureBank,
+  ) {
     this.entity = new Entity('InstancedVehicleWheels');
 
     // Unit wheel (radius = 1.0, width = 1.0, axle along local X axis)
@@ -55,15 +60,23 @@ export class WheelBatcher {
         geometry: new CylinderGeometry({ radius: 1.0, height: 1.0, capSegments: 16 }),
         transform: trsMatrix(0, 0, 0, 0, 0, 90),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
+        uvScale: 2,
       },
       {
         geometry: new CylinderGeometry({ radius: 0.46, height: 1.06, capSegments: 12 }),
         transform: trsMatrix(0, 0, 0, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
     ];
     const mesh = mergeGeometries(device, parts, true);
-    const mat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+    const mat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      keyTag: textures ? 'veh-atlas' : 'notex',
+    });
 
     const format = VertexFormat.getDefaultInstancingFormat(device);
     this.vb = new VertexBuffer(device, format, MAX_WHEELS, {

@@ -123,6 +123,7 @@ interface TerrainChunk {
   entity: Entity | null;
   positions: Float32Array;
   normals: Float32Array;
+  uvs: Float32Array;
   colors: Uint8Array;
   indices: Uint16Array;
   dirty: boolean;
@@ -924,6 +925,7 @@ export class TerrainField {
         const startIz = cz * this.chunkCells;
         const positions = new Float32Array(vertCount * 3);
         const normals = new Float32Array(vertCount * 3);
+        const uvs = new Float32Array(vertCount * 2);
         const colors = new Uint8Array(vertCount * 4);
         const indices = new Uint16Array(triCount * 3);
 
@@ -956,6 +958,7 @@ export class TerrainField {
           entity: null,
           positions,
           normals,
+          uvs,
           colors,
           indices,
           dirty: true,
@@ -963,6 +966,7 @@ export class TerrainField {
         this.fillChunkBuffers(chunk, true);
         mesh.setPositions(positions);
         mesh.setNormals(normals);
+        mesh.setUvs(0, uvs);
         mesh.setColors32(colors);
         mesh.setIndices(indices);
         mesh.update(PRIMITIVE_TRIANGLES);
@@ -1097,12 +1101,17 @@ export class TerrainField {
         const nz = this.masterNormals[n3 + 2];
 
         const lIdx = lz * chunkVerts + lx;
+        const l2 = lIdx * 2;
         const l3 = lIdx * 3;
         const l4 = lIdx * 4;
 
         chunk.positions[l3] = wx;
         chunk.positions[l3 + 1] = h;
         chunk.positions[l3 + 2] = wz;
+
+        // World-continuous UVs avoid chunk boundary seams and break ground tiling
+        chunk.uvs[l2] = (wx + this.halfSize) / 14;
+        chunk.uvs[l2 + 1] = (wz + this.halfSize) / 14;
 
         chunk.normals[l3] = nx;
         chunk.normals[l3 + 1] = ny;

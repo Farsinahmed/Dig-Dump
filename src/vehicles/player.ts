@@ -66,6 +66,8 @@ export class WorkerPlayer implements IVehicle {
   private grounded = true;
   private coyoteTimer = 0;
   private walkPhase = 0;
+  private lastStepBucket = 0;
+  private stepTriggered = false;
   private speedKmh = 0;
   private lastMoveX = 0;
   private lastMoveZ = 0;
@@ -205,6 +207,12 @@ export class WorkerPlayer implements IVehicle {
 
   isSeated(): boolean {
     return this.seated;
+  }
+
+  consumeStepAudioEvent(): boolean {
+    const fired = this.stepTriggered;
+    this.stepTriggered = false;
+    return fired;
   }
 
   setSeated(seated: boolean, pose: WorkerVisualPose = seated ? 'cab' : 'standing'): void {
@@ -481,8 +489,14 @@ export class WorkerPlayer implements IVehicle {
     this.speedKmh = horizSpeed * 3.6;
     if (this.grounded && horizSpeed > 0.3) {
       this.walkPhase += horizSpeed * dt * 2.1;
+      const bucket = Math.floor(this.walkPhase / Math.PI);
+      if (bucket !== this.lastStepBucket) {
+        this.lastStepBucket = bucket;
+        this.stepTriggered = true;
+      }
     } else {
       this.walkPhase = 0;
+      this.lastStepBucket = 0;
     }
   }
 

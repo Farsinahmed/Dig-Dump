@@ -1,11 +1,15 @@
 import {
   BLEND_NONE,
+  BLEND_NORMAL,
   Color,
   CULLFACE_FRONT,
+  DETAILMODE_MUL,
   SEMANTIC_POSITION,
   SHADERLANGUAGE_GLSL,
   ShaderMaterial,
   StandardMaterial,
+  Texture,
+  Vec2,
   Vec3,
 } from 'playcanvas';
 import { PALETTE, hexColor } from './palette';
@@ -17,6 +21,16 @@ export interface ToonMaterialOptions {
   useFog?: boolean;
   emissive?: string;
   emissiveIntensity?: number;
+  diffuseMap?: Texture;
+  diffuseDetailMap?: Texture;
+  tiling?: readonly [number, number];
+  detailTiling?: readonly [number, number];
+  detailOffset?: readonly [number, number];
+  gloss?: number;
+  metalness?: number;
+  opacity?: number;
+  depthWrite?: boolean;
+  keyTag?: string;
 }
 
 const TOON_DIFFUSE_CHUNK = /* glsl */ `
@@ -29,14 +43,12 @@ float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
 `;
 
 /**
- * Creates and caches shared 3-step toon-shaded PlayCanvas v2 materials.
+ * Creates and caches shared 3-step toon-shaded PlayCanvas v2 materials,
+ * textured surface presets, reflective glass, glowing lamps, and chrome pistons.
  */
 export class ToonMaterialFactory {
   private readonly cache = new Map<string, StandardMaterial>();
 
-  /**
-   * Returns a cached matte toon `StandardMaterial` matching the supplied options.
-   */
   getToonMaterial(options: ToonMaterialOptions = {}): StandardMaterial {
     const colorHex = options.color ?? '#FFFFFF';
     const flatShading = options.flatShading ?? false;
@@ -44,8 +56,17 @@ export class ToonMaterialFactory {
     const useFog = options.useFog ?? true;
     const emissiveHex = options.emissive ?? '#000000';
     const emissiveIntensity = options.emissiveIntensity ?? 0;
+    const gloss = options.gloss ?? 0.06;
+    const metalness = options.metalness ?? 0;
+    const opacity = options.opacity ?? 1;
+    const depthWrite = options.depthWrite ?? opacity >= 0.99;
+    const tilingKey = options.tiling ? options.tiling.join(',') : '1,1';
+    const dTilingKey = options.detailTiling ? options.detailTiling.join(',') : '1,1';
+    const tag =
+      options.keyTag ??
+      `${options.diffuseMap ? 'tex' : 'notex'}|${options.diffuseDetailMap ? 'det' : 'nodet'}`;
 
-    const key = `${colorHex}|${flatShading}|${vertexColors}|${useFog}|${emissiveHex}|${emissiveIntensity}`;
+    const key = `${colorHex}|${flatShading}|${vertexColors}|${useFog}|${emissiveHex}|${emissiveIntensity}|${gloss}|${metalness}|${opacity}|${depthWrite}|${tilingKey}|${dTilingKey}|${tag}`;
     const existing = this.cache.get(key);
     if (existing) {
       return existing;
@@ -53,13 +74,47 @@ export class ToonMaterialFactory {
 
     const material = new StandardMaterial();
     material.diffuse = hexColor(colorHex);
-    material.specular = new Color(0, 0, 0);
-    material.useMetalness = false;
-    material.gloss = 0.05;
+    if (metalness > 0) {
+      material.useMetalness = true;
+      material.metalness = metalness;
+      material.gloss = gloss;
+    } else if (opacity < 0.99) {
+      material.useMetalness = false;
+      material.specular = new Color(0.85, 0.95, 1.0);
+      material.gloss = gloss;
+    } else {
+      material.useMetalness = false;
+      material.specular = new Color(gloss > 0.25 ? 0.18 : 0, gloss > 0.25 ? 0.18 : 0, gloss > 0.25 ? 0.18 : 0);
+      material.gloss = gloss;
+    }
+
     material.useFog = useFog;
     material.flatShading = flatShading;
     material.diffuseVertexColor = vertexColors;
     material.vertexColorGamma = vertexColors;
+
+    if (opacity < 0.99) {
+      material.blendType = BLEND_NORMAL;
+      material.opacity = opacity;
+      material.depthWrite = depthWrite;
+    }
+
+    if (options.diffuseMap) {
+      material.diffuseMap = options.diffuseMap;
+      if (options.tiling) {
+        material.diffuseMapTiling = new Vec2(options.tiling[0], options.tiling[1]);
+      }
+    }
+    if (options.diffuseDetailMap) {
+      material.diffuseDetailMap = options.diffuseDetailMap;
+      material.diffuseDetailMode = DETAILMODE_MUL;
+      if (options.detailTiling) {
+        material.diffuseDetailMapTiling = new Vec2(options.detailTiling[0], options.detailTiling[1]);
+      }
+      if (options.detailOffset) {
+        material.diffuseDetailMapOffset = new Vec2(options.detailOffset[0], options.detailOffset[1]);
+      }
+    }
 
     if (emissiveIntensity > 0) {
       material.emissive = hexColor(emissiveHex);
@@ -73,6 +128,34 @@ export class ToonMaterialFactory {
 
     this.cache.set(key, material);
     return material;
+  }
+
+  getReflectiveGlassMaterial(): StandardMaterial {
+    return this.getToonMaterial({
+      color: '#7CCBF0',
+      gloss: 0.92,
+      opacity: 0.42,
+      depthWrite: false,
+      keyTag: 'reflective-glass',
+    });
+  }
+
+  getChromePistonMaterial(): StandardMaterial {
+    return this.getToonMaterial({
+      color: '#D5DCE2',
+      metalness: 0.82,
+      gloss: 0.78,
+      keyTag: 'chrome-piston',
+    });
+  }
+
+  getGlowingLightMaterial(colorHex = '#FFF5C8', intensity = 1.4): StandardMaterial {
+    return this.getToonMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: intensity,
+      keyTag: `glow-${colorHex}`,
+    });
   }
 
   /**

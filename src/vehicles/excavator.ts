@@ -9,6 +9,7 @@ import {
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
 import type { TerrainField, ProtectedFootprint } from '../world/terrain';
@@ -112,6 +113,10 @@ export class Excavator implements IVehicle {
   private speedKmh = 0;
   private lastThrottle = 0;
   private lastSteer = 0;
+  private waterDepth = 0;
+  private hydAudioRate = 0;
+  private scrapeActive = false;
+  private pourActive = false;
 
   private bucketM3 = 0;
   private isActive = false;
@@ -144,50 +149,66 @@ export class Excavator implements IVehicle {
     materials: ToonMaterialFactory,
     terrain: TerrainField,
     particles: ParticlePool,
+    textures?: ProceduralTextureBank,
   ) {
     this.particles = particles;
     this.entity = new Entity('ExcavatorRoot');
     this.chassisPivot = new Entity('ExcavatorChassis');
     this.entity.addChild(this.chassisPivot);
 
-    const vertexMat = materials.getToonMaterial({ color: '#FFFFFF', vertexColors: true });
+    const vertexMat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      gloss: 0.28,
+      keyTag: textures ? 'veh-atlas-metal' : 'notex',
+    });
 
-    // 1. Undercarriage & chunky dual tracks
+    // 1. Undercarriage & chunky dual tracks (treads + metal link texture tiles)
     const trackParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.45, 0.42, 1.85), radius: 0.18 }),
         transform: trsMatrix(-1.15, 0.42, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
+        uvScale: 3,
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.45, 0.42, 1.85), radius: 0.18 }),
         transform: trsMatrix(1.15, 0.42, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
+        uvScale: 3,
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.24, 1.25), radius: 0.08 }),
         transform: trsMatrix(0, 0.54, 0),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.24, height: 0.94, capSegments: 10 }),
         transform: trsMatrix(-1.15, 0.42, 1.3, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.24, height: 0.94, capSegments: 10 }),
         transform: trsMatrix(-1.15, 0.42, -1.3, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.24, height: 0.94, capSegments: 10 }),
         transform: trsMatrix(1.15, 0.42, 1.3, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.24, height: 0.94, capSegments: 10 }),
         transform: trsMatrix(1.15, 0.42, -1.3, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
     ];
     const tracksEntity = new Entity('ExcavatorTracks');
@@ -213,79 +234,88 @@ export class Excavator implements IVehicle {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.25, 0.34, 1.45), radius: 0.14 }),
         transform: trsMatrix(0, 0.34, -0.15),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
+        uvScale: 2,
       },
-      // White rear counterweight trim
+      // White rear counterweight with safety hazard decal stripe
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.22, 0.4, 0.48), radius: 0.12 }),
         transform: trsMatrix(0, 0.68, -1.18),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [1, 1, 2, 2],
       },
       // Operator seat base + backrest
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.28, 0.12, 0.28), radius: 0.04 }),
         transform: trsMatrix(-0.48, 0.7, 0.02),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.28, 0.34, 0.09), radius: 0.04 }),
         transform: trsMatrix(-0.48, 1.0, -0.22),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [1, 0, 2, 2],
       },
       // Control console + levers
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.16, 0.16), radius: 0.04 }),
         transform: trsMatrix(-0.48, 0.92, 0.46),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
-      // ROPS cab pillars (front/rear corners, leaving windows open to see operator)
+      // ROPS cab pillars
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.18, capSegments: 8 }),
         transform: trsMatrix(-0.98, 1.24, 0.66),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.18, capSegments: 8 }),
         transform: trsMatrix(0.02, 1.24, 0.66),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.18, capSegments: 8 }),
         transform: trsMatrix(-0.98, 1.24, -0.58),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.18, capSegments: 8 }),
         transform: trsMatrix(0.02, 1.24, -0.58),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
-      // Roof cap + safety beacon
+      // Roof cap
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.62, 0.09, 0.74), radius: 0.05 }),
         transform: trsMatrix(-0.48, 1.84, 0.04),
         colorHex: PALETTE.creamWhite,
-      },
-      {
-        geometry: new CylinderGeometry({ radius: 0.11, height: 0.2, capSegments: 10 }),
-        transform: trsMatrix(-0.48, 1.98, -0.2),
-        colorHex: PALETTE.sand,
+        atlasTile: [0, 0, 2, 2],
       },
       // Engine hood (right rear)
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.45, 0.24, 0.56), radius: 0.08 }),
         transform: trsMatrix(0.68, 0.76, -0.45),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [1, 1, 2, 2],
       },
       // Exhaust stack
       {
         geometry: new CylinderGeometry({ radius: 0.09, height: 0.85, capSegments: 8 }),
         transform: trsMatrix(0.75, 1.05, -0.95),
         colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
       // Boom mount bracket (front right)
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.34, 0.42), radius: 0.08 }),
         transform: trsMatrix(0.45, 0.76, 0.78),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
       },
     ];
     const cabMeshEntity = new Entity('ExcavatorCabBody');
@@ -295,6 +325,58 @@ export class Excavator implements IVehicle {
       receiveShadows: true,
     });
     this.cabPivot.addChild(cabMeshEntity);
+
+    // Reflective glass windshield visor + mirror glass (keeps seated driver clearly visible)
+    const glassParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.42, 0.16, 0.03), radius: 0.01 }),
+        transform: trsMatrix(-0.48, 1.62, 0.68),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.05, 0.11, 0.02), radius: 0.01 }),
+        transform: trsMatrix(-1.08, 1.46, 0.66),
+      },
+    ];
+    const cabGlassEntity = new Entity('ExcavatorCabGlass');
+    cabGlassEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(device, glassParts, false),
+          materials.getReflectiveGlassMaterial(),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.cabPivot.addChild(cabGlassEntity);
+
+    // Glowing work headlights + amber safety beacon
+    const lightParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
+        transform: trsMatrix(-0.78, 1.78, 0.76),
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
+        transform: trsMatrix(-0.18, 1.78, 0.76),
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.11, height: 0.2, capSegments: 10 }),
+        transform: trsMatrix(-0.48, 1.98, -0.2),
+      },
+    ];
+    const cabLightsEntity = new Entity('ExcavatorLights');
+    cabLightsEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(device, lightParts, false),
+          materials.getGlowingLightMaterial('#FFD870', 1.4),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    this.cabPivot.addChild(cabLightsEntity);
 
     // 3. Boom Pivot
     this.boomPivot = new Entity('ExcavatorBoomPivot');
@@ -306,11 +388,20 @@ export class Excavator implements IVehicle {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.24, BOOM_LEN * 0.52), radius: 0.08 }),
         transform: trsMatrix(0, 0, BOOM_LEN * 0.5),
         colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new CylinderGeometry({ radius: 0.16, height: 0.54, capSegments: 10 }),
         transform: trsMatrix(0, 0, 0, 0, 0, 90),
         colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Hydraulic piston sleeve + rod on boom spine
+      {
+        geometry: new CylinderGeometry({ radius: 0.08, height: 1.85, capSegments: 8 }),
+        transform: trsMatrix(0, 0.26, BOOM_LEN * 0.44, 90, 0, 0),
+        colorHex: PALETTE.tyreRubber,
+        atlasTile: [0, 1, 2, 2],
       },
     ];
     const boomMeshEntity = new Entity('ExcavatorBoom');
@@ -320,6 +411,25 @@ export class Excavator implements IVehicle {
       receiveShadows: true,
     });
     this.boomPivot.addChild(boomMeshEntity);
+
+    // Chrome piston rod highlight on boom
+    const pistonMesh = mergeGeometries(
+      device,
+      [
+        {
+          geometry: new CylinderGeometry({ radius: 0.048, height: 1.4, capSegments: 8 }),
+          transform: trsMatrix(0, 0.26, BOOM_LEN * 0.72, 90, 0, 0),
+        },
+      ],
+      false,
+    );
+    const pistonEntity = new Entity('ExcavatorBoomPistonRod');
+    pistonEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(pistonMesh, materials.getChromePistonMaterial())],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    this.boomPivot.addChild(pistonEntity);
 
     // 4. Stick Pivot at end of Boom
     this.stickPivot = new Entity('ExcavatorStickPivot');
@@ -397,6 +507,35 @@ export class Excavator implements IVehicle {
 
   setTransferHost(host: ExcavatorTransferHost): void {
     this.transferHost = host;
+  }
+
+  setWaterDepth(depth: number): void {
+    this.waterDepth = clamp(depth, 0, 1);
+  }
+
+  getAudioState(): {
+    hydRate: number;
+    scraping: boolean;
+    pouring: boolean;
+    loadStrain: number;
+    signedSpeed: number;
+    throttle: number;
+  } {
+    const bucketFrac = this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3;
+    const slopeStrain = clamp(Math.abs(this.pitchDeg) / 28, 0, 1);
+    const hyd = clamp(
+      this.hydAudioRate + (this.cabSlewSpeedDegSec > 4 ? 0.35 : 0),
+      0,
+      1,
+    );
+    return {
+      hydRate: hyd,
+      scraping: this.scrapeActive,
+      pouring: this.pourActive,
+      loadStrain: clamp(slopeStrain * 0.5 + bucketFrac * 0.35 + this.waterDepth * 0.5, 0, 1),
+      signedSpeed: this.speed,
+      throttle: this.lastThrottle,
+    };
   }
 
   getBucketM3(): number {
@@ -577,9 +716,11 @@ export class Excavator implements IVehicle {
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
 
-    // Heavy tracked inertia & grippy steep climb
+    // Heavy tracked inertia & grippy steep climb (scaled lightly by water depth)
     const pitchSlopeFactor = clamp(1 - Math.abs(this.pitchDeg) / 72, 0.55, 1.0);
-    const targetSpeed = Math.abs(throttle) > 0.04 ? throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor : 0;
+    const waterSlow = 1 - this.waterDepth * 0.38;
+    const targetSpeed =
+      Math.abs(throttle) > 0.04 ? throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow : 0;
     this.speed = moveToward(this.speed, targetSpeed, (Math.abs(targetSpeed) > 0.05 ? 14 : 18) * dt);
 
     if (Math.abs(this.speed) > 0.02) {
@@ -654,6 +795,8 @@ export class Excavator implements IVehicle {
 
     this.cycleActionHeld = input.actionHeld;
     this.cycleStatusMsg = null;
+    this.scrapeActive = false;
+    this.pourActive = false;
 
     const cabWorldYaw = ((this.yawDeg + this.cabLocalYawDeg) * Math.PI) / 180;
     const defaultDist = this.hasCursorTarget
@@ -734,6 +877,7 @@ export class Excavator implements IVehicle {
         );
         if (dug > 0) {
           this.bucketM3 += dug;
+          this.scrapeActive = true;
           this.transferHost?.onDirtMoved(dug);
           this.emitActionParticles(
             this.cycleTargetWorld.x,
@@ -800,6 +944,7 @@ export class Excavator implements IVehicle {
         );
         if (loaded > 0) {
           this.bucketM3 = Math.max(0, this.bucketM3 - loaded);
+          this.pourActive = true;
           this.emitActionParticles(this.cycleTargetWorld.x, this.cycleTargetWorld.y + 1.3, this.cycleTargetWorld.z, dt, true);
         }
         if (this.bucketM3 <= 0.01 || this.cycleTimer >= 1.1) {
@@ -818,6 +963,7 @@ export class Excavator implements IVehicle {
         );
         if (added > 0) {
           this.bucketM3 = Math.max(0, this.bucketM3 - added);
+          this.pourActive = true;
           this.transferHost?.onDirtMoved(added);
           this.emitActionParticles(
             this.cycleTargetWorld.x,
@@ -1036,9 +1182,15 @@ export class Excavator implements IVehicle {
     const targetStickPitch = clamp(((Math.PI - elbowInternal) * 180) / Math.PI, 18, 142);
     const clampedBucket = clamp(desiredBucketCurl, -88, 58);
 
+    const prevBoom = this.boomPitchDeg;
+    const prevStick = this.stickPitchDeg;
     this.boomPitchDeg = moveToward(this.boomPitchDeg, targetBoomPitch, BOOM_RATE_DEG_PER_SEC * dt);
     this.stickPitchDeg = moveToward(this.stickPitchDeg, targetStickPitch, STICK_RATE_DEG_PER_SEC * dt);
     this.bucketCurlDeg = moveToward(this.bucketCurlDeg, clampedBucket, BUCKET_RATE_DEG_PER_SEC * dt);
+    const armRate =
+      (Math.abs(this.boomPitchDeg - prevBoom) + Math.abs(this.stickPitchDeg - prevStick)) /
+      Math.max(dt * 95, 1e-3);
+    this.hydAudioRate = clamp(armRate, 0, 1);
   }
 
   private syncTransforms(): void {
