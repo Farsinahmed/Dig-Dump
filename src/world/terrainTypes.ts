@@ -44,6 +44,16 @@ export interface ModifiedTerrainChunkRecord {
   loose: Float32Array;
 }
 
+export interface WaterSample {
+  depth: number;
+  flowX: number;
+  flowZ: number;
+  flowSpeed: number;
+  surfaceY: number;
+  distToRiver: number;
+  tNorm: number;
+}
+
 /**
  * Shared terrain interface implemented by both `TerrainField` and the streamed `ForestTerrain`.
  */
@@ -55,6 +65,7 @@ export interface TerrainSurface {
   sampleNormal(worldX: number, worldZ: number, out?: Vec3): Vec3;
   sampleLooseDepth(worldX: number, worldZ: number): number;
   sampleWaterDepth?(worldX: number, worldZ: number): number;
+  sampleWaterState?(worldX: number, worldZ: number): WaterSample;
   raycast(origin: Vec3, direction: Vec3, maxDist?: number, outHit?: RaycastHit): RaycastHit;
   digBrush(
     worldX: number,
@@ -70,6 +81,14 @@ export interface TerrainSurface {
     volumeM3: number,
     protectedFootprints?: readonly ProtectedFootprint[],
   ): number;
+  scrapeLooseBrush?(
+    worldX: number,
+    worldZ: number,
+    radius: number,
+    maxVolumeM3: number,
+    protectedFootprints?: readonly ProtectedFootprint[],
+  ): number;
+  findNearestDryBank?(worldX: number, worldZ: number, out?: Vec3): Vec3;
   reset(): void;
   getStats(): TerrainStats;
 }

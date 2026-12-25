@@ -2,13 +2,14 @@ import type { TouchControlsDom } from '../input/inputManager';
 import type { AudioBus, AudioVolumeSettings } from '../core/audio';
 import type { VehicleId } from '../vehicles/types';
 import { BUILD_VERSION } from '../version';
-import { FOREST_BRIDGE, getRiverCenterX } from '../world/forestTerrain';
+import { FOREST_BRIDGE, LAKE_CENTER, WATERFALL_POS, getRiverPathPoints } from '../world/forestTerrain';
 
 export type QualityPreset = 'high' | 'eco';
 
 export interface HudCallbacks {
   onSelectVehicle: (id: VehicleId) => void;
   onCycleBike: () => void;
+  onToggleParkingBrake: () => void;
   onReturnToBase: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
@@ -38,6 +39,9 @@ export interface HudViewState {
   hint: string;
   showActionBtn: boolean;
   actionBtnLabel: string;
+  showBrakeBtn: boolean;
+  parkingBrakeOn: boolean;
+  showLoaderArmBtns: boolean;
   showBikeTypeBtn: boolean;
   bikeName: string;
   quality: QualityPreset;
@@ -56,7 +60,11 @@ export class HudController {
 
   private readonly vehButtons: HTMLButtonElement[];
   private readonly btnBike: HTMLButtonElement;
+  private readonly btnBrake: HTMLButtonElement;
   private readonly tbtnBike: HTMLButtonElement;
+  private readonly tbtnBrake: HTMLButtonElement;
+  private readonly tbtnArmUp: HTMLButtonElement;
+  private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
   private readonly btnQuality: HTMLButtonElement;
   private readonly btnMute: HTMLButtonElement;
@@ -101,7 +109,9 @@ export class HudController {
             <button type="button" class="hud-btn" data-veh="dumpTruck">2 Truck</button>
             <button type="button" class="hud-btn" data-veh="dirtBike">3 Bike</button>
             <button type="button" class="hud-btn active" data-veh="player">4 Foot</button>
+            <button type="button" class="hud-btn" data-veh="wheelLoader">5 Loader</button>
           </div>
+          <button type="button" class="hud-btn" id="btn-brake" style="display:none">Brake (B)</button>
           <button type="button" class="hud-btn" id="btn-bike-type" style="display:none">Q: Scrambler</button>
           <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
             <span id="hud-load-label">Load 0%</span>
@@ -156,6 +166,9 @@ export class HudController {
           </div>
           <div class="touch-actions">
             <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig/Dump</button>
+            <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
+            <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
+            <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
@@ -184,7 +197,11 @@ export class HudController {
     }
 
     this.btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
+    this.btnBrake = document.getElementById('btn-brake') as HTMLButtonElement;
     this.tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
+    this.tbtnBrake = document.getElementById('tbtn-brake') as HTMLButtonElement;
+    this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
+    this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
     this.btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
@@ -198,6 +215,7 @@ export class HudController {
     this.touchLayer = document.getElementById('touch-layer')!;
 
     this.btnBike.addEventListener('click', callbacks.onCycleBike);
+    this.btnBrake.addEventListener('click', callbacks.onToggleParkingBrake);
     document.getElementById('btn-return-base')!.addEventListener('click', callbacks.onReturnToBase);
     this.btnQuality.addEventListener('click', callbacks.onToggleQuality);
     this.btnMute.addEventListener('click', callbacks.onToggleMute);
@@ -266,6 +284,9 @@ export class HudController {
       btnSwitch: document.getElementById('tbtn-switch') as HTMLButtonElement,
       btnResetCamera: document.getElementById('tbtn-cam') as HTMLButtonElement,
       btnBikeVariant: this.tbtnBike,
+      btnBrake: this.tbtnBrake,
+      btnArmUp: this.tbtnArmUp,
+      btnArmDown: this.tbtnArmDown,
     };
 
     this.fpsEl = document.getElementById('hud-fps')!;
@@ -335,6 +356,13 @@ export class HudController {
     this.btnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.tbtnBike.style.display = state.showBikeTypeBtn ? 'inline-flex' : 'none';
     this.btnBike.textContent = `Q: ${state.bikeName}`;
+    this.btnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';
+    this.btnBrake.textContent = state.parkingBrakeOn ? 'Brake ON (B)' : 'Brake (B)';
+    this.btnBrake.classList.toggle('active', state.parkingBrakeOn);
+    this.tbtnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';
+    this.tbtnBrake.classList.toggle('active', state.parkingBrakeOn);
+    this.tbtnArmUp.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
+    this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
     this.tbtnAction.textContent = state.actionBtnLabel;
 
@@ -349,7 +377,11 @@ export class HudController {
       this.loadLabelEl.textContent = state.loadLabel;
       this.loadFillEl.style.width = `${Math.max(0, Math.min(100, state.loadPercent))}%`;
       this.loadFillEl.style.background =
-        state.activeId === 'dumpTruck' ? '#e8323c' : '#19c8c8';
+        state.activeId === 'dumpTruck'
+          ? '#e8323c'
+          : state.activeId === 'wheelLoader'
+            ? '#f2a91a'
+            : '#19c8c8';
     } else {
       this.loadWrapEl.style.display = 'none';
     }
@@ -363,35 +395,52 @@ export class HudController {
     const active = markers.find((m) => m.id === activeId) ?? markers[0];
     const cx = active ? active.x : 0;
     const cz = active ? active.z : 0;
-    const scale = size / 440; // Shows ±220m radar window centered on player
+    // Map world scale: overview covers ~1.6 km around center/active
+    const scale = size / 1450;
 
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle = '#2d5c2f';
     ctx.fillRect(0, 0, size, size);
 
-    // Draw river ribbon across minimap window
-    ctx.strokeStyle = '#4fc7e8';
-    ctx.lineWidth = 4;
+    // Terminal Lake & Waterfall plunge pool
+    const lakePx = half + (LAKE_CENTER.x - cx) * scale;
+    const lakePz = half + (LAKE_CENTER.z - cz) * scale;
+    ctx.fillStyle = '#1f8ea8';
     ctx.beginPath();
-    for (let py = 0; py <= size; py += 6) {
-      const wz = cz + (py - half) / scale;
-      const wx = getRiverCenterX(wz);
-      const px = half + (wx - cx) * scale;
-      if (py === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+    ctx.arc(lakePx, lakePz, Math.max(4, LAKE_CENTER.radius * scale), 0, Math.PI * 2);
+    ctx.fill();
+
+    // River spline from Waterfall down to Lake
+    const pts = getRiverPathPoints();
+    ctx.strokeStyle = '#4fc7e8';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i += 2) {
+      const px = half + (pts[i].x - cx) * scale;
+      const pz = half + (pts[i].z - cz) * scale;
+      if (i === 0) ctx.moveTo(px, pz);
+      else ctx.lineTo(px, pz);
     }
     ctx.stroke();
+
+    // Waterfall cliff glow beacon
+    const wfPx = half + (WATERFALL_POS.x - cx) * scale;
+    const wfPz = half + (WATERFALL_POS.z - cz) * scale;
+    ctx.fillStyle = '#dcf8ff';
+    ctx.beginPath();
+    ctx.arc(wfPx, wfPz, 4.2, 0, Math.PI * 2);
+    ctx.fill();
 
     // Base clearing & timber bridge markers
     const bx = half + (0 - cx) * scale;
     const bz = half + (0 - cz) * scale;
-    ctx.fillStyle = 'rgba(223, 150, 74, 0.75)';
+    ctx.fillStyle = 'rgba(223, 150, 74, 0.85)';
     ctx.beginPath();
-    ctx.arc(bx, bz, 6, 0, Math.PI * 2);
+    ctx.arc(bx, bz, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#d8a24a';
-    ctx.fillRect(half + (FOREST_BRIDGE.x - cx) * scale - 4, half + (FOREST_BRIDGE.z - cz) * scale - 2, 8, 4);
+    ctx.fillRect(half + (FOREST_BRIDGE.x - cx) * scale - 3, half + (FOREST_BRIDGE.z - cz) * scale - 2, 6, 4);
 
     // Vehicle markers
     for (const m of markers) {
@@ -402,9 +451,11 @@ export class HudController {
           ? '#19c8c8'
           : m.id === 'dumpTruck'
             ? '#e8323c'
-            : m.id === 'dirtBike'
-              ? '#b788ff'
-              : '#ffffff';
+            : m.id === 'wheelLoader'
+              ? '#f2a91a'
+              : m.id === 'dirtBike'
+                ? '#b788ff'
+                : '#ffffff';
       ctx.beginPath();
       ctx.arc(px, pz, m.id === activeId ? 3.8 : 2.5, 0, Math.PI * 2);
       ctx.fill();

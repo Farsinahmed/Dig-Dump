@@ -25,6 +25,7 @@ import { PALETTE, hexColor } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import type { ParticlePool } from '../core/particlePool';
 import type { CollisionWorld, StaticObstacle } from './collisionWorld';
 import {
   FOREST_BRIDGE,
@@ -33,9 +34,10 @@ import {
   FOREST_FORD_CENTER,
   FOREST_HALF_SIZE,
   FOREST_STREAM_RADIUS,
-  FOREST_WATER_LEVEL,
   ForestTerrain,
-  getRiverCenterX,
+  WATERFALL_POS,
+  getClosestRiverPoint,
+  getRiverPathPoints,
   sampleProceduralForest,
 } from './forestTerrain';
 
@@ -44,7 +46,9 @@ export interface ForestEnvironment {
   sunLightEntity: Entity;
   bridgeCenter: Vec3;
   fordCenter: Vec3;
-  update: (timeSec: number, playerX: number, playerZ: number) => void;
+  waterfallPos: Vec3;
+  update: (timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) => void;
+  setWaterLowQuality: (low: boolean) => void;
   getNearestRiverPoint: (x: number, z: number, out?: Vec3) => Vec3;
   destroy: () => void;
 }
@@ -81,7 +85,7 @@ function makeInstancedEntity(
     receiveShadows: true,
   });
   if (entity.render) {
-    entity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1350, 60, 1350));
+    entity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1350, 80, 1350));
   }
   return { entity, vb, mi, matrices };
 }
@@ -100,10 +104,10 @@ function uploadMatrixBatch(
 }
 
 /**
- * Builds the 2.4 km x 2.4 km open Forest World with streamed varied trees
- * (Pine, Oak, Birch), dense bushes, grass tufts, boulders, fallen logs,
- * winding river with flowing water surface and timber bridge.
- * Contains ZERO desert dunes, ZERO canyon walls, ZERO red flags, and ZERO race tracks.
+ * Builds the 2.4 km x 2.4 km open Forest World with:
+ * - Monotonic downhill winding River, Waterfall cliff + plunge pool + foam/mist, and Lake
+ * - Varied instanced Pine/Oak/Birch trees, bushes, grass, riverbank reeds, boulders & logs
+ * - Timber bridge at (76, 0) + shallow rocky ford crossing
  */
 export function buildForestEnvironment(
   device: GraphicsDevice,
@@ -118,8 +122,10 @@ export function buildForestEnvironment(
   textures?: ProceduralTextureBank,
 ): ForestEnvironment {
   const root = new Entity('ForestEnvironmentRoot');
+  let lowWaterMode = false;
+  let mistTimer = 0;
 
-  // 1. Warm sunny sky + lush green-preserving ambient & distance mist
+  // 1. Warm sunny sky + crisp green-preserving forest ambience & mist
   scene.ambientLight = new Color(0.46, 0.5, 0.42);
   scene.exposure = 1.02;
   scene.fog.type = FOG_LINEAR;
@@ -146,7 +152,7 @@ export function buildForestEnvironment(
 
   const sunDir = sunLightEntity.forward.clone().mulScalar(-1).normalize();
 
-  // 3. Sky Dome (#9ED6F7 -> pale blue horizon)
+  // 3. Sky Dome
   const skyEntity = new Entity('SkyDome');
   const skyMesh = Mesh.fromGeometry(
     device,
@@ -159,9 +165,8 @@ export function buildForestEnvironment(
   });
   root.addChild(skyEntity);
 
-  // 4. Timber & Steel River Bridge at (76, 0) + Solid Side Guardrail & Abutment Colliders
+  // 4. Timber & Steel River Bridge + Guardrails + Underwater Piers
   const bridgeParts: GeometryPart[] = [
-    // Main deck planks
     {
       geometry: new RoundedBoxGeometry({
         halfExtents: new Vec3(FOREST_BRIDGE.halfX, 0.22, FOREST_BRIDGE.halfZ),
@@ -172,7 +177,6 @@ export function buildForestEnvironment(
       atlasTile: [0, 0, 2, 2],
       uvScale: 4,
     },
-    // Support beams / rails along both sides
     {
       geometry: new RoundedBoxGeometry({
         halfExtents: new Vec3(FOREST_BRIDGE.halfX, 0.35, 0.22),
@@ -200,7 +204,6 @@ export function buildForestEnvironment(
       atlasTile: [0, 1, 2, 2],
     },
   ];
-  // Vertical railing posts + river piers
   for (const px of [-14, -7, 0, 7, 14]) {
     bridgeParts.push(
       {
@@ -249,7 +252,6 @@ export function buildForestEnvironment(
   });
   root.addChild(bridgeEntity);
 
-  // Bridge side guardrail OBBs + river pier cylinder colliders
   collision.addStaticObstacle({
     id: 'bridge-rail-north',
     kind: 'obb',
@@ -293,84 +295,212 @@ export function buildForestEnvironment(
     });
   }
 
-  // 5. Flowing River Water Ribbon (streamed vertically along playerZ ± 220m in 1 draw call)
-  const RIVER_SEGMENTS = 44;
-  const RIVER_HALF_SPAN_Z = 220;
-  const riverVertCount = (RIVER_SEGMENTS + 1) * 2;
-  const riverPos = new Float32Array(riverVertCount * 3);
-  const riverNorm = new Float32Array(riverVertCount * 3);
-  const riverUv = new Float32Array(riverVertCount * 2);
-  const riverIdx = new Uint16Array(RIVER_SEGMENTS * 6);
-  for (let i = 0; i < RIVER_SEGMENTS; i++) {
-    const a = i * 2;
-    const b = a + 1;
-    const c = a + 2;
-    const d = a + 3;
-    riverIdx[i * 6] = a;
-    riverIdx[i * 6 + 1] = c;
-    riverIdx[i * 6 + 2] = b;
-    riverIdx[i * 6 + 3] = b;
-    riverIdx[i * 6 + 4] = c;
-    riverIdx[i * 6 + 5] = d;
+  // 5. Monotonic Downhill River & Lake Mesh (depth-colored: clear pale shallows -> deep blue pools)
+  const pts = getRiverPathPoints();
+  const riverVerts = pts.length * 3; // Left bank, Center thalweg, Right bank
+  const riverPos = new Float32Array(riverVerts * 3);
+  const riverNorm = new Float32Array(riverVerts * 3);
+  const riverUv = new Float32Array(riverVerts * 2);
+  const riverColors = new Uint8Array(riverVerts * 4);
+  const riverIdx = new Uint16Array((pts.length - 1) * 12);
+
+  const shallowCol = new Color().fromString('#7CEBFF');
+  const midCol = new Color().fromString('#3BC4E2');
+  const deepCol = new Color().fromString('#19759E');
+  const rapidCol = new Color().fromString('#C7F7FF');
+
+  let distAccum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (i > 0) {
+      distAccum += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+    }
+    const rightX = -p.dirZ;
+    const rightZ = p.dirX;
+    const hw = p.halfWidth + 2.4;
+
+    const coords: Array<[number, number]> = [
+      [p.x - rightX * hw, p.z - rightZ * hw],
+      [p.x, p.z],
+      [p.x + rightX * hw, p.z + rightZ * hw],
+    ];
+    const centerColor =
+      p.flowSpeed > 3.2
+        ? rapidCol
+        : p.bedDepth > 2.2
+          ? deepCol
+          : p.bedDepth < 0.7
+            ? shallowCol
+            : midCol;
+
+    for (let s = 0; s < 3; s++) {
+      const vIdx = i * 3 + s;
+      riverPos[vIdx * 3] = coords[s][0];
+      riverPos[vIdx * 3 + 1] = p.surfaceY;
+      riverPos[vIdx * 3 + 2] = coords[s][1];
+      riverNorm[vIdx * 3 + 1] = 1;
+      riverUv[vIdx * 2] = s * 1.1;
+      riverUv[vIdx * 2 + 1] = distAccum / 14;
+
+      const c = s === 1 ? centerColor : shallowCol;
+      riverColors[vIdx * 4] = Math.round(c.r * 255);
+      riverColors[vIdx * 4 + 1] = Math.round(c.g * 255);
+      riverColors[vIdx * 4 + 2] = Math.round(c.b * 255);
+      riverColors[vIdx * 4 + 3] = s === 1 ? 225 : 165;
+    }
   }
+
+  let rIi = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a0 = i * 3;
+    const a1 = a0 + 1;
+    const a2 = a0 + 2;
+    const b0 = a0 + 3;
+    const b1 = a0 + 4;
+    const b2 = a0 + 5;
+    // Left half + right half quads
+    riverIdx[rIi++] = a0;
+    riverIdx[rIi++] = b0;
+    riverIdx[rIi++] = a1;
+    riverIdx[rIi++] = a1;
+    riverIdx[rIi++] = b0;
+    riverIdx[rIi++] = b1;
+
+    riverIdx[rIi++] = a1;
+    riverIdx[rIi++] = b1;
+    riverIdx[rIi++] = a2;
+    riverIdx[rIi++] = a2;
+    riverIdx[rIi++] = b1;
+    riverIdx[rIi++] = b2;
+  }
+
   const riverMesh = new Mesh(device);
-  const updateRiverMesh = (centerZ: number) => {
-    const snappedZ = Math.round(centerZ / 24) * 24;
-    const minZ = Math.max(-FOREST_HALF_SIZE, snappedZ - RIVER_HALF_SPAN_Z);
-    const maxZ = Math.min(FOREST_HALF_SIZE, snappedZ + RIVER_HALF_SPAN_Z);
-    for (let i = 0; i <= RIVER_SEGMENTS; i++) {
-      const t = i / RIVER_SEGMENTS;
-      const wz = minZ + (maxZ - minZ) * t;
-      const rx = getRiverCenterX(wz);
-      const halfW = 13.5;
+  riverMesh.setPositions(riverPos);
+  riverMesh.setNormals(riverNorm);
+  riverMesh.setUvs(0, riverUv);
+  riverMesh.setColors32(riverColors);
+  riverMesh.setIndices(riverIdx);
+  riverMesh.update(PRIMITIVE_TRIANGLES);
 
-      const vL = i * 2;
-      const vR = vL + 1;
-      riverPos[vL * 3] = rx - halfW;
-      riverPos[vL * 3 + 1] = FOREST_WATER_LEVEL;
-      riverPos[vL * 3 + 2] = wz;
-      riverPos[vR * 3] = rx + halfW;
-      riverPos[vR * 3 + 1] = FOREST_WATER_LEVEL;
-      riverPos[vR * 3 + 2] = wz;
-
-      riverNorm[vL * 3 + 1] = 1;
-      riverNorm[vR * 3 + 1] = 1;
-      riverUv[vL * 2] = 0;
-      riverUv[vL * 2 + 1] = wz / 12;
-      riverUv[vR * 2] = 2;
-      riverUv[vR * 2 + 1] = wz / 12;
-    }
-    riverMesh.setPositions(riverPos);
-    riverMesh.setNormals(riverNorm);
-    riverMesh.setUvs(0, riverUv);
-    riverMesh.setIndices(riverIdx);
-    riverMesh.update(PRIMITIVE_TRIANGLES, false);
-    if (riverEntity.render) {
-      riverEntity.render.customAabb = new BoundingBox(
-        new Vec3(getRiverCenterX(snappedZ), FOREST_WATER_LEVEL, snappedZ),
-        new Vec3(220, 8, RIVER_HALF_SPAN_Z + 20),
-      );
-    }
-  };
   const waterMat = materials.getToonMaterial({
-    color: '#4DCBE8',
+    color: '#FFFFFF',
+    vertexColors: true,
     diffuseMap: textures?.waterTex,
-    tiling: [1.5, 2.0],
-    gloss: 0.9,
-    opacity: 0.8,
+    tiling: [1.5, 2.2],
+    gloss: 0.92,
+    opacity: 0.84,
     depthWrite: false,
-    keyTag: textures ? 'forest-river-tex' : 'forest-river',
+    keyTag: textures ? 'forest-river-tex-v2' : 'forest-river-v2',
   });
-  const riverEntity = new Entity('ForestRiverWater');
+  const riverEntity = new Entity('ForestRiverAndLake');
   riverEntity.addComponent('render', {
     meshInstances: [new MeshInstance(riverMesh, waterMat)],
     castShadows: false,
     receiveShadows: true,
   });
-  updateRiverMesh(0);
+  if (riverEntity.render) {
+    riverEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
+  }
   root.addChild(riverEntity);
 
-  // 6. Varied Instanced Forest Vegetation, Rocks & Fallen Logs (streamed per 48m chunk)
+  // 6. Towering Waterfall Cliff Sheet & Plunge Foam Apron at (-860, -880) + Natural Rim Boulders
+  const wfDrop = WATERFALL_POS.topY - WATERFALL_POS.poolY;
+  const wfSheetMesh = mergeGeometries(
+    device,
+    [
+      // Main falling curtain
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(8.2, wfDrop * 0.54, 1.3), radius: 0.4 }),
+        transform: trsMatrix(-6, WATERFALL_POS.poolY + wfDrop * 0.5, -8, 12, 42, 0),
+        colorHex: '#BCEFFF',
+        uvScale: 3,
+      },
+      // Side cascade
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(4.5, wfDrop * 0.44, 1.0), radius: 0.3 }),
+        transform: trsMatrix(3.5, WATERFALL_POS.poolY + wfDrop * 0.42, -11, 14, 34, 0),
+        colorHex: '#D8F8FF',
+        uvScale: 2,
+      },
+      // Foaming plunge pool collar
+      {
+        geometry: new CylinderGeometry({ radius: 13.5, height: 0.32, capSegments: 16 }),
+        transform: trsMatrix(1, WATERFALL_POS.poolY + 0.14, 1),
+        colorHex: '#F2FCFF',
+      },
+    ],
+    true,
+  );
+  const waterfallMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    vertexColors: true,
+    emissive: '#B8F0FF',
+    emissiveIntensity: 0.38,
+    diffuseMap: textures?.waterTex,
+    tiling: [2, 3],
+    opacity: 0.9,
+    depthWrite: false,
+    keyTag: textures ? 'waterfall-sheet-tex' : 'waterfall-sheet',
+  });
+  const waterfallEntity = new Entity('ForestWaterfall');
+  waterfallEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(wfSheetMesh, waterfallMat)],
+    castShadows: false,
+    receiveShadows: false,
+  });
+  waterfallEntity.setPosition(WATERFALL_POS.x, 0, WATERFALL_POS.z);
+  root.addChild(waterfallEntity);
+
+  // Natural cliff boulders blocking top-of-cliff rim naturally (zero invisible walls!)
+  const wfRimOffsets: Array<[number, number, number]> = [
+    [-22, -22, 6.2],
+    [-12, -26, 6.8],
+    [0, -28, 6.4],
+    [12, -24, 5.8],
+    [-28, -10, 6.0],
+    [-28, 2, 5.2],
+    [-34, -30, 8.5],
+  ];
+  const wfRockParts: GeometryPart[] = [];
+  for (let i = 0; i < wfRimOffsets.length; i++) {
+    const [ox, oz, rad] = wfRimOffsets[i];
+    const wx = WATERFALL_POS.x + ox;
+    const wz = WATERFALL_POS.z + oz;
+    const wy = terrain.sampleRawGroundHeight(wx, wz);
+    wfRockParts.push({
+      geometry: new ConeGeometry({ baseRadius: rad, height: rad * 1.9, capSegments: 6 }),
+      transform: trsMatrix(wx, wy + rad * 0.65, wz, 4, i * 47, 0),
+      colorHex: '#7A6C60',
+    });
+    collision.addStaticObstacle({
+      id: `waterfall-cliff-${i}`,
+      kind: 'circle',
+      x: wx,
+      z: wz,
+      radius: rad * 0.88,
+      minY: wy - 4,
+      maxY: wy + rad * 2.2,
+    });
+  }
+  const boulderMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    flatShading: true,
+    vertexColors: true,
+    diffuseMap: textures?.rockTex,
+    diffuseDetailMap: textures?.groundDetailTex,
+    tiling: [2, 2],
+    detailTiling: [3.3, 3.3],
+    keyTag: textures ? 'forest-rock-tex' : 'forest-rock',
+  });
+  const wfCliffRocksEntity = new Entity('WaterfallCliffRocks');
+  wfCliffRocksEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(mergeGeometries(device, wfRockParts, true), boulderMat)],
+    castShadows: true,
+    receiveShadows: true,
+  });
+  root.addChild(wfCliffRocksEntity);
+
+  // 7. Varied Instanced Forest Vegetation, Reeds, Rocks & Fallen Logs (streamed per 48m chunk)
   const treeTexMat = materials.getToonMaterial({
     color: '#FFFFFF',
     flatShading: true,
@@ -387,18 +517,7 @@ export function buildForestEnvironment(
     tiling: [2, 2],
     keyTag: textures ? 'forest-leaves' : 'forest-leaves-notex',
   });
-  const boulderMat = materials.getToonMaterial({
-    color: '#FFFFFF',
-    flatShading: true,
-    vertexColors: true,
-    diffuseMap: textures?.rockTex,
-    diffuseDetailMap: textures?.groundDetailTex,
-    tiling: [2, 2],
-    detailTiling: [3.3, 3.3],
-    keyTag: textures ? 'forest-rock-tex' : 'forest-rock',
-  });
 
-  // Archetype 1: Pine / Spruce
   const pineMesh = mergeGeometries(
     device,
     [
@@ -425,7 +544,6 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Archetype 2: Broadleaf Oak
   const oakMesh = mergeGeometries(
     device,
     [
@@ -447,7 +565,6 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Archetype 3: Birch (slender bright trunk + golden-green foliage)
   const birchMesh = mergeGeometries(
     device,
     [
@@ -464,7 +581,6 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Bushes
   const bushMesh = mergeGeometries(
     device,
     [
@@ -481,7 +597,6 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Grass Tuft (crossed bright green blades)
   const grassMesh = mergeGeometries(
     device,
     [
@@ -498,7 +613,27 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Rocks / Boulders
+  const reedMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new CylinderGeometry({ radius: 0.04, height: 1.65, capSegments: 5 }),
+        transform: trsMatrix(-0.14, 0.8, 0, 5, 0, 8),
+        colorHex: '#6C9B44',
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.04, height: 1.45, capSegments: 5 }),
+        transform: trsMatrix(0.16, 0.72, 0.1, -6, 0, -7),
+        colorHex: '#7DAA4E',
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.075, height: 0.28, capSegments: 6 }),
+        transform: trsMatrix(-0.22, 1.52, -0.05, 5, 0, 8),
+        colorHex: '#7D4E2D',
+      },
+    ],
+    true,
+  );
   const rockMesh = mergeGeometries(
     device,
     [
@@ -515,7 +650,6 @@ export function buildForestEnvironment(
     ],
     true,
   );
-  // Fallen Logs
   const logMesh = mergeGeometries(
     device,
     [
@@ -538,8 +672,9 @@ export function buildForestEnvironment(
   const MAX_OAKS = 140;
   const MAX_BIRCH = 120;
   const MAX_BUSHES = 220;
-  const MAX_GRASS = 360;
-  const MAX_ROCKS = 110;
+  const MAX_GRASS = 320;
+  const MAX_REEDS = 150;
+  const MAX_ROCKS = 115;
   const MAX_LOGS = 80;
 
   const pines = makeInstancedEntity(device, 'ForestPines', pineMesh, leafTexMat, MAX_PINES, true);
@@ -547,6 +682,7 @@ export function buildForestEnvironment(
   const birches = makeInstancedEntity(device, 'ForestBirches', birchMesh, leafTexMat, MAX_BIRCH, true);
   const bushes = makeInstancedEntity(device, 'ForestBushes', bushMesh, leafTexMat, MAX_BUSHES, false);
   const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, leafTexMat, MAX_GRASS, false);
+  const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, leafTexMat, MAX_REEDS, false);
   const rocks = makeInstancedEntity(device, 'ForestRocks', rockMesh, boulderMat, MAX_ROCKS, true);
   const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, true);
 
@@ -555,6 +691,7 @@ export function buildForestEnvironment(
   root.addChild(birches.entity);
   root.addChild(bushes.entity);
   root.addChild(grass.entity);
+  root.addChild(reeds.entity);
   root.addChild(rocks.entity);
   root.addChild(logs.entity);
 
@@ -564,10 +701,11 @@ export function buildForestEnvironment(
   const tmpScl = new Vec3();
   const tmpNorm = new Vec3();
   const waterOffset = new Vec2(0, 0);
+  const wfOffset = new Vec2(0, 0);
+  const rapidFoamSpots: Array<{ x: number; y: number; z: number }> = [];
 
   let currentTileX = Number.NaN;
   let currentTileZ = Number.NaN;
-  let lastRiverZ = 0;
 
   const populateNearbyProps = (centerTileX: number, centerTileZ: number) => {
     let nPine = 0;
@@ -575,8 +713,10 @@ export function buildForestEnvironment(
     let nBirch = 0;
     let nBush = 0;
     let nGrass = 0;
+    let nReed = 0;
     let nRock = 0;
     let nLog = 0;
+    rapidFoamSpots.length = 0;
     const streamedObstacles: StaticObstacle[] = [];
 
     for (let dz = -FOREST_STREAM_RADIUS; dz <= FOREST_STREAM_RADIUS; dz++) {
@@ -588,7 +728,6 @@ export function buildForestEnvironment(
         const baseWx = -FOREST_HALF_SIZE + cx * FOREST_CHUNK_WORLD;
         const baseWz = -FOREST_HALF_SIZE + cz * FOREST_CHUNK_WORLD;
 
-        // Trees (up to ~7 per chunk)
         for (let i = 0; i < 8; i++) {
           const rx = hash2d(cx, cz, 10 + i * 3);
           const rz = hash2d(cx, cz, 11 + i * 3);
@@ -596,8 +735,7 @@ export function buildForestEnvironment(
           const wz = baseWz + rz * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
 
-          // Keep base clearing, river channel, ford, and bridge roadway clear of trees
-          if (proc.clearingFactor > 0.25 || proc.riverDist < 15.5) continue;
+          if (proc.clearingFactor > 0.25 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 7.5 && wx > 28 && wx < 118) continue;
           if (proc.meadowFactor > 0.72 && hash2d(cx, cz, 99 + i) > 0.35) continue;
 
@@ -647,12 +785,29 @@ export function buildForestEnvironment(
           }
         }
 
-        // Bushes & Grass Tufts
-        for (let i = 0; i < 11; i++) {
+        // Bushes, Grass & Riverbank Reeds
+        for (let i = 0; i < 12; i++) {
           const wx = baseWx + hash2d(cx, cz, 200 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 201 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.6 || proc.riverDist < 12.2) continue;
+
+          // Reeds grow right along moist riverbanks & plunge pool edges
+          if (
+            proc.riverDist >= proc.riverHalfW - 0.5 &&
+            proc.riverDist <= proc.riverHalfW + 5.5 &&
+            nReed < MAX_REEDS
+          ) {
+            const rwy = terrain.sampleRawGroundHeight(wx, wz);
+            tmpPos.set(wx, rwy - 0.08, wz);
+            tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 240 + i) * 360, 0);
+            const rScl = 0.8 + hash2d(cx, cz, 250 + i) * 0.5;
+            tmpScl.set(rScl, rScl, rScl);
+            tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
+            reeds.matrices.set(tmpMat.data, nReed++ * 16);
+            continue;
+          }
+
+          if (proc.clearingFactor > 0.6 || proc.riverDist < proc.riverHalfW + 2.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 6 && wx > 35 && wx < 112) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -668,22 +823,31 @@ export function buildForestEnvironment(
           }
         }
 
-        // Forest Boulders
-        for (let i = 0; i < 3; i++) {
+        // Boulders (both forest hills AND river rapid boulders for whitewater foam)
+        for (let i = 0; i < 4; i++) {
           if (nRock >= MAX_ROCKS) break;
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.35 || proc.riverDist < 12.0) continue;
+          if (proc.clearingFactor > 0.35 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 7 && wx > 30 && wx < 115) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
-          const scl = 0.8 + hash2d(cx, cz, 380 + i) * 0.95;
+          const inWaterEdge = proc.riverDist < proc.riverHalfW + 1.5 && i === 0;
+          if (!inWaterEdge && proc.riverDist < proc.riverHalfW + 2.5) continue;
+
+          const scl = inWaterEdge
+            ? 0.65 + hash2d(cx, cz, 380 + i) * 0.55
+            : 0.8 + hash2d(cx, cz, 380 + i) * 0.95;
           tmpPos.set(wx, wy - 0.15, wz);
           tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 400 + i) * 360, 0);
           tmpScl.set(scl, scl, scl);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
           rocks.matrices.set(tmpMat.data, nRock++ * 16);
+
+          if (inWaterEdge) {
+            rapidFoamSpots.push({ x: wx, y: proc.waterSurfaceY + 0.18, z: wz });
+          }
 
           streamedObstacles.push({
             id: `rock-${cx}-${cz}-${i}`,
@@ -703,7 +867,7 @@ export function buildForestEnvironment(
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 471 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.28 || proc.riverDist < 14.5) continue;
+          if (proc.clearingFactor > 0.28 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 7.5 && wx > 30 && wx < 115) continue;
 
           terrain.sampleNormal(wx, wz, tmpNorm);
@@ -737,6 +901,7 @@ export function buildForestEnvironment(
     uploadMatrixBatch(birches.vb, birches.mi, birches.matrices, nBirch);
     uploadMatrixBatch(bushes.vb, bushes.mi, bushes.matrices, nBush);
     uploadMatrixBatch(grass.vb, grass.mi, grass.matrices, nGrass);
+    uploadMatrixBatch(reeds.vb, reeds.mi, reeds.matrices, nReed);
     uploadMatrixBatch(rocks.vb, rocks.mi, rocks.matrices, nRock);
     uploadMatrixBatch(logs.vb, logs.mi, logs.matrices, nLog);
 
@@ -752,7 +917,6 @@ export function buildForestEnvironment(
       ),
     );
 
-  // Initial stream population around (0, 0) construction clearing
   const initTx = clampTile(0);
   const initTz = clampTile(0);
   currentTileX = initTx;
@@ -760,16 +924,29 @@ export function buildForestEnvironment(
   populateNearbyProps(initTx, initTz);
 
   const riverNearOut = new Vec3();
+  const fordPt = getClosestRiverPoint(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
 
   return {
     root,
     sunLightEntity,
     bridgeCenter: new Vec3(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z),
-    fordCenter: new Vec3(getRiverCenterX(FOREST_FORD_CENTER.z), FOREST_WATER_LEVEL, FOREST_FORD_CENTER.z),
-    update(timeSec: number, playerX: number, playerZ: number) {
-      waterOffset.set(timeSec * 0.03, timeSec * 0.14);
+    fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
+    waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),
+    setWaterLowQuality(low: boolean) {
+      lowWaterMode = low;
+      waterMat.gloss = low ? 0.35 : 0.92;
+      waterMat.opacity = low ? 0.9 : 0.84;
+      waterMat.update();
+    },
+    update(timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) {
+      const scrollMul = lowWaterMode ? 0.55 : 1.0;
+      waterOffset.set(0, -timeSec * 0.24 * scrollMul);
       waterMat.diffuseMapOffset = waterOffset;
       waterMat.update();
+
+      wfOffset.set(0, -timeSec * 1.45 * scrollMul);
+      waterfallMat.diffuseMapOffset = wfOffset;
+      waterfallMat.update();
 
       const tx = clampTile(playerX);
       const tz = clampTile(playerZ);
@@ -780,15 +957,38 @@ export function buildForestEnvironment(
         populateNearbyProps(tx, tz);
       }
 
-      if (Math.abs(playerZ - lastRiverZ) > 32) {
-        lastRiverZ = playerZ;
-        updateRiverMesh(playerZ);
+      // Waterfall mist + river rock foam sprays (throttled in Low water mode)
+      if (particles) {
+        mistTimer += dt;
+        const interval = lowWaterMode ? 0.32 : 0.1;
+        if (mistTimer >= interval) {
+          mistTimer = 0;
+          const wfDist = Math.hypot(playerX - WATERFALL_POS.x, playerZ - WATERFALL_POS.z);
+          if (wfDist < 190) {
+            particles.emitDust(
+              WATERFALL_POS.x + (Math.random() - 0.5) * 14,
+              WATERFALL_POS.poolY + 0.6,
+              WATERFALL_POS.z + (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 2.2,
+              2.6 + Math.random() * 2.4,
+              (Math.random() - 0.5) * 2.2,
+              0.9,
+              2.8,
+              0.85,
+            );
+          }
+          if (!lowWaterMode && rapidFoamSpots.length > 0) {
+            const sp = rapidFoamSpots[Math.floor(Math.random() * rapidFoamSpots.length)];
+            if (Math.hypot(playerX - sp.x, playerZ - sp.z) < 75) {
+              particles.emitDust(sp.x, sp.y, sp.z, 0.3, 0.9, 0.3, 0.35, 1.0, 0.45);
+            }
+          }
+        }
       }
     },
     getNearestRiverPoint(x: number, z: number, out = riverNearOut): Vec3 {
-      const rx = getRiverCenterX(z);
-      const clampedX = Math.max(rx - 12, Math.min(rx + 12, x));
-      out.set(rx + (clampedX - rx) * 0.25, FOREST_WATER_LEVEL, z);
+      const rv = getClosestRiverPoint(x, z);
+      out.set(rv.x, rv.surfaceY, rv.z);
       return out;
     },
     destroy() {
@@ -797,6 +997,7 @@ export function buildForestEnvironment(
       birches.vb.destroy();
       bushes.vb.destroy();
       grass.vb.destroy();
+      reeds.vb.destroy();
       rocks.vb.destroy();
       logs.vb.destroy();
       riverMesh.destroy();

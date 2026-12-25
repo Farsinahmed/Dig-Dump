@@ -15,6 +15,7 @@ import type {
   RaycastHit,
   TerrainStats,
   TerrainSurface,
+  WaterSample,
 } from './terrainTypes';
 
 export const FOREST_WORLD_SIZE = 2400;
@@ -24,7 +25,7 @@ export const FOREST_CHUNK_CELLS = 24; // 48m x 48m chunks
 export const FOREST_CHUNK_WORLD = FOREST_CELL_SIZE * FOREST_CHUNK_CELLS; // 48m
 export const FOREST_CHUNKS_PER_SIDE = Math.round(FOREST_WORLD_SIZE / FOREST_CHUNK_WORLD); // 50
 export const FOREST_STREAM_RADIUS = 2; // 5x5 = 25 active streamed chunks (240m x 240m)
-export const FOREST_WATER_LEVEL = -0.35;
+export const FOREST_WATER_LEVEL = -0.35; // Reference level at bridge (z=0); water varies monotonically along river
 
 export interface BridgeBounds {
   x: number;
@@ -42,20 +43,21 @@ export const FOREST_BRIDGE: BridgeBounds = {
   deckY: 2.35,
 };
 
-export const FOREST_FORD_CENTER = { x: 0, z: -72 }; // X evaluated via getRiverCenterX(-72)
+export const WATERFALL_POS = { x: -860, z: -880, topY: 46.0, poolY: 16.5 } as const;
+export const LAKE_CENTER = { x: 840, z: 880, surfaceY: -9.5, radius: 78 } as const;
+export const FOREST_FORD_CENTER = { x: 88, z: 70 } as const;
 
 const NEIGHBOR_DX = [-1, 1, 0, 0, -1, 1, -1, 1] as const;
 const NEIGHBOR_DZ = [0, 0, -1, 1, -1, -1, 1, 1] as const;
 const NEIGHBOR_DIST = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT2] as const;
 
-// Rich sunlit forest colors (grass greens, clearing dirt, terracotta dug soil, mossy boulders)
 const COLOR_GRASS_LUSH = new Color().fromString('#55A645');
 const COLOR_GRASS_HIGH = new Color().fromString('#70B54B');
 const COLOR_CLEARING = new Color().fromString('#DF964A');
 const COLOR_BANK_GRAVEL = new Color().fromString('#C78446');
 const COLOR_DUG = new Color().fromString('#9E3F18');
 const COLOR_LOOSE = new Color().fromString('#CC6B28');
-const COLOR_ROCK = new Color().fromString('#8A7A6E');
+const COLOR_ROCK = new Color().fromString('#7E7166');
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -64,6 +66,10 @@ function clamp(v: number, min: number, max: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function lerpColorBytes(
@@ -102,8 +108,176 @@ function isCellProtected(x: number, z: number, footprints: readonly ProtectedFoo
   return false;
 }
 
+export interface RiverPathPoint {
+  t: number;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  surfaceY: number;
+  halfWidth: number;
+  bedDepth: number;
+  flowSpeed: number;
+}
+
+const RIVER_STEPS = 96;
+const RIVER_TABLE: RiverPathPoint[] = [];
+
+function evalRawRiverXY(t: number): [number, number] {
+  // Smooth curve starting at Waterfall (-860, -880), crossing perpendicular through
+  // bridge corridor near (76, 0) at t=0.50, ford near (76, 68) at t=0.54, to Lake (840, 880) at t=1.0
+  let x: number;
+  let z: number;
+  if (t <= 0.5) {
+    const u = t / 0.5;
+    // Approaches (76, 0) from North-West with tangent nearly purely +Z at bridge (u=1)
+    const uCurve = u * u * (3 - 2 * u);
+    const bridgeAlign = Math.sin(u * Math.PI);
+    x = lerp(WATERFALL_POS.x, FOREST_BRIDGE.x, uCurve) - bridgeAlign * 65 * Math.sin(u * Math.PI * 2);
+    z = lerp(WATERFALL_POS.z, 0, u) + bridgeAlign * 38;
+  } else {
+    const v = (t - 0.5) / 0.5;
+    const vEase = v * v;
+    const meander = Math.sin(v * Math.PI * 2.2) * 58 * Math.sin(v * Math.PI);
+    x = lerp(FOREST_BRIDGE.x, LAKE_CENTER.x, vEase) + meander;
+    z = lerp(0, LAKE_CENTER.z, v);
+  }
+  return [x, z];
+}
+
+function evalRiverSurfaceY(t: number): number {
+  // Strictly monotonic downhill (with flat Lake basin after t=0.90)
+  if (t <= 0.5) {
+    const u = t / 0.5;
+    // Slightly steeper drop near plunge pool & rapids
+    const eased = u * 0.8 + (u * u) * 0.2;
+    return lerp(WATERFALL_POS.poolY, FOREST_WATER_LEVEL, eased);
+  }
+  if (t >= 0.9) {
+    return LAKE_CENTER.surfaceY;
+  }
+  const v = (t - 0.5) / 0.4;
+  return lerp(FOREST_WATER_LEVEL, LAKE_CENTER.surfaceY, v);
+}
+
+function initRiverTable(): void {
+  if (RIVER_TABLE.length > 0) return;
+  for (let i = 0; i <= RIVER_STEPS; i++) {
+    const t = i / RIVER_STEPS;
+    const [x, z] = evalRawRiverXY(t);
+    const tPrev = Math.max(0, t - 0.004);
+    const tNext = Math.min(1, t + 0.004);
+    const [px, pz] = evalRawRiverXY(tPrev);
+    const [nx, nz] = evalRawRiverXY(tNext);
+    const dx = nx - px;
+    const dz = nz - pz;
+    const len = Math.hypot(dx, dz) || 1;
+    const dirX = dx / len;
+    const dirZ = dz / len;
+
+    const surfaceY = evalRiverSurfaceY(t);
+
+    // Vary width, depth, and flow speed naturally along the river
+    let halfWidth = 12.5 + Math.sin(t * Math.PI * 7.0) * 2.8;
+    let bedDepth = 1.45 + Math.sin(t * Math.PI * 9.0) * 0.45;
+    let flowSpeed = 2.0;
+
+    // Plunge pool at t ≈ 0
+    if (t < 0.06) {
+      const k = 1 - t / 0.06;
+      halfWidth = lerp(halfWidth, 24, k);
+      bedDepth = lerp(bedDepth, 3.2, k);
+      flowSpeed = lerp(flowSpeed, 3.6, k);
+    }
+    // Narrow fast rapids (t ≈ 0.22 and t ≈ 0.68)
+    const rapidA = Math.exp(-(((t - 0.22) / 0.055) ** 2));
+    const rapidB = Math.exp(-(((t - 0.68) / 0.05) ** 2));
+    const rapid = Math.max(rapidA, rapidB);
+    halfWidth = lerp(halfWidth, 8.2, rapid);
+    bedDepth = lerp(bedDepth, 0.72, rapid);
+    flowSpeed = lerp(flowSpeed, 4.7, rapid);
+
+    // Shallow rocky ford near bridge/base (t ≈ 0.54, z ≈ 68)
+    const ford = Math.exp(-(((t - 0.54) / 0.028) ** 2));
+    halfWidth = lerp(halfWidth, 14.5, ford);
+    bedDepth = lerp(bedDepth, 0.36, ford);
+    flowSpeed = lerp(flowSpeed, 1.4, ford);
+
+    // Second deep pool downstream (t ≈ 0.78)
+    const deepPool = Math.exp(-(((t - 0.78) / 0.04) ** 2));
+    halfWidth = lerp(halfWidth, 19.5, deepPool);
+    bedDepth = lerp(bedDepth, 2.75, deepPool);
+    flowSpeed = lerp(flowSpeed, 0.9, deepPool);
+
+    // Terminal Lake (t >= 0.88)
+    if (t > 0.88) {
+      const lk = smoothstep(0.88, 0.98, t);
+      halfWidth = lerp(halfWidth, LAKE_CENTER.radius, lk);
+      bedDepth = lerp(bedDepth, 3.4, lk);
+      flowSpeed = lerp(flowSpeed, 0.25, lk);
+    }
+
+    RIVER_TABLE.push({
+      t,
+      x,
+      z,
+      dirX,
+      dirZ,
+      surfaceY,
+      halfWidth,
+      bedDepth,
+      flowSpeed,
+    });
+  }
+}
+
+initRiverTable();
+
+export function getRiverPathPoints(): readonly RiverPathPoint[] {
+  return RIVER_TABLE;
+}
+
+export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathPoint & { dist: number } {
+  let bestIdx = 0;
+  let bestDistSq = Infinity;
+  // Coarse scan every 4th point, then refine local window
+  for (let i = 0; i <= RIVER_STEPS; i += 4) {
+    const p = RIVER_TABLE[i];
+    const d2 = (worldX - p.x) ** 2 + (worldZ - p.z) ** 2;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestIdx = i;
+    }
+  }
+  const lo = Math.max(0, bestIdx - 5);
+  const hi = Math.min(RIVER_STEPS, bestIdx + 5);
+  for (let i = lo; i <= hi; i++) {
+    const p = RIVER_TABLE[i];
+    const d2 = (worldX - p.x) ** 2 + (worldZ - p.z) ** 2;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestIdx = i;
+    }
+  }
+
+  const chosen = RIVER_TABLE[bestIdx];
+  return {
+    ...chosen,
+    dist: Math.sqrt(bestDistSq),
+  };
+}
+
 export function getRiverCenterX(z: number): number {
-  return 76 + Math.sin(z * 0.0065) * 85 + (Math.cos(z * 0.017) - 1) * 24;
+  let best = RIVER_TABLE[0];
+  let bestDz = Math.abs(z - best.z);
+  for (let i = 1; i < RIVER_TABLE.length; i++) {
+    const dz = Math.abs(z - RIVER_TABLE[i].z);
+    if (dz < bestDz) {
+      bestDz = dz;
+      best = RIVER_TABLE[i];
+    }
+  }
+  return best.x;
 }
 
 export interface ProceduralSample {
@@ -112,60 +286,75 @@ export interface ProceduralSample {
   diggable: boolean;
   clearingFactor: number;
   riverDist: number;
+  riverHalfW: number;
+  waterfallBlocked: boolean;
   meadowFactor: number;
+  waterSurfaceY: number;
 }
 
 /**
- * Deterministic 2.4 km x 2.4 km forest landscape height/biome sampler.
- * Generates rolling hills, meadow clearings, the construction base clearing at (0, 0),
- * winding river channel at x = getRiverCenterX(z), shallow ford crossing at z = -72,
- * and smooth bridge approaches at (76, 0).
+ * Deterministic 2.4 km x 2.4 km forest landscape height/biome sampler with
+ * waterfall cliff + plunge pool at (-860, -880), monotonic downhill river,
+ * variable depth/width/speed, bridge crossing at (76, 0), ford at z≈68,
+ * terminal lake at (840, 880), construction clearing at (0,0), and loose stockpiles.
  */
 export function sampleProceduralForest(x: number, z: number): ProceduralSample {
-  const rx = getRiverCenterX(z);
-  const riverDist = Math.abs(x - rx);
+  const rv = getClosestRiverPoint(x, z);
+  const riverDist = rv.dist;
+  const halfW = rv.halfWidth;
 
-  // Rolling forest hills (up to ~22m outside river valley & clearings)
+  // Rolling forest hills
   const hillMacro =
-    Math.sin(x * 0.0072 + 0.4) * Math.cos(z * 0.0068 - 0.2) * 11.5 +
-    Math.cos(x * 0.0041 - z * 0.0049) * 8.5;
+    Math.sin(x * 0.0072 + 0.4) * Math.cos(z * 0.0068 - 0.2) * 10.5 +
+    Math.cos(x * 0.0041 - z * 0.0049) * 7.5;
   const hillMid =
-    Math.sin(x * 0.022 + z * 0.019) * 3.4 +
-    Math.cos(x * 0.038 - z * 0.031) * 1.4;
-  let hill = Math.max(0, hillMacro + hillMid + 4.0);
+    Math.sin(x * 0.022 + z * 0.019) * 3.2 +
+    Math.cos(x * 0.038 - z * 0.031) * 1.3;
+  let hill = Math.max(0, hillMacro + hillMid + 3.6);
 
-  // Construction clearing centered near (0, 0) + approach lane to bridge at (76, 0)
+  // Construction base clearing near (0, 0)
   const baseDist = Math.hypot(x, z);
   const clearingFactor = 1 - smoothstep(26, 46, baseDist);
 
-  // Secondary scattered clearings across the 2.4 km world
+  // Scattered forest clearings
   const mCell = Math.sin(x * 0.014) * Math.cos(z * 0.014);
   const meadowFactor = clamp(smoothstep(0.62, 0.9, mCell) * (1 - clearingFactor), 0, 1);
 
-  // Bridge East & West approach ramps at z = 0
-  const laneDistZ = Math.abs(z);
-  const inBridgeLaneZ = 1 - smoothstep(3.0, 7.5, laneDistZ);
-  const westRamp =
-    inBridgeLaneZ * (1 - smoothstep(22, 54, Math.abs(x - 34)));
-  const eastRamp =
-    inBridgeLaneZ * (1 - smoothstep(6, 22, Math.abs(x - 102)));
+  // Blend surrounding hills smoothly down toward river valley elevation
+  const valleyMask = 1 - smoothstep(halfW + 4, halfW + 46, riverDist);
+  hill *= 1 - Math.max(clearingFactor, valleyMask * 0.94, meadowFactor * 0.72);
 
-  // Flatten river valley & blend banks smoothly
-  const valleyMask = 1 - smoothstep(14, 48, riverDist);
-  hill *= 1 - Math.max(clearingFactor, valleyMask * 0.92, meadowFactor * 0.7);
+  // Elevation follows smooth baseline between 0.25 at clearing and local river elevation
+  const regionalBaseline = lerp(0.25, rv.surfaceY + 2.2, smoothstep(55, 160, baseDist));
+  let base = regionalBaseline + hill;
 
-  let base = 0.25 + hill;
+  // Carve river channel (monotonically following rv.surfaceY - rv.bedDepth)
+  const riverCarve = 1 - smoothstep(Math.max(2, halfW * 0.35), halfW + 3.5, riverDist);
+  const channelFloor = rv.surfaceY - rv.bedDepth;
+  const bankShoulder = rv.surfaceY + 1.15;
+  base = base * (1 - valleyMask * 0.85) + bankShoulder * (valleyMask * 0.85);
+  base = base * (1 - riverCarve) + channelFloor * riverCarve;
 
-  // Carve winding riverbed & shallow gravel ford crossing at z = -72
-  const fordFactor = 1 - smoothstep(7, 16, Math.abs(z - FOREST_FORD_CENTER.z));
-  const riverCarve = 1 - smoothstep(5.5, 16.5, riverDist);
-  const bedDepth = -2.35 * (1 - fordFactor) + -0.68 * fordFactor;
-  base = base * (1 - riverCarve) + bedDepth * riverCarve;
+  // Towering Waterfall Cliff rising behind plunge pool (North-West of (-860, -880))
+  const cliffDx = x - (WATERFALL_POS.x - 18);
+  const cliffDz = z - (WATERFALL_POS.z - 22);
+  const cliffDist = Math.hypot(cliffDx, cliffDz);
+  let waterfallBlocked = false;
+  if (cliffDist < 110 && (x < WATERFALL_POS.x + 28 || z < WATERFALL_POS.z + 28)) {
+    const behindWall = smoothstep(-6, 16, -(x - WATERFALL_POS.x) * 0.7 - (z - WATERFALL_POS.z) * 0.7);
+    const cliffPlateau = smoothstep(105, 32, cliffDist) * behindWall;
+    if (cliffPlateau > 0.05) {
+      base = Math.max(base, rv.surfaceY + cliffPlateau * (WATERFALL_POS.topY - rv.surfaceY));
+      waterfallBlocked = cliffPlateau > 0.35;
+    }
+  }
 
   // Construction yard flat leveling (y = 0.25)
   base = base * (1 - clearingFactor) + 0.25 * clearingFactor;
 
-  // Ramp approaches right up to timber bridge edges (x = 59.5 & x = 92.5)
+  // Timber bridge East & West approach ramps at z = 0
+  const laneDistZ = Math.abs(z);
+  const inBridgeLaneZ = 1 - smoothstep(3.0, 7.5, laneDistZ);
   const westRampFactor = clamp(
     inBridgeLaneZ * smoothstep(42, 59.5, x) * (1 - smoothstep(59.6, 62, x)),
     0,
@@ -180,32 +369,40 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   if (rampSum > 0.001) {
     base = Math.max(base, rampSum * FOREST_BRIDGE.deckY);
   }
-  if (westRamp > 0.2 && x >= 30 && x <= 59.5 && riverDist > 16.5) {
-    const rT = clamp((x - 38) / (59.5 - 38), 0, 1);
+  if (x >= 32 && x <= 59.5 && riverDist > 16 && laneDistZ < 7.5) {
+    const rT = clamp((x - 36) / (59.5 - 36), 0, 1);
     const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
-    base = base * (1 - inBridgeLaneZ * 0.85) + desiredR * (inBridgeLaneZ * 0.85);
+    base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
   }
-  if (eastRamp > 0.2 && x >= 92.5 && x <= 114 && riverDist > 16.5) {
+  if (x >= 92.5 && x <= 114 && riverDist > 16 && laneDistZ < 7.5) {
     const rT = clamp((114 - x) / (114 - 92.5), 0, 1);
     const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
-    base = base * (1 - inBridgeLaneZ * 0.85) + desiredR * (inBridgeLaneZ * 0.85);
+    base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
   }
 
-  // Pre-placed loose topsoil stockpile mound near edge of clearing (-14, 14) for immediate digging
-  const moundDist = Math.hypot(x + 14, z - 14);
-  const loose = moundDist < 9.5 ? (1 - smoothstep(2.5, 9.5, moundDist)) * 1.65 : 0;
+  // Loose soil stockpile at (-14, 14) + secondary gravel berm (+12, -16) for loader & excavator play
+  const moundA = Math.hypot(x + 14, z - 14);
+  const moundB = Math.hypot(x - 12, z + 16);
+  const loose =
+    (moundA < 9.5 ? (1 - smoothstep(2.5, 9.5, moundA)) * 1.65 : 0) +
+    (moundB < 8.5 ? (1 - smoothstep(2.0, 8.5, moundB)) * 1.35 : 0);
 
-  // Keep bridge abutments solid (non-diggable directly under bridge piers)
+  // Riverbed, bridge abutments, and solid waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
+  const inRiverChannel = riverDist <= halfW + 2.5;
+  const isSolidCliff = waterfallBlocked || (base - rv.surfaceY > 14 && riverDist > 20);
 
   return {
     base,
     loose,
-    diggable: !nearBridgeAbutment && riverDist > 13,
+    diggable: !nearBridgeAbutment && !inRiverChannel && !isSolidCliff,
     clearingFactor,
     riverDist,
+    riverHalfW: halfW,
+    waterfallBlocked,
     meadowFactor,
+    waterSurfaceY: rv.surfaceY,
   };
 }
 
@@ -234,7 +431,7 @@ interface PooledChunkMesh {
 
 /**
  * Streamed 2.4 km x 2.4 km (~6 km²) deformable forest terrain with sparse chunk storage,
- * two-layer volume conservation, rolling hills, clearings, river, ford, bridge deck,
+ * two-layer volume conservation, waterfall cliff, monotonic river, bridge, ford, lake,
  * and distant low-draw-call horizon skirt.
  */
 export class ForestTerrain implements TerrainSurface {
@@ -369,7 +566,6 @@ export class ForestTerrain implements TerrainSurface {
     const baseCx = clamp(Math.floor(gx / this.chunkCells), 0, this.chunkCountPerSide - 1);
     const baseCz = clamp(Math.floor(gz / this.chunkCells), 0, this.chunkCountPerSide - 1);
 
-    // Sync seam vertices across touching chunks
     const candidates: Array<[number, number, number, number]> = [
       [baseCx, baseCz, gx - baseCx * this.chunkCells, gz - baseCz * this.chunkCells],
     ];
@@ -392,9 +588,6 @@ export class ForestTerrain implements TerrainSurface {
     }
   }
 
-  /**
-   * Samples raw terrain ground surface (without bridge deck override).
-   */
   sampleRawGroundHeight(worldX: number, worldZ: number): number {
     const maxG = this.chunkCountPerSide * this.chunkCells;
     const gx = clamp((worldX + this.halfSize) / this.cellSize, 0, maxG);
@@ -418,9 +611,6 @@ export class ForestTerrain implements TerrainSurface {
     return h0 * (1 - tz) + h1 * tz;
   }
 
-  /**
-   * Samples surface height including the drivable timber river bridge deck.
-   */
   sampleHeight(worldX: number, worldZ: number): number {
     const ground = this.sampleRawGroundHeight(worldX, worldZ);
     if (
@@ -450,17 +640,69 @@ export class ForestTerrain implements TerrainSurface {
   }
 
   /**
-   * Samples river/stream water depth at `(worldX, worldZ)` (0 on dry ground or atop bridge deck).
+   * Samples river/plunge-pool/lake depth AND downstream water current velocity.
+   * Returns depth = 0 on dry land or atop the timber bridge deck.
    */
-  sampleWaterDepth(worldX: number, worldZ: number): number {
+  sampleWaterState(worldX: number, worldZ: number): WaterSample {
+    const rv = getClosestRiverPoint(worldX, worldZ);
     if (
       Math.abs(worldX - FOREST_BRIDGE.x) <= FOREST_BRIDGE.halfX &&
       Math.abs(worldZ - FOREST_BRIDGE.z) <= FOREST_BRIDGE.halfZ
     ) {
-      return 0;
+      return {
+        depth: 0,
+        flowX: 0,
+        flowZ: 0,
+        flowSpeed: 0,
+        surfaceY: rv.surfaceY,
+        distToRiver: rv.dist,
+        tNorm: rv.t,
+      };
     }
+
+    if (rv.dist > rv.halfWidth + 4) {
+      return {
+        depth: 0,
+        flowX: 0,
+        flowZ: 0,
+        flowSpeed: 0,
+        surfaceY: rv.surfaceY,
+        distToRiver: rv.dist,
+        tNorm: rv.t,
+      };
+    }
+
     const ground = this.sampleRawGroundHeight(worldX, worldZ);
-    return ground < FOREST_WATER_LEVEL ? FOREST_WATER_LEVEL - ground : 0;
+    const depth = ground < rv.surfaceY ? rv.surfaceY - ground : 0;
+    const flowScale = depth > 0.02 ? clamp(depth / 1.1, 0.25, 1.0) : 0;
+    return {
+      depth,
+      flowX: rv.dirX,
+      flowZ: rv.dirZ,
+      flowSpeed: rv.flowSpeed * flowScale,
+      surfaceY: rv.surfaceY,
+      distToRiver: rv.dist,
+      tNorm: rv.t,
+    };
+  }
+
+  sampleWaterDepth(worldX: number, worldZ: number): number {
+    return this.sampleWaterState(worldX, worldZ).depth;
+  }
+
+  /**
+   * Finds the nearest dry spot on the riverbank (outside water & off bridge cliffs).
+   */
+  findNearestDryBank(worldX: number, worldZ: number, out = new Vec3()): Vec3 {
+    const rv = getClosestRiverPoint(worldX, worldZ);
+    const sideX = -rv.dirZ;
+    const sideZ = rv.dirX;
+    const toTarget = (worldX - rv.x) * sideX + (worldZ - rv.z) * sideZ >= 0 ? 1 : -1;
+    const bankDist = rv.halfWidth + 6.5;
+    const bx = clamp(rv.x + sideX * toTarget * bankDist, -this.halfSize + 15, this.halfSize - 15);
+    const bz = clamp(rv.z + sideZ * toTarget * bankDist, -this.halfSize + 15, this.halfSize - 15);
+    out.set(bx, this.sampleHeight(bx, bz), bz);
+    return out;
   }
 
   raycast(origin: Vec3, direction: Vec3, maxDist = 220, outHit?: RaycastHit): RaycastHit {
@@ -594,6 +836,81 @@ export class ForestTerrain implements TerrainSurface {
     return removedVol;
   }
 
+  /**
+   * Scrapes ONLY loose surface soil (leaves packed base ground & riverbed untouched)
+   * for wheel loader push mode, returning exact scraped m3 volume.
+   */
+  scrapeLooseBrush(
+    worldX: number,
+    worldZ: number,
+    radius: number,
+    maxVolumeM3: number,
+    protectedFootprints: readonly ProtectedFootprint[] = [],
+  ): number {
+    if (maxVolumeM3 <= 0 || radius <= 0) return 0;
+
+    const maxG = this.chunkCountPerSide * this.chunkCells;
+    const minIx = clamp(Math.floor((worldX - radius + this.halfSize) / this.cellSize), 0, maxG);
+    const maxIx = clamp(Math.ceil((worldX + radius + this.halfSize) / this.cellSize), 0, maxG);
+    const minIz = clamp(Math.floor((worldZ - radius + this.halfSize) / this.cellSize), 0, maxG);
+    const maxIz = clamp(Math.ceil((worldZ + radius + this.halfSize) / this.cellSize), 0, maxG);
+
+    const rSq = radius * radius;
+    const cands: Array<{ gx: number; gz: number; weight: number; loose: number; base: number }> = [];
+
+    for (let gz = minIz; gz <= maxIz; gz++) {
+      const cz = -this.halfSize + gz * this.cellSize;
+      const dz = cz - worldZ;
+      for (let gx = minIx; gx <= maxIx; gx++) {
+        const cx = -this.halfSize + gx * this.cellSize;
+        const dx = cx - worldX;
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= rSq) continue;
+        if (isCellProtected(cx, cz, protectedFootprints)) continue;
+
+        const v = this.sampleVertexAtGrid(gx, gz);
+        if (!v.diggable || v.loose <= 1e-6) continue;
+
+        const t = Math.sqrt(dSq) / radius;
+        const weight = (1 - t * t) * (1 - t * t);
+        if (weight <= 1e-5) continue;
+
+        cands.push({ gx, gz, weight, loose: v.loose, base: v.base });
+      }
+    }
+
+    if (cands.length === 0) return 0;
+
+    let remainingVol = maxVolumeM3;
+    let removedVol = 0;
+    for (let pass = 0; pass < 3 && remainingVol > 1e-6; pass++) {
+      let weightSum = 0;
+      for (const c of cands) {
+        if (c.loose > 1e-6) weightSum += c.weight;
+      }
+      if (weightSum <= 1e-6) break;
+
+      const targetH = remainingVol / this.cellArea;
+      let passRemoved = 0;
+      for (const c of cands) {
+        if (c.loose <= 1e-6) continue;
+        const dh = Math.min(targetH * (c.weight / weightSum), c.loose);
+        c.loose -= dh;
+        this.setVertexAtGrid(c.gx, c.gz, c.base, c.loose);
+        const dVol = dh * this.cellArea;
+        passRemoved += dVol;
+        removedVol += dVol;
+      }
+      remainingVol -= passRemoved;
+      if (passRemoved <= 1e-7) break;
+    }
+
+    if (removedVol > 0) {
+      this.flushDirtyPooledMeshes();
+    }
+    return removedVol;
+  }
+
   dumpBrush(
     worldX: number,
     worldZ: number,
@@ -623,6 +940,7 @@ export class ForestTerrain implements TerrainSurface {
         if (isCellProtected(cx, cz, protectedFootprints)) continue;
 
         const v = this.sampleVertexAtGrid(gx, gz);
+        if (!v.diggable) continue;
         const proc = sampleProceduralForest(cx, cz);
         const maxH = proc.base + proc.loose + this.maxPileHeight;
         const headroom = Math.max(0, maxH - (v.base + v.loose));
@@ -714,6 +1032,7 @@ export class ForestTerrain implements TerrainSurface {
             if (isCellProtected(nwx, nwz, protectedFootprints)) continue;
 
             const nb = this.sampleVertexAtGrid(nx, nz);
+            if (!nb.diggable) continue;
             const hNb = nb.base + nb.loose;
             const maxDrop = this.angleOfReposeSlope * NEIGHBOR_DIST[n] * this.cellSize;
             const excess = hSelf - hNb - maxDrop;
@@ -759,9 +1078,6 @@ export class ForestTerrain implements TerrainSurface {
     }
   }
 
-  /**
-   * Streams 5x5 chunks smoothly around `(playerX, playerZ)`. Returns `true` when window shifted.
-   */
   updateStreamingCenter(playerX: number, playerZ: number): boolean {
     const cx = clamp(
       this.worldToChunkCoord(playerX),
@@ -888,7 +1204,6 @@ export class ForestTerrain implements TerrainSurface {
   }
 
   private buildHorizonSkirt(device: GraphicsDevice, material: StandardMaterial): Entity {
-    // Broad outer horizon skirt bridging smoothly beyond active 240m window out to 1300m in 1 draw call
     const segs = 36;
     const rings = [115, 220, 480, 900, 1280];
     const vertCount = segs * rings.length;
@@ -906,7 +1221,7 @@ export class ForestTerrain implements TerrainSurface {
         const wx = Math.cos(ang) * rad;
         const wz = Math.sin(ang) * rad;
         const sample = sampleProceduralForest(wx, wz);
-        const y = rIdx === 0 ? sample.base - 1.2 : Math.max(-1.0, sample.base);
+        const y = rIdx === 0 ? sample.base - 1.2 : Math.max(-12.0, sample.base);
 
         const idx = rIdx * segs + s;
         positions[idx * 3] = wx;
@@ -953,7 +1268,7 @@ export class ForestTerrain implements TerrainSurface {
       receiveShadows: true,
     });
     if (ent.render) {
-      ent.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1350, 48, 1350));
+      ent.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1350, 60, 1350));
     }
     return ent;
   }
@@ -1069,8 +1384,10 @@ export class ForestTerrain implements TerrainSurface {
           lerpColorBytes(COLOR_CLEARING, COLOR_DUG, smoothstep(0.1, 1.0, v.dugDepth), slot.colors, l4);
         } else if (v.loose > 0.2) {
           lerpColorBytes(COLOR_CLEARING, COLOR_LOOSE, smoothstep(0.15, 1.2, v.loose), slot.colors, l4);
-        } else if (proc.riverDist < 14.5) {
-          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_GRASS_LUSH, smoothstep(7, 14.5, proc.riverDist), slot.colors, l4);
+        } else if (proc.waterfallBlocked || !v.diggable) {
+          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_ROCK, smoothstep(0.1, 0.4, slope), slot.colors, l4);
+        } else if (proc.riverDist < proc.riverHalfW + 5) {
+          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_GRASS_LUSH, smoothstep(proc.riverHalfW - 2, proc.riverHalfW + 5, proc.riverDist), slot.colors, l4);
         } else if (proc.clearingFactor > 0.35 || proc.meadowFactor > 0.6) {
           const factor = Math.max(proc.clearingFactor, proc.meadowFactor * 0.7);
           lerpColorBytes(COLOR_GRASS_LUSH, COLOR_CLEARING, smoothstep(0.3, 0.9, factor), slot.colors, l4);
@@ -1093,7 +1410,7 @@ export class ForestTerrain implements TerrainSurface {
     if (slot.entity.render) {
       slot.entity.render.customAabb = new BoundingBox(
         new Vec3(centerX, 6, centerZ),
-        new Vec3(FOREST_CHUNK_WORLD * 0.5 + 1, 36, FOREST_CHUNK_WORLD * 0.5 + 1),
+        new Vec3(FOREST_CHUNK_WORLD * 0.5 + 1, 64, FOREST_CHUNK_WORLD * 0.5 + 1),
       );
     }
   }

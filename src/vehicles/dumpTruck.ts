@@ -83,6 +83,7 @@ export class DumpTruck implements IVehicle {
 
   private loadM3 = 0;
   private waterDepth = 0;
+  private parkingBrake = false;
   private bedTiltDeg = 0;
   private isDumping = false;
   private activeDumping = false;
@@ -568,6 +569,19 @@ export class DumpTruck implements IVehicle {
     this.deliveryHost = host;
   }
 
+  isParkingBrakeOn(): boolean {
+    return this.parkingBrake;
+  }
+
+  toggleParkingBrake(): boolean {
+    this.parkingBrake = !this.parkingBrake;
+    return this.parkingBrake;
+  }
+
+  setParkingBrake(engaged: boolean): void {
+    this.parkingBrake = engaged;
+  }
+
   setWaterDepth(depth: number): void {
     this.waterDepth = clamp(depth, 0, 1);
   }
@@ -702,6 +716,12 @@ export class DumpTruck implements IVehicle {
   }
 
   resetUpright(terrain: TerrainSurface): void {
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water && water.depth > 0.25 && terrain.findNearestDryBank) {
+      const bank = terrain.findNearestDryBank(this.pos.x, this.pos.z);
+      this.pos.x = bank.x;
+      this.pos.z = bank.z;
+    }
     const b = terrain.halfSize - 8;
     this.pos.x = clamp(this.pos.x, -b, b);
     this.pos.z = clamp(this.pos.z, -b, b);
@@ -717,6 +737,16 @@ export class DumpTruck implements IVehicle {
     this.updateVisuals();
   }
 
+  passiveUpdate(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    this.stepPhysics(dt, 0, 0, false, false, false, terrain, collision, otherVehicles, true);
+    this.updateVisuals();
+  }
+
   fixedUpdate(
     dt: number,
     input: ControlInput,
@@ -724,9 +754,43 @@ export class DumpTruck implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
+    if (input.parkingBrakeJustPressed) {
+      this.parkingBrake = !this.parkingBrake;
+    }
+    this.stepPhysics(
+      dt,
+      input.moveZ,
+      input.moveX,
+      input.jumpHeld,
+      input.actionJustPressed,
+      input.actionHeld,
+      terrain,
+      collision,
+      otherVehicles,
+      false,
+    );
+  }
+
+  private stepPhysics(
+    dt: number,
+    throttle: number,
+    steerInput: number,
+    footBrake: boolean,
+    actionJustPressed: boolean,
+    actionHeld: boolean,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+    passive: boolean,
+  ): void {
     const loadFrac = this.loadM3 / TRUCK_CAPACITY_M3;
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
-    const waterSlow = 1 - this.waterDepth * 0.36;
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water) {
+      this.waterDepth = water.depth;
+    }
+    const waterDrag = 1 + this.waterDepth * 0.95;
+    const waterSlow = 1 / waterDrag;
     const sandFactor = clamp(1 - looseDepth * 0.16, 0.72, 1.0) * waterSlow;
 
     // Weight + loose dirt inertia
@@ -735,47 +799,62 @@ export class DumpTruck implements IVehicle {
     const accel = (12.4 - loadFrac * 5.2) * sandFactor;
     const steerRate = (82 - loadFrac * 24) * (0.85 + 0.15 * sandFactor);
 
-    const throttle = input.moveZ;
-    const steerInput = input.moveX;
     this.lastThrottle = throttle;
     this.lastSteer = steerInput;
-    this.steerAngleDeg += (-steerInput * 28 - this.steerAngleDeg) * (1 - Math.exp(-12 * dt));
-
-    // Gravity along chassis slope pulls uphill/downhill realistically
-    const pitchRad = (this.pitchDeg * Math.PI) / 180;
-    const slopePull = -Math.sin(pitchRad) * (8.5 + loadFrac * 4.5);
-
-    if (Math.abs(throttle) > 0.05) {
-      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
-      this.speed = moveToward(this.speed, targetSpeed, accel * dt);
-      if (throttle > 0 && slopePull < 0) {
-        this.speed += slopePull * 0.35 * dt;
-      }
-    } else {
-      const rollingDrag = Math.exp(-(2.4 + loadFrac * 1.1 + looseDepth * 0.8) * dt);
-      this.speed = (this.speed + slopePull * dt) * rollingDrag;
-      if (Math.abs(this.speed) < 0.08 && Math.abs(this.pitchDeg) < 6) {
-        this.speed = 0;
-      }
-    }
-
-    if (input.jumpHeld) {
-      this.speed = moveToward(this.speed, 0, (25 - loadFrac * 6) * dt);
-    }
-
-    if (Math.abs(this.speed) > 0.25 && Math.abs(steerInput) > 0.04) {
-      const speedFactor = clamp(Math.abs(this.speed) / 5.5, 0.25, 1.0);
-      const dirSign = this.speed >= 0 ? 1 : -1;
-      this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
+    if (!passive) {
+      this.steerAngleDeg += (-steerInput * 28 - this.steerAngleDeg) * (1 - Math.exp(-12 * dt));
     }
 
     const yawRad = (this.yawDeg * Math.PI) / 180;
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
-    const vx = fwdX * this.speed;
-    const vz = fwdZ * this.speed;
 
-    if (Math.abs(this.speed) > 0.03 || Math.abs(steerInput) > 0.04) {
+    // True terrain slope gravity along vehicle longitudinal axis
+    const slopeNormal = new Vec3(0, 1, 0);
+    terrain.sampleNormal(this.pos.x, this.pos.z, slopeNormal);
+    const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
+    const slopePull = downhillFwd * (11.5 + loadFrac * 6.5);
+
+    if (this.parkingBrake || footBrake) {
+      this.speed = moveToward(this.speed, 0, (28 - loadFrac * 5) * dt);
+      if (Math.abs(slopePull) > 5.8 && !footBrake) {
+        this.speed += (slopePull - Math.sign(slopePull) * 5.8) * 0.35 * dt;
+      }
+    } else if (!passive && Math.abs(throttle) > 0.05) {
+      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
+      // Uphill climbs slow noticeably, especially with heavy load
+      const uphillPenalty =
+        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * (0.045 + loadFrac * 0.03), 0.42, 1.0) : 1.0;
+      this.speed = moveToward(this.speed, targetSpeed * uphillPenalty, accel * dt);
+      this.speed += slopePull * 0.25 * dt;
+    } else {
+      const rollingDrag = Math.exp(-(0.55 + loadFrac * 0.35 + looseDepth * 1.15 + this.waterDepth * 1.8) * dt);
+      this.speed = (this.speed + slopePull * dt) * rollingDrag;
+      if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.85) {
+        this.speed = 0;
+      }
+    }
+
+    if (!passive && Math.abs(this.speed) > 0.25 && Math.abs(steerInput) > 0.04) {
+      const speedFactor = clamp(Math.abs(this.speed) / 5.5, 0.25, 1.0);
+      const dirSign = this.speed >= 0 ? 1 : -1;
+      this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
+    }
+
+    const activeYawRad = (this.yawDeg * Math.PI) / 180;
+    const afwdX = Math.sin(activeYawRad);
+    const afwdZ = Math.cos(activeYawRad);
+    let vx = afwdX * this.speed;
+    let vz = afwdZ * this.speed;
+
+    // Downstream river push in water (stronger when deeper, slightly damped when brake holds)
+    if (water && water.depth > 0.12 && water.flowSpeed > 0.05) {
+      const flowWeight = clamp(water.depth * 0.52, 0, 0.9) * (this.parkingBrake ? 0.25 : 1.0);
+      vx += water.flowX * water.flowSpeed * flowWeight;
+      vz += water.flowZ * water.flowSpeed * flowWeight;
+    }
+
+    if (Math.hypot(vx, vz) > 0.03 || Math.abs(steerInput) > 0.04) {
       const prevX = this.pos.x;
       const prevZ = this.pos.z;
       const res = collision.resolveSweptObbMotion(
@@ -785,7 +864,7 @@ export class DumpTruck implements IVehicle {
         prevZ + vz * dt,
         1.55,
         2.75,
-        yawRad,
+        activeYawRad,
         vx,
         vz,
         otherVehicles,
@@ -796,17 +875,17 @@ export class DumpTruck implements IVehicle {
       this.pos.x = res.x;
       this.pos.z = res.z;
       if (res.collided) {
-        this.speed *= 0.35;
+        this.speed *= 0.25;
       }
     }
 
     // 4-corner spring-damper suspension sampling (prevent center belly sinking into crests)
-    const rightX = Math.cos(yawRad);
-    const rightZ = -Math.sin(yawRad);
-    const hFL = terrain.sampleHeight(this.pos.x + fwdX * 1.95 - rightX * 1.35, this.pos.z + fwdZ * 1.95 - rightZ * 1.35);
-    const hFR = terrain.sampleHeight(this.pos.x + fwdX * 1.95 + rightX * 1.35, this.pos.z + fwdZ * 1.95 + rightZ * 1.35);
-    const hRL = terrain.sampleHeight(this.pos.x - fwdX * 1.75 - rightX * 1.35, this.pos.z - fwdZ * 1.75 - rightZ * 1.35);
-    const hRR = terrain.sampleHeight(this.pos.x - fwdX * 1.75 + rightX * 1.35, this.pos.z - fwdZ * 1.75 + rightZ * 1.35);
+    const rightX = Math.cos(activeYawRad);
+    const rightZ = -Math.sin(activeYawRad);
+    const hFL = terrain.sampleHeight(this.pos.x + afwdX * 1.95 - rightX * 1.35, this.pos.z + afwdZ * 1.95 - rightZ * 1.35);
+    const hFR = terrain.sampleHeight(this.pos.x + afwdX * 1.95 + rightX * 1.35, this.pos.z + afwdZ * 1.95 + rightZ * 1.35);
+    const hRL = terrain.sampleHeight(this.pos.x - afwdX * 1.75 - rightX * 1.35, this.pos.z - afwdZ * 1.75 - rightZ * 1.35);
+    const hRR = terrain.sampleHeight(this.pos.x - afwdX * 1.75 + rightX * 1.35, this.pos.z - afwdZ * 1.75 + rightZ * 1.35);
     const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
 
     const cargoSag = loadFrac * 0.18;
@@ -849,7 +928,7 @@ export class DumpTruck implements IVehicle {
 
     // Hydraulic bed dump: ONLY tips the truck's own loaded dirt
     this.activeDumping = false;
-    if ((input.actionJustPressed || input.actionHeld) && this.loadM3 > 0.01) {
+    if (!passive && (actionJustPressed || actionHeld) && this.loadM3 > 0.01) {
       this.isDumping = true;
     }
 
@@ -857,8 +936,8 @@ export class DumpTruck implements IVehicle {
       this.bedTiltDeg = moveToward(this.bedTiltDeg, -46, 75 * dt);
       if (this.bedTiltDeg <= -18 && this.loadM3 > 0.005) {
         const dumpAmount = Math.min(this.loadM3, 4.2 * dt);
-        const tailX = this.pos.x - fwdX * 3.7;
-        const tailZ = this.pos.z - fwdZ * 3.7;
+        const tailX = this.pos.x - afwdX * 3.7;
+        const tailZ = this.pos.z - afwdZ * 3.7;
         const protectedFootprints = this.collectDumpProtection(otherVehicles);
         const added = terrain.dumpBrush(tailX, tailZ, 2.6, dumpAmount, protectedFootprints);
         if (added > 0) {
@@ -866,14 +945,14 @@ export class DumpTruck implements IVehicle {
           this.loadM3 = Math.max(0, this.loadM3 - added);
           const insideDropOff = this.deliveryHost?.isInsideDropOffZone(tailX, tailZ) ?? false;
           this.deliveryHost?.onTruckDumped(added, insideDropOff);
-          this.emitDumpParticles(tailX, terrain.sampleHeight(tailX, tailZ) + 0.6, tailZ, -fwdX, -fwdZ, dt);
+          this.emitDumpParticles(tailX, terrain.sampleHeight(tailX, tailZ) + 0.6, tailZ, -afwdX, -afwdZ, dt);
         } else {
           this.isDumping = false;
         }
       }
       if (this.loadM3 <= 0.005) {
         this.loadM3 = 0;
-        if (!input.actionHeld) {
+        if (!actionHeld) {
           this.isDumping = false;
         }
       }
@@ -882,19 +961,19 @@ export class DumpTruck implements IVehicle {
     }
 
     const speedAbs = Math.abs(this.speed);
-    if (speedAbs > 1.4) {
+    if (speedAbs > 1.4 && this.waterDepth < 0.2) {
       this.dustTimer += dt * (speedAbs / 5.5);
       if (this.dustTimer >= 0.14) {
         this.dustTimer = 0;
-        const backX = this.pos.x - fwdX * 2.5 + (Math.random() - 0.5) * 1.8;
-        const backZ = this.pos.z - fwdZ * 2.5 + (Math.random() - 0.5) * 1.8;
+        const backX = this.pos.x - afwdX * 2.5 + (Math.random() - 0.5) * 1.8;
+        const backZ = this.pos.z - afwdZ * 2.5 + (Math.random() - 0.5) * 1.8;
         this.particles.emitDust(
           backX,
           terrain.sampleHeight(backX, backZ) + 0.25,
           backZ,
-          -fwdX * 1.2,
+          -afwdX * 1.2,
           0.95 + Math.random() * 0.5,
-          -fwdZ * 1.2,
+          -afwdZ * 1.2,
           0.5,
           1.35,
           0.72,
@@ -992,16 +1071,17 @@ export class DumpTruck implements IVehicle {
 
   getHudState(): VehicleHudState {
     const pct = Math.round((this.loadM3 / TRUCK_CAPACITY_M3) * 100);
+    const brakeTag = this.parkingBrake ? ' • [PARK BRAKE ON]' : '';
     return {
       id: this.id,
       label: this.label,
       speedKmh: Math.abs(this.speed) * 3.6,
       loadPercent: pct,
-      loadLabel: `Bed ${pct}% (${this.loadM3.toFixed(1)} m³)`,
+      loadLabel: `Bed ${pct}% (${this.loadM3.toFixed(1)} m³)${brakeTag}`,
       hint:
         this.loadM3 > 0.01
-          ? 'WASD drive • Space brake • E tip bed anywhere • F exit • R unstuck'
-          : 'WASD drive • Space brake • Park by Excavator to load • F exit • R unstuck',
+          ? `WASD drive • Space/B brake • E tip bed${brakeTag} • F exit • R bank/upright`
+          : `WASD drive • Space/B brake • Load from Excavator/Loader${brakeTag} • F exit • R bank/upright`,
     };
   }
 
@@ -1013,6 +1093,7 @@ export class DumpTruck implements IVehicle {
       yaw: this.yawDeg,
       extra: {
         loadM3: this.loadM3,
+        parkingBrake: this.parkingBrake,
       },
     };
   }
@@ -1023,6 +1104,7 @@ export class DumpTruck implements IVehicle {
     if (typeof data.extra?.loadM3 === 'number') {
       this.setLoadM3(data.extra.loadM3);
     }
+    this.parkingBrake = Boolean(data.extra?.parkingBrake);
     this.speed = 0;
     this.updateVisuals();
   }

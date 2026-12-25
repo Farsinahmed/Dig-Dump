@@ -143,6 +143,10 @@ export class CollisionWorld {
     return [...this.staticObstacles, ...this.streamedObstacles];
   }
 
+  getKnockProps(): readonly KnockOverProp[] {
+    return this.knockProps;
+  }
+
   addKnockOverProp(kind: KnockOverKind, x: number, z: number, terrain?: TerrainSurface): void {
     const prop: KnockOverProp = {
       kind,
@@ -570,10 +574,25 @@ export class CollisionWorld {
 
     for (let i = 0; i < this.knockProps.length; i++) {
       const p = this.knockProps[i];
-      const moving = Math.abs(p.vx) > 0.01 || Math.abs(p.vz) > 0.01 || Math.abs(p.tipVel) > 0.01;
+      const water = terrain.sampleWaterState?.(p.x, p.z);
+      const inWater = (water?.depth ?? 0) > 0.08;
+      const moving =
+        Math.abs(p.vx) > 0.01 || Math.abs(p.vz) > 0.01 || Math.abs(p.tipVel) > 0.01 || inWater;
 
       if (moving) {
-        anyActive = true;
+        if (inWater && water && water.flowSpeed > 0.01) {
+          // Buoyant loose props drift with the river current and tip horizontally like floating barrels/cones
+          const pushFactor = clamp(water.depth * 1.1, 0.25, 1.0);
+          p.vx += (water.flowX * water.flowSpeed - p.vx) * Math.min(1, 2.4 * dt) * pushFactor;
+          p.vz += (water.flowZ * water.flowSpeed - p.vz) * Math.min(1, 2.4 * dt) * pushFactor;
+          if (p.tipAngle < 1.35) {
+            p.tipDirX = water.flowX || 1;
+            p.tipDirZ = water.flowZ || 0;
+            p.tipAngle = Math.min(1.42, p.tipAngle + 1.8 * dt);
+          }
+          anyActive = true;
+        }
+
         p.x = clamp(p.x + p.vx * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
         p.z = clamp(p.z + p.vz * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
 
@@ -589,12 +608,16 @@ export class CollisionWorld {
           }
         }
 
-        const damp = Math.exp(-3.8 * dt);
-        p.vx *= damp;
-        p.vz *= damp;
-        if (Math.hypot(p.vx, p.vz) < 0.04) {
-          p.vx = 0;
-          p.vz = 0;
+        if (!inWater) {
+          const damp = Math.exp(-3.8 * dt);
+          p.vx *= damp;
+          p.vz *= damp;
+          if (Math.hypot(p.vx, p.vz) < 0.04) {
+            p.vx = 0;
+            p.vz = 0;
+          }
+        } else {
+          anyActive = true;
         }
 
         p.tipAngle += p.tipVel * dt;
@@ -605,11 +628,16 @@ export class CollisionWorld {
         } else if (p.tipAngle > 0 && p.tipAngle < 1.5) {
           p.tipVel += 12 * dt;
         }
+        if (Math.abs(p.vx) > 0.02 || Math.abs(p.vz) > 0.02) {
+          anyActive = true;
+        }
       }
 
       const groundY = terrain.sampleHeight(p.x, p.z);
-      if (Math.abs(groundY - p.y) > 0.002) {
-        p.y = groundY;
+      const floatY = inWater && water ? water.surfaceY - p.height * 0.22 : groundY;
+      const targetY = Math.max(groundY, floatY);
+      if (Math.abs(targetY - p.y) > 0.002) {
+        p.y += (targetY - p.y) * (inWater ? Math.min(1, 6 * dt) : 1);
         anyActive = true;
       }
     }

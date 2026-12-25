@@ -98,7 +98,7 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     }
   }
 
-  const validVehIds: VehicleId[] = ['excavator', 'dumpTruck', 'dirtBike', 'player'];
+  const validVehIds: VehicleId[] = ['excavator', 'dumpTruck', 'wheelLoader', 'dirtBike', 'player'];
   const activeVehicle: VehicleId = validVehIds.includes(obj.activeVehicle as VehicleId)
     ? (obj.activeVehicle as VehicleId)
     : 'player';

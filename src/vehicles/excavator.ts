@@ -114,6 +114,7 @@ export class Excavator implements IVehicle {
   private lastThrottle = 0;
   private lastSteer = 0;
   private waterDepth = 0;
+  private parkingBrake = false;
   private hydAudioRate = 0;
   private scrapeActive = false;
   private pourActive = false;
@@ -509,6 +510,15 @@ export class Excavator implements IVehicle {
     this.transferHost = host;
   }
 
+  isParkingBrakeOn(): boolean {
+    return this.parkingBrake;
+  }
+
+  toggleParkingBrake(): boolean {
+    this.parkingBrake = !this.parkingBrake;
+    return this.parkingBrake;
+  }
+
   setWaterDepth(depth: number): void {
     this.waterDepth = clamp(depth, 0, 1);
   }
@@ -682,6 +692,12 @@ export class Excavator implements IVehicle {
   }
 
   resetUpright(terrain: TerrainSurface): void {
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water && water.depth > 0.25 && terrain.findNearestDryBank) {
+      const bank = terrain.findNearestDryBank(this.pos.x, this.pos.z);
+      this.pos.x = bank.x;
+      this.pos.z = bank.z;
+    }
     const b = terrain.halfSize - 7;
     this.pos.x = clamp(this.pos.x, -b, b);
     this.pos.z = clamp(this.pos.z, -b, b);
@@ -698,6 +714,16 @@ export class Excavator implements IVehicle {
     this.syncTransforms();
   }
 
+  passiveUpdate(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    this.stepPhysics(dt, 0, 0, terrain, collision, otherVehicles, true);
+    this.updateVisuals();
+  }
+
   fixedUpdate(
     dt: number,
     input: ControlInput,
@@ -705,12 +731,25 @@ export class Excavator implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
-    const turn = input.moveX;
-    const throttle = input.moveZ;
+    if (input.parkingBrakeJustPressed) {
+      this.parkingBrake = !this.parkingBrake;
+    }
+    this.stepPhysics(dt, input.moveZ, input.moveX, terrain, collision, otherVehicles, false);
+  }
+
+  private stepPhysics(
+    dt: number,
+    throttle: number,
+    turn: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+    passive: boolean,
+  ): void {
     this.lastThrottle = throttle;
     this.lastSteer = turn;
 
-    if (Math.abs(turn) > 0.04) {
+    if (!passive && Math.abs(turn) > 0.04) {
       this.yawDeg -= turn * TRACK_TURN_SPEED * dt;
     }
 
@@ -718,16 +757,40 @@ export class Excavator implements IVehicle {
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
 
-    // Heavy tracked inertia & grippy steep climb (scaled lightly by water depth)
-    const pitchSlopeFactor = clamp(1 - Math.abs(this.pitchDeg) / 72, 0.55, 1.0);
-    const waterSlow = 1 - this.waterDepth * 0.38;
-    const targetSpeed =
-      Math.abs(throttle) > 0.04 ? throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow : 0;
-    this.speed = moveToward(this.speed, targetSpeed, (Math.abs(targetSpeed) > 0.05 ? 14 : 18) * dt);
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water) {
+      this.waterDepth = water.depth;
+    }
+    const slopeNormal = new Vec3(0, 1, 0);
+    terrain.sampleNormal(this.pos.x, this.pos.z, slopeNormal);
+    const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
 
-    if (Math.abs(this.speed) > 0.02 || Math.abs(turn) > 0.04) {
-      const vx = fwdX * this.speed;
-      const vz = fwdZ * this.speed;
+    // Tracked cleats hold gentle slopes (<= 18 deg) firmly; slide only on very steep slopes
+    const pitchSlopeFactor = clamp(1 - Math.abs(this.pitchDeg) / 72, 0.55, 1.0);
+    const waterSlow = 1 / (1 + this.waterDepth * 0.9);
+    const steepSlipThreshold = 0.31; // sin(~18°)
+
+    if (this.parkingBrake) {
+      this.speed = moveToward(this.speed, 0, 22 * dt);
+    } else if (!passive && Math.abs(throttle) > 0.04) {
+      const targetSpeed = throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow;
+      this.speed = moveToward(this.speed, targetSpeed, 14 * dt);
+    } else if (Math.abs(downhillFwd) > steepSlipThreshold) {
+      const excessSlip = (Math.abs(downhillFwd) - steepSlipThreshold) * Math.sign(downhillFwd);
+      this.speed = (this.speed + excessSlip * 11.5 * dt) * Math.exp(-(2.4 + this.waterDepth * 1.4) * dt);
+    } else {
+      this.speed = moveToward(this.speed, 0, 18 * dt);
+    }
+
+    let vx = fwdX * this.speed;
+    let vz = fwdZ * this.speed;
+    if (water && water.depth > 0.2 && water.flowSpeed > 0.05) {
+      const flowWeight = clamp(water.depth * 0.28, 0, 0.5) * (this.parkingBrake ? 0.2 : 1.0);
+      vx += water.flowX * water.flowSpeed * flowWeight;
+      vz += water.flowZ * water.flowSpeed * flowWeight;
+    }
+
+    if (Math.hypot(vx, vz) > 0.02 || Math.abs(turn) > 0.04) {
       const prevX = this.pos.x;
       const prevZ = this.pos.z;
       const res = collision.resolveSweptObbMotion(
@@ -762,7 +825,7 @@ export class Excavator implements IVehicle {
     this.syncTransforms();
 
     // Dust trail behind tracks
-    if (this.speedKmh > 2.2) {
+    if (this.speedKmh > 2.2 && this.waterDepth < 0.2) {
       this.dustTimer += dt * (this.speedKmh / 10);
       if (this.dustTimer >= 0.16) {
         this.dustTimer = 0;
@@ -1243,13 +1306,14 @@ export class Excavator implements IVehicle {
 
   getHudState(): VehicleHudState {
     const pct = Math.round((this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3) * 100);
+    const brakeTag = this.parkingBrake ? ' [BRAKE ON]' : '';
     return {
       id: this.id,
       label: this.label,
       speedKmh: this.speedKmh,
       loadPercent: pct,
-      loadLabel: `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)`,
-      hint: 'WASD drive • Aim green ring & Click/E JCB dig • E/Click near Truck loads bed • F exit • R unstuck',
+      loadLabel: `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)${brakeTag}`,
+      hint: `WASD drive • Aim green ring & Click/E JCB dig • B brake${brakeTag} • F exit • R bank/unstuck`,
     };
   }
 
@@ -1262,6 +1326,7 @@ export class Excavator implements IVehicle {
       extra: {
         cabYaw: this.cabLocalYawDeg,
         bucketM3: this.bucketM3,
+        parkingBrake: this.parkingBrake,
       },
     };
   }
@@ -1271,6 +1336,7 @@ export class Excavator implements IVehicle {
     this.yawDeg = data.yaw;
     if (typeof data.extra?.cabYaw === 'number') this.cabLocalYawDeg = data.extra.cabYaw;
     if (typeof data.extra?.bucketM3 === 'number') this.setBucketM3(data.extra.bucketM3);
+    this.parkingBrake = Boolean(data.extra?.parkingBrake);
     this.cyclePhase = 'idleAim';
     this.updateVisuals();
   }

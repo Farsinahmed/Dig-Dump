@@ -11,6 +11,9 @@ export interface TouchControlsDom {
   btnSwitch: HTMLButtonElement;
   btnResetCamera?: HTMLButtonElement;
   btnBikeVariant?: HTMLButtonElement;
+  btnBrake?: HTMLButtonElement;
+  btnArmUp?: HTMLButtonElement;
+  btnArmDown?: HTMLButtonElement;
 }
 
 const TAP_MAX_DIST_PX = 10;
@@ -54,6 +57,8 @@ export class InputManager {
   private joyY = 0;
   private touchActionHeld = false;
   private touchJumpHeld = false;
+  private touchArmUpHeld = false;
+  private touchArmDownHeld = false;
   private touchDom: TouchControlsDom | null = null;
 
   // Edge-triggered queues consumed per fixed step
@@ -63,6 +68,8 @@ export class InputManager {
   private resetQueued = false;
   private resetCameraQueued = false;
   private debugCollidersQueued = false;
+  private parkingBrakeQueued = false;
+  private bucketLiftDeltaQueued = 0;
   private bikeVariantQueued = false;
   private cycleVehicleQueued = false;
   private selectVehicleId: VehicleId | null = null;
@@ -154,6 +161,21 @@ export class InputManager {
         this.bikeVariantQueued = true;
       });
     }
+    if (dom.btnBrake) {
+      this.bindTapButton(dom.btnBrake, () => {
+        this.parkingBrakeQueued = true;
+      });
+    }
+    if (dom.btnArmUp) {
+      this.bindHoldButton(dom.btnArmUp, (held) => {
+        this.touchArmUpHeld = held;
+      });
+    }
+    if (dom.btnArmDown) {
+      this.bindHoldButton(dom.btnArmDown, (held) => {
+        this.touchArmDownHeld = held;
+      });
+    }
   }
 
   private bindHoldButton(btn: HTMLButtonElement, onHoldChange: (held: boolean) => void): void {
@@ -225,21 +247,23 @@ export class InputManager {
         if (!e.repeat) this.cycleVehicleQueued = true;
         return;
       }
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown') {
         e.preventDefault();
-        if (!e.repeat) this.jumpQueued = true;
+        if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
       }
       if (!e.repeat) {
         if (e.code === 'KeyE') this.actionQueued = true;
         if (e.code === 'KeyF') this.enterExitQueued = true;
         if (e.code === 'KeyR') this.resetQueued = true;
         if (e.code === 'KeyC') this.resetCameraQueued = true;
-        if (e.code === 'KeyB') this.debugCollidersQueued = true;
+        if (e.code === 'KeyV') this.debugCollidersQueued = true;
+        if (e.code === 'KeyB') this.parkingBrakeQueued = true;
         if (e.code === 'KeyQ') this.bikeVariantQueued = true;
         if (e.code === 'Digit1') this.selectVehicleId = 'excavator';
         if (e.code === 'Digit2') this.selectVehicleId = 'dumpTruck';
         if (e.code === 'Digit3') this.selectVehicleId = 'dirtBike';
         if (e.code === 'Digit4') this.selectVehicleId = 'player';
+        if (e.code === 'Digit5') this.selectVehicleId = 'wheelLoader';
       }
       this.keys.add(e.code);
     });
@@ -418,7 +442,11 @@ export class InputManager {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.zoomDelta += e.deltaY * 0.02;
+        if (e.shiftKey) {
+          this.bucketLiftDeltaQueued += -Math.sign(e.deltaY) * Math.min(2.5, Math.max(0.5, Math.abs(e.deltaY) * 0.015));
+        } else {
+          this.zoomDelta += e.deltaY * 0.02;
+        }
       },
       { passive: false },
     );
@@ -463,6 +491,10 @@ export class InputManager {
       this.leftOrbitStarted ||
       touchOrbitActive;
 
+    let bucketLiftHeld = 0;
+    if (this.keys.has('PageUp') || this.touchArmUpHeld) bucketLiftHeld += 1;
+    if (this.keys.has('PageDown') || this.touchArmDownHeld) bucketLiftHeld -= 1;
+
     const snapshot: ControlInput = {
       moveX,
       moveZ,
@@ -474,6 +506,9 @@ export class InputManager {
       resetJustPressed: this.resetQueued,
       resetCameraJustPressed: this.resetCameraQueued,
       debugCollidersJustPressed: this.debugCollidersQueued,
+      parkingBrakeJustPressed: this.parkingBrakeQueued,
+      bucketLiftHeld,
+      bucketLiftDelta: this.bucketLiftDeltaQueued,
       bikeVariantJustPressed: this.bikeVariantQueued,
       cycleVehicleJustPressed: this.cycleVehicleQueued,
       selectVehicleId: this.selectVehicleId,
@@ -496,6 +531,8 @@ export class InputManager {
     this.resetQueued = false;
     this.resetCameraQueued = false;
     this.debugCollidersQueued = false;
+    this.parkingBrakeQueued = false;
+    this.bucketLiftDeltaQueued = 0;
     this.bikeVariantQueued = false;
     this.cycleVehicleQueued = false;
     this.selectVehicleId = null;

@@ -1,0 +1,1084 @@
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  Entity,
+  GraphicsDevice,
+  MeshInstance,
+  Quat,
+  RoundedBoxGeometry,
+  SphereGeometry,
+  Vec3,
+} from 'playcanvas';
+import { PALETTE } from '../core/palette';
+import { ToonMaterialFactory } from '../core/toonMaterial';
+import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import type { ProceduralTextureBank } from '../core/textureAtlas';
+import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
+import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
+import { ParticlePool } from '../core/particlePool';
+import { WheelBatcher } from './wheelBatcher';
+import type {
+  BoardingMountInfo,
+  CameraTargetConfig,
+  ControlInput,
+  IVehicle,
+  VehicleHudState,
+  VehicleSaveData,
+} from './types';
+
+export const LOADER_CAPACITY_M3 = 3.2;
+const WHEEL_RADIUS = 0.78;
+const WHEEL_WIDTH = 0.56;
+
+const LOADER_YELLOW = '#F2A91A';
+const LOADER_DARK = '#2B3038';
+const GLASS_TINT = '#A5DDF5';
+const PISTON_CHROME = '#E8EEF2';
+const STEEL_EDGE = '#4A525D';
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function moveToward(cur: number, target: number, maxDelta: number): number {
+  if (Math.abs(target - cur) <= maxDelta) return target;
+  return cur + Math.sign(target - cur) * maxDelta;
+}
+
+export interface LoaderTransferHost {
+  tryLoadDumpTruck(worldX: number, worldY: number, worldZ: number, amountM3: number): number;
+}
+
+/**
+ * Articulated Front-End Wheel Loader with lift arms, hydraulic bucket curl,
+ * ground loose-dirt Push Mode, Scoop & Lift Dump Mode, slope rollback, parking brake,
+ * and shared `WheelBatcher` treaded wheels.
+ */
+export class WheelLoader implements IVehicle {
+  readonly id = 'wheelLoader' as const;
+  readonly label = 'Wheel Loader';
+
+  readonly entity: Entity;
+  private readonly rearPivot: Entity;
+  private readonly frontFramePivot: Entity;
+  private readonly seatAnchor: Entity;
+  private readonly liftArmPivot: Entity;
+  private readonly bucketPivot: Entity;
+  private readonly bucketDirtEntity: Entity;
+
+  private readonly wheelSlots: number[] = [];
+  private wheelSpinDeg = 0;
+
+  private readonly pos = new Vec3(-2, 0, -23);
+  private yawDeg = 14;
+  private articulationDeg = 0;
+  private speed = 0;
+  private speedKmh = 0;
+  private lastThrottle = 0;
+  private lastSteer = 0;
+  private pitchDeg = 0;
+  private rollDeg = 0;
+  private pitchVel = 0;
+  private rollVel = 0;
+  private verticalVel = 0;
+
+  private parkingBrake = false;
+  private waterDepth = 0;
+
+  /** 0 = ground level push/scoop, 1 = raised high above truck bed. */
+  private armHeightNorm = 0.08;
+  private bucketCurlDeg = 6;
+  private bucketM3 = 0;
+
+  private pushActive = false;
+  private scoopActive = false;
+  private pourActive = false;
+  private hydAudioRate = 0;
+  private dustTimer = 0;
+  private particleTimer = 0;
+
+  private readonly camTarget = new Vec3();
+  private readonly scratchWheelPos = new Vec3();
+  private readonly scratchWheelQuat = new Quat();
+  private readonly bucketCenterScratch = new Vec3();
+  private readonly mountEntryScratch = new Vec3();
+  private readonly mountSeatScratch = new Vec3();
+  private readonly slopeNormalScratch = new Vec3(0, 1, 0);
+  private readonly particles: ParticlePool;
+  private readonly wheelBatcher: WheelBatcher;
+  private transferHost: LoaderTransferHost | null = null;
+
+  constructor(
+    device: GraphicsDevice,
+    materials: ToonMaterialFactory,
+    terrain: TerrainSurface,
+    particles: ParticlePool,
+    wheelBatcher: WheelBatcher,
+    textures?: ProceduralTextureBank,
+  ) {
+    this.particles = particles;
+    this.wheelBatcher = wheelBatcher;
+
+    this.entity = new Entity('WheelLoaderRoot');
+    this.rearPivot = new Entity('WheelLoaderRear');
+    this.frontFramePivot = new Entity('WheelLoaderFrontFrame');
+    this.seatAnchor = new Entity('WheelLoaderSeatAnchor');
+    this.liftArmPivot = new Entity('WheelLoaderLiftArms');
+    this.bucketPivot = new Entity('WheelLoaderBucket');
+
+    this.entity.addChild(this.rearPivot);
+    this.rearPivot.addChild(this.frontFramePivot);
+    this.frontFramePivot.setLocalPosition(0, 0, 0.35);
+
+    this.seatAnchor.setLocalPosition(0, 1.85, -0.35);
+    this.rearPivot.addChild(this.seatAnchor);
+
+    this.liftArmPivot.setLocalPosition(0, 1.48, 0.42);
+    this.frontFramePivot.addChild(this.liftArmPivot);
+
+    this.bucketPivot.setLocalPosition(0, -0.68, 2.25);
+    this.liftArmPivot.addChild(this.bucketPivot);
+
+    const metalMat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      diffuseMap: textures?.vehicleAtlas,
+      gloss: 0.3,
+      keyTag: textures ? 'veh-atlas-metal' : 'notex',
+    });
+
+    const chromeMat = materials.getToonMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      gloss: 0.72,
+      keyTag: 'loader-chrome',
+    });
+
+    const glassMat = materials.getToonMaterial({
+      color: GLASS_TINT,
+      vertexColors: false,
+      opacity: 0.42,
+      gloss: 0.78,
+      keyTag: 'loader-glass',
+    });
+
+    // Rear power module, ROPS cab, hood louvers, exhaust, mirrors & beacon
+    const rearParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.12, 0.42, 1.25), radius: 0.08 }),
+        transform: trsMatrix(0, 0.92, -0.95),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(1.18, 0.46, 0.32), radius: 0.1 }),
+        transform: trsMatrix(0, 0.96, -2.05),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.92, 0.08, 0.04) }),
+        transform: trsMatrix(0, 0.94, -2.38),
+        colorHex: PALETTE.truckRed,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.86, 0.56, 0.84), radius: 0.1 }),
+        transform: trsMatrix(0, 1.62, -1.28),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Side engine cooling vents
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.04, 0.32, 0.52) }),
+        transform: trsMatrix(-0.87, 1.64, -1.25),
+        colorHex: LOADER_DARK,
+        atlasTile: [0, 1, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.04, 0.32, 0.52) }),
+        transform: trsMatrix(0.87, 1.64, -1.25),
+        colorHex: LOADER_DARK,
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Rear fender arches
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.08, 0.86), radius: 0.04 }),
+        transform: trsMatrix(-1.26, 1.62, -1.28),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.08, 0.86), radius: 0.04 }),
+        transform: trsMatrix(1.26, 1.62, -1.28),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      // Vertical exhaust pipe & angled tip
+      {
+        geometry: new CylinderGeometry({ radius: 0.09, height: 1.05, capSegments: 10 }),
+        transform: trsMatrix(0.62, 2.48, -1.52),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.08, height: 0.28, capSegments: 10 }),
+        transform: trsMatrix(0.62, 3.06, -1.58, -32, 0, 0),
+        colorHex: PISTON_CHROME,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Cab floor, ROPS pillars & overhanging roof
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.9, 0.14, 0.72), radius: 0.04 }),
+        transform: trsMatrix(0, 1.46, -0.22),
+        colorHex: LOADER_DARK,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.08, 0.68, 0.08) }),
+        transform: trsMatrix(-0.82, 2.24, 0.42),
+        colorHex: LOADER_DARK,
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.08, 0.68, 0.08) }),
+        transform: trsMatrix(0.82, 2.24, 0.42),
+        colorHex: LOADER_DARK,
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.08, 0.68, 0.08) }),
+        transform: trsMatrix(-0.82, 2.24, -0.74),
+        colorHex: LOADER_DARK,
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.08, 0.68, 0.08) }),
+        transform: trsMatrix(0.82, 2.24, -0.74),
+        colorHex: LOADER_DARK,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.96, 0.1, 0.86), radius: 0.06 }),
+        transform: trsMatrix(0, 2.98, -0.18),
+        colorHex: PALETTE.creamWhite,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.11, height: 0.18, capSegments: 10 }),
+        transform: trsMatrix(0, 3.16, -0.28),
+        colorHex: '#FF8C1A',
+      },
+      // Cab interior seat + steering console
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.28, 0.28, 0.24), radius: 0.05 }),
+        transform: trsMatrix(0, 1.82, -0.35),
+        colorHex: '#1D2025',
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.07, 0.26, 0.07) }),
+        transform: trsMatrix(0, 1.85, 0.18, -22, 0, 0),
+        colorHex: LOADER_DARK,
+      },
+      // Rear tail lights
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
+        transform: trsMatrix(-0.88, 1.24, -2.35),
+        colorHex: PALETTE.truckRed,
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
+        transform: trsMatrix(0.88, 1.24, -2.35),
+        colorHex: PALETTE.truckRed,
+      },
+    ];
+    this.rearPivot.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(mergeGeometries(device, rearParts, true), metalMat),
+        new MeshInstance(
+          mergeGeometries(
+            device,
+            [
+              {
+                geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 0.56, 0.54) }),
+                transform: trsMatrix(0, 2.24, -0.16),
+                colorHex: GLASS_TINT,
+              },
+            ],
+            false,
+          ),
+          glassMat,
+        ),
+      ],
+      castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Articulated front chassis frame + mudguards + work lamps
+    const frontParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.95, 0.44, 1.05), radius: 0.08 }),
+        transform: trsMatrix(0, 0.94, 0.85),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.45, 0.18, 0.45), radius: 0.06 }),
+        transform: trsMatrix(0, 0.88, 0.02),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.08, 0.72), radius: 0.04 }),
+        transform: trsMatrix(-1.26, 1.62, 1.15),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.08, 0.72), radius: 0.04 }),
+        transform: trsMatrix(1.26, 1.62, 1.15),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+      // Front LED headlights
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
+        transform: trsMatrix(-0.88, 1.54, 1.88),
+        colorHex: '#FFF5CC',
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
+        transform: trsMatrix(0.88, 1.54, 1.88),
+        colorHex: '#FFF5CC',
+      },
+    ];
+    this.frontFramePivot.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, frontParts, true), metalMat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Twin Lift Arms + hydraulic cylinder + cross brace
+    const liftParts: GeometryPart[] = [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.14, 1.28), radius: 0.04 }),
+        transform: trsMatrix(-0.62, -0.32, 1.12, 16, 0, 0),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.14, 1.28), radius: 0.04 }),
+        transform: trsMatrix(0.62, -0.32, 1.12, 16, 0, 0),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.64, 0.12, 0.12) }),
+        transform: trsMatrix(0, -0.22, 1.35),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 0, 2, 2],
+      },
+    ];
+    const pistonParts: GeometryPart[] = [
+      {
+        geometry: new CylinderGeometry({ radius: 0.075, height: 1.05, capSegments: 10 }),
+        transform: trsMatrix(-0.56, 0.18, 0.68, 72, 0, 0),
+        colorHex: PISTON_CHROME,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.075, height: 1.05, capSegments: 10 }),
+        transform: trsMatrix(0.56, 0.18, 0.68, 72, 0, 0),
+        colorHex: PISTON_CHROME,
+      },
+    ];
+    this.liftArmPivot.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(mergeGeometries(device, liftParts, true), metalMat),
+        new MeshInstance(mergeGeometries(device, pistonParts, true), chromeMat),
+      ],
+      castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Wide serrated front scoop bucket (2.6 m wide)
+    const bucketParts: GeometryPart[] = [
+      // Bottom floor plate + hardened cutting lip
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(1.28, 0.07, 0.56) }),
+        transform: trsMatrix(0, -0.42, 0.54),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 1, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(1.3, 0.055, 0.12) }),
+        transform: trsMatrix(0, -0.44, 1.12),
+        colorHex: STEEL_EDGE,
+        atlasTile: [1, 1, 2, 2],
+      },
+      // Back spill shield
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(1.28, 0.44, 0.07) }),
+        transform: trsMatrix(0, -0.02, 0.04, 10, 0, 0),
+        colorHex: LOADER_DARK,
+        atlasTile: [1, 1, 2, 2],
+      },
+      // Side cheek plates
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.07, 0.4, 0.56) }),
+        transform: trsMatrix(-1.26, -0.04, 0.54),
+        colorHex: STEEL_EDGE,
+        atlasTile: [1, 1, 2, 2],
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.07, 0.4, 0.56) }),
+        transform: trsMatrix(1.26, -0.04, 0.54),
+        colorHex: STEEL_EDGE,
+        atlasTile: [1, 1, 2, 2],
+      },
+      // Top spill guard bar
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(1.28, 0.06, 0.09) }),
+        transform: trsMatrix(0, 0.44, 0.08),
+        colorHex: LOADER_YELLOW,
+        atlasTile: [0, 0, 2, 2],
+      },
+    ];
+    for (let t = 0; t < 6; t++) {
+      bucketParts.push({
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.045, 0.045, 0.11) }),
+        transform: trsMatrix(-1.0 + t * 0.4, -0.45, 1.24, 6, 0, 0),
+        colorHex: '#9BA3AE',
+      });
+    }
+    this.bucketPivot.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, bucketParts, true), metalMat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+
+    // Visible heaped dirt mound inside loader bucket
+    this.bucketDirtEntity = new Entity('WheelLoaderBucketDirt');
+    const dirtMesh = mergeGeometries(
+      device,
+      [
+        {
+          geometry: new SphereGeometry({ radius: 0.92, latitudeBands: 7, longitudeBands: 10 }),
+          transform: trsMatrix(0, -0.1, 0.55, 0, 0, 0, 1.26, 0.52, 0.56),
+          colorHex: PALETTE.shadedRock,
+          atlasTile: [1, 1, 2, 2],
+        },
+      ],
+      true,
+    );
+    this.bucketDirtEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(dirtMesh, metalMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    this.bucketDirtEntity.enabled = false;
+    this.bucketPivot.addChild(this.bucketDirtEntity);
+
+    // 4 oversized tyres via shared WheelBatcher (Front-L, Front-R, Rear-L, Rear-R)
+    for (let i = 0; i < 4; i++) {
+      this.wheelSlots.push(this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH));
+    }
+
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.updateVisuals();
+  }
+
+  setTransferHost(host: LoaderTransferHost): void {
+    this.transferHost = host;
+  }
+
+  getBucketM3(): number {
+    return this.bucketM3;
+  }
+
+  setBucketM3(v: number): void {
+    this.bucketM3 = clamp(v, 0, LOADER_CAPACITY_M3);
+  }
+
+  isParkingBrakeOn(): boolean {
+    return this.parkingBrake;
+  }
+
+  toggleParkingBrake(): boolean {
+    this.parkingBrake = !this.parkingBrake;
+    return this.parkingBrake;
+  }
+
+  setWaterDepth(depth: number): void {
+    this.waterDepth = clamp(depth, 0, 1);
+  }
+
+  getAudioState(): {
+    hydRate: number;
+    scraping: boolean;
+    pouring: boolean;
+    loadStrain: number;
+    signedSpeed: number;
+    throttle: number;
+  } {
+    const loadFrac = this.bucketM3 / LOADER_CAPACITY_M3;
+    const slopeStrain = clamp(Math.abs(this.pitchDeg) / 28, 0, 1);
+    return {
+      hydRate: this.hydAudioRate,
+      scraping: this.pushActive || this.scoopActive,
+      pouring: this.pourActive,
+      loadStrain: clamp(loadFrac * 0.48 + slopeStrain * 0.48 + this.waterDepth * 0.55, 0, 1),
+      signedSpeed: this.speed,
+      throttle: this.lastThrottle,
+    };
+  }
+
+  getCollider(): ProtectedFootprint {
+    return {
+      kind: 'obb',
+      x: this.pos.x,
+      z: this.pos.z,
+      halfWidth: 1.55,
+      halfLength: 2.65,
+      yawRad: (this.yawDeg * Math.PI) / 180,
+    };
+  }
+
+  getDynamicColliders(): readonly DynamicVehicleCollider[] {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const frontYawRad = ((this.yawDeg + this.articulationDeg) * Math.PI) / 180;
+    const blade = this.computeBladeWorldPos(frontYawRad);
+    return [
+      {
+        id: this.id,
+        footprint: {
+          kind: 'obb',
+          x: this.pos.x,
+          z: this.pos.z,
+          halfWidth: 1.5,
+          halfLength: 2.35,
+          yawRad,
+        },
+        minY: this.pos.y,
+        maxY: this.pos.y + 3.25,
+        tag: 'loader-body',
+      },
+      {
+        id: this.id,
+        footprint: {
+          kind: 'obb',
+          x: blade.x,
+          z: blade.z,
+          halfWidth: 1.32,
+          halfLength: 0.65,
+          yawRad: frontYawRad,
+        },
+        minY: blade.y - 0.55,
+        maxY: blade.y + 0.85,
+        tag: 'loader-bucket',
+      },
+    ];
+  }
+
+  getBoardingMountInfo(terrain: TerrainSurface): BoardingMountInfo {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const b = terrain.halfSize - 6;
+    const ex = clamp(this.pos.x - rightX * 2.1 - fwdX * 0.2, -b, b);
+    const ez = clamp(this.pos.z - rightZ * 2.1 - fwdZ * 0.2, -b, b);
+    this.mountEntryScratch.set(ex, terrain.sampleHeight(ex, ez), ez);
+    this.mountSeatScratch.copy(this.seatAnchor.getPosition());
+    return {
+      entryPos: this.mountEntryScratch,
+      seatPos: this.mountSeatScratch,
+      seatYawDeg: this.yawDeg,
+      seatPitchDeg: this.pitchDeg,
+      seatRollDeg: this.rollDeg,
+      pose: 'cab',
+      seatNode: this.seatAnchor,
+    };
+  }
+
+  enter(): void {
+    // Active driver controlled by VehicleManager
+  }
+
+  exit(): void {
+    this.speed *= 0.25;
+    this.pushActive = false;
+    this.scoopActive = false;
+    this.pourActive = false;
+    this.hydAudioRate = 0;
+  }
+
+  resetUpright(terrain: TerrainSurface): void {
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water && water.depth > 0.25 && terrain.findNearestDryBank) {
+      const bank = terrain.findNearestDryBank(this.pos.x, this.pos.z);
+      this.pos.x = bank.x;
+      this.pos.z = bank.z;
+    }
+    const b = terrain.halfSize - 7;
+    this.pos.x = clamp(this.pos.x, -b, b);
+    this.pos.z = clamp(this.pos.z, -b, b);
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.speed = 0;
+    this.speedKmh = 0;
+    this.verticalVel = 0;
+    this.pitchDeg = 0;
+    this.rollDeg = 0;
+    this.pitchVel = 0;
+    this.rollVel = 0;
+    this.articulationDeg = 0;
+    this.armHeightNorm = 0.08;
+    this.bucketCurlDeg = 6;
+    this.updateVisuals();
+  }
+
+  passiveUpdate(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    this.stepPhysics(dt, 0, 0, false, false, false, 0, 0, terrain, collision, otherVehicles, true);
+    this.updateVisuals();
+  }
+
+  fixedUpdate(
+    dt: number,
+    input: ControlInput,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    if (input.parkingBrakeJustPressed) {
+      this.parkingBrake = !this.parkingBrake;
+    }
+    this.stepPhysics(
+      dt,
+      input.moveZ,
+      input.moveX,
+      input.jumpHeld,
+      input.actionJustPressed,
+      input.actionHeld,
+      input.bucketLiftHeld,
+      input.bucketLiftDelta,
+      terrain,
+      collision,
+      otherVehicles,
+      false,
+    );
+  }
+
+  private computeBladeWorldPos(frontYawRad: number): Vec3 {
+    const fX = Math.sin(frontYawRad);
+    const fZ = Math.cos(frontYawRad);
+    const reachDist = 2.6 + (1 - Math.abs(this.armHeightNorm - 0.5) * 0.6) * 0.5;
+    const armY = 0.28 + this.armHeightNorm * 2.55;
+    this.bucketCenterScratch.set(
+      this.pos.x + fX * reachDist,
+      this.pos.y + armY,
+      this.pos.z + fZ * reachDist,
+    );
+    return this.bucketCenterScratch;
+  }
+
+  private stepPhysics(
+    dt: number,
+    throttle: number,
+    steerInput: number,
+    footBrake: boolean,
+    actionJustPressed: boolean,
+    actionHeld: boolean,
+    liftHeld: number,
+    liftDelta: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+    passive: boolean,
+  ): void {
+    this.pushActive = false;
+    this.scoopActive = false;
+    this.pourActive = false;
+    this.hydAudioRate = 0;
+
+    const loadFrac = this.bucketM3 / LOADER_CAPACITY_M3;
+    const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water) {
+      this.waterDepth = water.depth;
+    }
+    const waterSlow = 1 / (1 + this.waterDepth * 0.92);
+    const sandFactor = clamp(1 - looseDepth * 0.14, 0.74, 1.0) * waterSlow;
+
+    const maxFwdSpeed = (14.5 - loadFrac * 3.2) * sandFactor;
+    const maxRevSpeed = (8.2 - loadFrac * 1.4) * sandFactor;
+    const accel = (12.8 - loadFrac * 3.8) * sandFactor;
+
+    this.lastThrottle = passive ? 0 : throttle;
+    this.lastSteer = passive ? 0 : steerInput;
+
+    // Articulated frame steering (-26..+26 deg)
+    if (!passive) {
+      const targetArtic = -steerInput * 26;
+      this.articulationDeg += (targetArtic - this.articulationDeg) * (1 - Math.exp(-8 * dt));
+    }
+
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+
+    terrain.sampleNormal(this.pos.x, this.pos.z, this.slopeNormalScratch);
+    const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
+    const slopePull = downhillFwd * (10.5 + loadFrac * 4.5);
+
+    if (this.parkingBrake || footBrake) {
+      this.speed = moveToward(this.speed, 0, 26 * dt);
+      if (Math.abs(slopePull) > 5.8 && !footBrake) {
+        this.speed += (slopePull - Math.sign(slopePull) * 5.8) * 0.32 * dt;
+      }
+    } else if (!passive && Math.abs(throttle) > 0.05) {
+      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
+      const uphillPenalty =
+        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * (0.04 + loadFrac * 0.025), 0.45, 1.0) : 1.0;
+      this.speed = moveToward(this.speed, targetSpeed * uphillPenalty, accel * dt);
+      this.speed += slopePull * 0.22 * dt;
+    } else {
+      const rollingDrag = Math.exp(-(0.7 + loadFrac * 0.35 + looseDepth * 1.1 + this.waterDepth * 1.7) * dt);
+      this.speed = (this.speed + slopePull * dt) * rollingDrag;
+      if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.85) {
+        this.speed = 0;
+      }
+    }
+
+    if (!passive && Math.abs(this.speed) > 0.2 && Math.abs(this.articulationDeg) > 1.0) {
+      const turnDir = this.speed >= 0 ? 1 : -1;
+      const angularRate = (this.articulationDeg / 26) * 76 * clamp(Math.abs(this.speed) / 4.2, 0.3, 1.0);
+      this.yawDeg += angularRate * turnDir * dt;
+    }
+
+    const activeYawRad = (this.yawDeg * Math.PI) / 180;
+    const afwdX = Math.sin(activeYawRad);
+    const afwdZ = Math.cos(activeYawRad);
+    let vx = afwdX * this.speed;
+    let vz = afwdZ * this.speed;
+
+    if (water && water.depth > 0.14 && water.flowSpeed > 0.05) {
+      const flowWeight = clamp(water.depth * 0.48, 0, 0.85) * (this.parkingBrake ? 0.25 : 1.0);
+      vx += water.flowX * water.flowSpeed * flowWeight;
+      vz += water.flowZ * water.flowSpeed * flowWeight;
+    }
+
+    if (Math.hypot(vx, vz) > 0.03) {
+      const prevX = this.pos.x;
+      const prevZ = this.pos.z;
+      const res = collision.resolveSweptObbMotion(
+        prevX,
+        prevZ,
+        prevX + vx * dt,
+        prevZ + vz * dt,
+        1.55,
+        2.5,
+        activeYawRad,
+        vx,
+        vz,
+        otherVehicles,
+        this.id,
+        this.pos.y,
+        this.pos.y + 3.25,
+      );
+      this.pos.x = res.x;
+      this.pos.z = res.z;
+      if (res.collided) {
+        this.speed *= 0.25;
+      }
+    }
+
+    this.speedKmh = Math.abs(this.speed) * 3.6;
+
+    // 4-point wheel ground sampling & spring suspension
+    const rightX = Math.cos(activeYawRad);
+    const rightZ = -Math.sin(activeYawRad);
+    const hFL = terrain.sampleHeight(this.pos.x + afwdX * 1.6 - rightX * 1.25, this.pos.z + afwdZ * 1.6 - rightZ * 1.25);
+    const hFR = terrain.sampleHeight(this.pos.x + afwdX * 1.6 + rightX * 1.25, this.pos.z + afwdZ * 1.6 + rightZ * 1.25);
+    const hRL = terrain.sampleHeight(this.pos.x - afwdX * 1.5 - rightX * 1.25, this.pos.z - afwdZ * 1.5 - rightZ * 1.25);
+    const hRR = terrain.sampleHeight(this.pos.x - afwdX * 1.5 + rightX * 1.25, this.pos.z - afwdZ * 1.5 + rightZ * 1.25);
+    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
+
+    const targetY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerY - 0.14);
+    if (this.pos.y > targetY + 0.08) {
+      this.verticalVel -= 21 * dt;
+      this.pos.y += this.verticalVel * dt;
+      if (this.pos.y <= targetY) {
+        this.pos.y = targetY;
+        this.verticalVel = 0;
+      }
+    } else {
+      const springF = (targetY - this.pos.y) * 58 - this.verticalVel * 9.5;
+      this.verticalVel += springF * dt;
+      this.pos.y = clamp(this.pos.y + this.verticalVel * dt, targetY - 0.25, targetY + 0.5);
+    }
+
+    const frontY = (hFL + hFR) * 0.5;
+    const rearY = (hRL + hRR) * 0.5;
+    const leftY = (hFL + hRL) * 0.5;
+    const rightY = (hFR + hRR) * 0.5;
+
+    const targetPitch = clamp((Math.atan2(rearY - frontY, 3.1) * 180) / Math.PI, -32, 32);
+    const targetRoll = clamp((Math.atan2(rightY - leftY, 2.5) * 180) / Math.PI, -26, 26);
+    this.pitchVel += ((targetPitch - this.pitchDeg) * 44 - this.pitchVel * 8.5) * dt;
+    this.rollVel += ((targetRoll - this.rollDeg) * 44 - this.rollVel * 8.5) * dt;
+    this.pitchDeg += this.pitchVel * dt;
+    this.rollDeg += this.rollVel * dt;
+
+    this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
+
+    // Hydraulic boom raise/lower (PageUp/Down, Shift+Wheel, or Mobile Arm Up/Down)
+    if (!passive) {
+      const prevArm = this.armHeightNorm;
+      if (Math.abs(liftHeld) > 0.01) {
+        this.armHeightNorm = clamp(this.armHeightNorm + liftHeld * 0.52 * dt, 0, 1);
+      }
+      if (Math.abs(liftDelta) > 0.001) {
+        this.armHeightNorm = clamp(this.armHeightNorm + liftDelta * 0.075, 0, 1);
+      }
+      if (Math.abs(this.armHeightNorm - prevArm) > 0.001) {
+        this.hydAudioRate = 0.85;
+      }
+
+      const frontYawRad = ((this.yawDeg + this.articulationDeg) * Math.PI) / 180;
+      const blade = this.computeBladeWorldPos(frontYawRad);
+      const bladeDirX = Math.sin(frontYawRad);
+      const bladeDirZ = Math.cos(frontYawRad);
+      const protectedFootprints = this.collectFootprints(otherVehicles);
+
+      const actionActive = actionJustPressed || actionHeld;
+      let targetCurl = this.bucketM3 > 0.05 ? -26 : 6;
+
+      if (actionActive) {
+        // Decide Scoop vs Dump intuitively by arm height & fill
+        const shouldDump =
+          this.bucketM3 > 0.04 && (this.armHeightNorm >= 0.28 || this.bucketM3 >= LOADER_CAPACITY_M3 * 0.9);
+        if (shouldDump) {
+          targetCurl = 62;
+          this.hydAudioRate = Math.max(this.hydAudioRate, 0.72);
+          const pourStep = Math.min(this.bucketM3, 2.8 * dt);
+          const truckLoaded =
+            this.armHeightNorm >= 0.38 && this.transferHost
+              ? this.transferHost.tryLoadDumpTruck(blade.x, blade.y, blade.z, pourStep)
+              : 0;
+          if (truckLoaded > 0.0005) {
+            this.bucketM3 = Math.max(0, this.bucketM3 - truckLoaded);
+            this.pourActive = true;
+            this.emitDirtSpray(blade.x, blade.y - 0.3, blade.z, dt);
+          } else {
+            const added = terrain.dumpBrush(
+              blade.x + bladeDirX * 0.45,
+              blade.z + bladeDirZ * 0.45,
+              2.0,
+              pourStep,
+              protectedFootprints,
+            );
+            if (added > 0.0005) {
+              this.bucketM3 = Math.max(0, this.bucketM3 - added);
+              this.pourActive = true;
+              this.emitDirtSpray(blade.x + bladeDirX * 0.45, blade.y - 0.25, blade.z + bladeDirZ * 0.45, dt);
+            }
+          }
+        } else if (this.bucketM3 < LOADER_CAPACITY_M3 - 0.02 && this.armHeightNorm <= 0.35) {
+          targetCurl = -28;
+          this.hydAudioRate = Math.max(this.hydAudioRate, 0.78);
+          const takeRoom = Math.min(LOADER_CAPACITY_M3 - this.bucketM3, 2.4 * dt);
+          const dug = terrain.digBrush(
+            blade.x + bladeDirX * 0.35,
+            blade.z + bladeDirZ * 0.35,
+            1.85,
+            takeRoom,
+            protectedFootprints,
+          );
+          if (dug > 0.0005) {
+            this.bucketM3 = clamp(this.bucketM3 + dug, 0, LOADER_CAPACITY_M3);
+            this.scoopActive = true;
+            this.emitDirtSpray(blade.x + bladeDirX * 0.35, terrain.sampleHeight(blade.x, blade.z) + 0.3, blade.z + bladeDirZ * 0.35, dt);
+          }
+        }
+      } else if (this.armHeightNorm <= 0.2 && this.speed > 0.45 && terrain.scrapeLooseBrush) {
+        // Push mode: lowered blade scrapes loose dirt underfoot & heaps it into a growing forward berm
+        const maxPush = Math.min(1.6, this.speed * 0.45) * dt;
+        const scrapeX = blade.x - bladeDirX * 0.2;
+        const scrapeZ = blade.z - bladeDirZ * 0.2;
+        const bermX = blade.x + bladeDirX * 1.65;
+        const bermZ = blade.z + bladeDirZ * 1.65;
+        const scraped = terrain.scrapeLooseBrush(scrapeX, scrapeZ, 1.85, maxPush, protectedFootprints);
+        if (scraped > 0.0005) {
+          const dumped = terrain.dumpBrush(bermX, bermZ, 1.85, scraped, protectedFootprints);
+          if (dumped < scraped - 0.0001) {
+            // Re-credit any blocked fraction cleanly so zero dirt volume is lost
+            terrain.dumpBrush(scrapeX, scrapeZ, 1.85, scraped - dumped);
+          }
+          if (dumped > 0.0005) {
+            this.pushActive = true;
+            this.emitDirtSpray(bermX, terrain.sampleHeight(bermX, bermZ) + 0.25, bermZ, dt);
+          }
+        }
+      }
+
+      this.bucketCurlDeg += (targetCurl - this.bucketCurlDeg) * (1 - Math.exp(-11 * dt));
+    }
+
+    if (Math.abs(this.speed) > 1.4 && this.waterDepth < 0.2) {
+      this.dustTimer += dt * (Math.abs(this.speed) / 5.5);
+      if (this.dustTimer >= 0.16) {
+        this.dustTimer = 0;
+        const backX = this.pos.x - afwdX * 2.1 + (Math.random() - 0.5) * 1.5;
+        const backZ = this.pos.z - afwdZ * 2.1 + (Math.random() - 0.5) * 1.5;
+        this.particles.emitDust(
+          backX,
+          terrain.sampleHeight(backX, backZ) + 0.25,
+          backZ,
+          -afwdX * 1.0,
+          0.9,
+          -afwdZ * 1.0,
+          0.45,
+          1.25,
+          0.68,
+        );
+      }
+    }
+  }
+
+  private collectFootprints(otherVehicles: readonly DynamicVehicleCollider[]): ProtectedFootprint[] {
+    const list: ProtectedFootprint[] = [this.getCollider()];
+    for (const v of otherVehicles) {
+      list.push(v.footprint);
+    }
+    return list;
+  }
+
+  private emitDirtSpray(x: number, y: number, z: number, dt: number): void {
+    this.particleTimer += dt;
+    if (this.particleTimer < 0.07) return;
+    this.particleTimer = 0;
+    this.particles.emitDirtChunk(
+      x + (Math.random() - 0.5) * 0.65,
+      y + 0.35,
+      z + (Math.random() - 0.5) * 0.65,
+      (Math.random() - 0.5) * 2.2,
+      1.6 + Math.random() * 1.2,
+      (Math.random() - 0.5) * 2.2,
+      0.85,
+    );
+    this.particles.emitDust(x, y + 0.2, z, 0, 0.9, 0, 0.55, 1.4, 0.72);
+  }
+
+  updateVisuals(): void {
+    this.entity.setPosition(this.pos);
+    this.rearPivot.setEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    this.frontFramePivot.setLocalEulerAngles(0, this.articulationDeg, 0);
+
+    // Arm height 0..1 -> pitch from +10° (blade skimming ground) to -52° (high lift)
+    const armPitchDeg = 10 - this.armHeightNorm * 62;
+    this.liftArmPivot.setLocalEulerAngles(armPitchDeg, 0, 0);
+    // Keep bucket level-compensated minus curl angle
+    this.bucketPivot.setLocalEulerAngles(-armPitchDeg * 0.65 + this.bucketCurlDeg, 0, 0);
+
+    const fill = this.bucketM3 / LOADER_CAPACITY_M3;
+    this.bucketDirtEntity.enabled = fill > 0.02;
+    if (fill > 0.02) {
+      const s = 0.4 + fill * 0.6;
+      this.bucketDirtEntity.setLocalScale(1, s, 1);
+    }
+
+    const rearRot = this.rearPivot.getRotation();
+    const frontRot = this.frontFramePivot.getRotation();
+    const localOff = new Vec3();
+    const spinQ = new Quat();
+
+    // Slots 0,1 = Front axle on articulated frontFramePivot; 2,3 = Rear axle on rearPivot
+    const wheelOffsets: Array<[boolean, number, number]> = [
+      [true, -1.25, 1.15],
+      [true, 1.25, 1.15],
+      [false, -1.25, -1.28],
+      [false, 1.25, -1.28],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const [isFront, ox, oz] = wheelOffsets[i];
+      const baseRot = isFront ? frontRot : rearRot;
+      const basePos = isFront ? this.frontFramePivot.getPosition() : this.rearPivot.getPosition();
+      localOff.set(ox, WHEEL_RADIUS - 0.06, oz);
+      baseRot.transformVector(localOff, this.scratchWheelPos);
+      this.scratchWheelPos.add(basePos);
+
+      spinQ.setFromEulerAngles(this.wheelSpinDeg, 0, 0);
+      this.scratchWheelQuat.mul2(baseRot, spinQ);
+      this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+    }
+  }
+
+  getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
+    return { position: this.pos, yaw: this.yawDeg, speedKmh: this.speedKmh };
+  }
+
+  getCameraConfig(): CameraTargetConfig {
+    this.camTarget.set(this.pos.x, this.pos.y + 1.8, this.pos.z);
+    return {
+      target: this.camTarget,
+      distance: 12.2,
+      height: 1.45,
+      pitchDeg: 18,
+      fovBoost: 5,
+      speedPullback: 1.6,
+      followYawDeg: this.yawDeg + this.articulationDeg * 0.45,
+      signedSpeedMs: this.speed,
+      throttleInput: this.lastThrottle,
+      steerInput: this.lastSteer,
+      mode: 'vehicle',
+      freezeAutoFollow: false,
+    };
+  }
+
+  getHudState(): VehicleHudState {
+    const pct = Math.round((this.bucketM3 / LOADER_CAPACITY_M3) * 100);
+    const armPct = Math.round(this.armHeightNorm * 100);
+    const brakeTag = this.parkingBrake ? ' • [BRAKE ON]' : '';
+    const modeTag =
+      this.armHeightNorm <= 0.2
+        ? 'Push/Scoop Low'
+        : this.armHeightNorm >= 0.35
+          ? 'High Dump'
+          : 'Mid Lift';
+    return {
+      id: this.id,
+      label: this.label,
+      speedKmh: this.speedKmh,
+      loadPercent: pct,
+      loadLabel: `Scoop ${pct}% (${this.bucketM3.toFixed(1)} m³) • Arm ${armPct}%`,
+      hint: `WASD drive • PgUp/PgDn or Shift+Wheel lift arm (${modeTag}) • E scoop/dump • B brake${brakeTag} • F exit • R recover`,
+    };
+  }
+
+  serialize(): VehicleSaveData {
+    return {
+      x: this.pos.x,
+      y: this.pos.y,
+      z: this.pos.z,
+      yaw: this.yawDeg,
+      extra: {
+        bucketM3: this.bucketM3,
+        armHeightNorm: this.armHeightNorm,
+        parkingBrake: this.parkingBrake,
+      },
+    };
+  }
+
+  restore(data: VehicleSaveData): void {
+    this.pos.set(data.x, data.y, data.z);
+    this.yawDeg = data.yaw;
+    if (typeof data.extra?.bucketM3 === 'number') this.setBucketM3(data.extra.bucketM3);
+    if (typeof data.extra?.armHeightNorm === 'number') {
+      this.armHeightNorm = clamp(data.extra.armHeightNorm, 0, 1);
+    }
+    this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    this.speed = 0;
+    this.updateVisuals();
+  }
+}

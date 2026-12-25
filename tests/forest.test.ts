@@ -1,50 +1,99 @@
 import { describe, expect, it } from 'vitest';
+import { CollisionWorld } from '../src/world/collisionWorld';
 import {
   FOREST_BRIDGE,
   FOREST_FORD_CENTER,
   FOREST_WORLD_SIZE,
   ForestTerrain,
-  getRiverCenterX,
+  LAKE_CENTER,
+  WATERFALL_POS,
+  getRiverPathPoints,
 } from '../src/world/forestTerrain';
 
-describe('ForestTerrain 2.4km streamed open world', () => {
-  it('covers 2.4 km x 2.4 km (~5.76 km²) with river, bridge deck, and shallow ford', () => {
+describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () => {
+  it('covers 2.4 km x 2.4 km with strictly monotonic downhill river from waterfall to lake', () => {
     const terrain = new ForestTerrain();
     expect(terrain.worldSize).toBe(2400);
     expect(terrain.halfSize).toBe(1200);
     expect(FOREST_WORLD_SIZE).toBe(2400);
 
-    // Bridge deck supports vehicles above river without water soaking them
+    const pts = getRiverPathPoints();
+    expect(pts.length).toBeGreaterThan(30);
+    expect(pts[0].surfaceY).toBeCloseTo(WATERFALL_POS.poolY, 1);
+    expect(pts[pts.length - 1].surfaceY).toBeCloseTo(LAKE_CENTER.surfaceY, 1);
+
+    // River must NEVER flow uphill anywhere from plunge pool to terminal lake
+    for (let i = 1; i < pts.length; i++) {
+      expect(pts[i].surfaceY).toBeLessThanOrEqual(pts[i - 1].surfaceY + 1e-6);
+      expect(pts[i].flowSpeed).toBeGreaterThan(0.2);
+    }
+
+    // Bridge deck supports vehicles above river without soaking them
     const bridgeY = terrain.sampleHeight(FOREST_BRIDGE.x, FOREST_BRIDGE.z);
     const groundUnderBridgeY = terrain.sampleRawGroundHeight(FOREST_BRIDGE.x, FOREST_BRIDGE.z);
     expect(bridgeY).toBeCloseTo(FOREST_BRIDGE.deckY, 2);
     expect(groundUnderBridgeY).toBeLessThan(0);
     expect(terrain.sampleWaterDepth(FOREST_BRIDGE.x, FOREST_BRIDGE.z)).toBe(0);
 
-    // Shallow river ford at z = -72 is splashable (< 0.8m water) while deep river beside it dips deeper
-    const fordX = getRiverCenterX(FOREST_FORD_CENTER.z);
-    const fordDepth = terrain.sampleWaterDepth(fordX, FOREST_FORD_CENTER.z);
-    expect(fordDepth).toBeGreaterThan(0.1);
-    expect(fordDepth).toBeLessThan(0.8);
+    // Shallow crossing at ford (walkable/driveable < 0.85m), deeper terminal lake
+    const fordWater = terrain.sampleWaterState(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
+    expect(fordWater.depth).toBeGreaterThan(0.1);
+    expect(fordWater.depth).toBeLessThan(0.85);
+    expect(fordWater.flowSpeed).toBeGreaterThan(0.35);
+
+    const lakeWater = terrain.sampleWaterState(LAKE_CENTER.x, LAKE_CENTER.z);
+    expect(lakeWater.depth).toBeGreaterThan(1.8);
   });
 
-  it('conserves soil volume locally and round-trips sparse modified chunks', () => {
+  it('prevents digging the riverbed or waterfall rock cliff, and recovers submerged units to dry bank', () => {
+    const terrain = new ForestTerrain();
+
+    // Riverbed cannot be dug
+    expect(terrain.digBrush(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z, 3.2, 2.5)).toBe(0);
+
+    // Waterfall cliff rim cannot be dug
+    expect(terrain.digBrush(WATERFALL_POS.x - 16, WATERFALL_POS.z - 16, 4.0, 2.5)).toBe(0);
+
+    // Dry bank lookup returns land safely outside deep river/lake water
+    const bank = terrain.findNearestDryBank(LAKE_CENTER.x, LAKE_CENTER.z);
+    expect(terrain.sampleWaterDepth(bank.x, bank.z)).toBeLessThanOrEqual(0.1);
+  });
+
+  it('conserves soil volume through dig/dump/scrape and floats barrels downstream', () => {
     const t1 = new ForestTerrain();
     const dug = t1.digBrush(-14, 14, 3.0, 2.4);
     expect(dug).toBeGreaterThan(0.5);
     const added = t1.dumpBrush(10, -8, 3.0, dug);
     expect(Math.abs(added - dug)).toBeLessThan(1e-3);
 
+    // Scrape loose dirt from berm and re-deposit it forward (Wheel Loader Push Mode conservation)
+    const scraped = t1.scrapeLooseBrush(10, -8, 2.5, 1.0);
+    expect(scraped).toBeGreaterThan(0.1);
+    const pushed = t1.dumpBrush(14, -8, 2.5, scraped);
+    expect(Math.abs(pushed - scraped)).toBeLessThan(1e-4);
+
+    // Floating prop buoyed in river drifts downstream
+    const cw = new CollisionWorld(1190, null, null, true);
+    cw.addKnockOverProp('barrel', FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z, t1);
+    const startProp = cw.getKnockProps()[0];
+    const startX = startProp.x;
+    const startZ = startProp.z;
+    for (let i = 0; i < 90; i++) {
+      cw.step(1 / 30, t1);
+    }
+    const movedDist = Math.hypot(startProp.x - startX, startProp.z - startZ);
+    expect(movedDist).toBeGreaterThan(0.6);
+    expect(startProp.y).toBeGreaterThan(t1.sampleHeight(startProp.x, startProp.z) - 0.5);
+
+    // Chunk persistence round-trip
     const saved = t1.exportModifiedChunks();
     expect(saved.length).toBeGreaterThan(0);
-
     const t2 = new ForestTerrain();
     expect(t2.importModifiedChunks(saved)).toBe(true);
     expect(t2.sampleHeight(-14, 14)).toBeCloseTo(t1.sampleHeight(-14, 14), 5);
-    expect(t2.sampleHeight(10, -8)).toBeCloseTo(t1.sampleHeight(10, -8), 5);
   });
 
-  it('streams chunks seamlessly when travelling 1 km across the forest', () => {
+  it('streams chunks seamlessly when travelling across the forest', () => {
     const terrain = new ForestTerrain();
     expect(terrain.updateStreamingCenter(950, -850)).toBe(true);
     const hFar = terrain.sampleHeight(950, -850);

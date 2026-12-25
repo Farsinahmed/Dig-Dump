@@ -185,11 +185,13 @@ export class ProceduralAudio {
   private pourFilter: BiquadFilterNode | null = null;
   private reverseBeepTimer = 0;
 
-  // Forest & 3D River Ambience
+  // Forest & 3D River / Waterfall Ambience
   private windGain: GainNode | null = null;
   private leavesGain: GainNode | null = null;
   private riverPanner: PannerNode | null = null;
   private riverGain: GainNode | null = null;
+  private waterfallPanner: PannerNode | null = null;
+  private waterfallGain: GainNode | null = null;
   private birdTimer = 2.4;
 
   // One-shot cooldowns
@@ -405,6 +407,22 @@ export class ProceduralAudio {
     this.riverGain.connect(this.riverPanner);
     this.riverPanner.connect(this.ambienceBus);
     riverSrc.start();
+
+    // 3D Positional Waterfall Roar Loop (deep thunderous mist cascade near cliff)
+    this.waterfallPanner = this.makePanner(ctx, 26, 230, 0.82);
+    const wfSrc = ctx.createBufferSource();
+    wfSrc.buffer = this.brownNoise;
+    wfSrc.loop = true;
+    const wfLp = ctx.createBiquadFilter();
+    wfLp.type = 'lowpass';
+    wfLp.frequency.value = 580;
+    this.waterfallGain = ctx.createGain();
+    this.waterfallGain.gain.value = 0.62;
+    wfSrc.connect(wfLp);
+    wfLp.connect(this.waterfallGain);
+    this.waterfallGain.connect(this.waterfallPanner);
+    this.waterfallPanner.connect(this.ambienceBus);
+    wfSrc.start();
   }
 
   private makePanner(ctx: AudioContext, refDist = 6, maxDist = 85, rolloff = 1.15): PannerNode {
@@ -459,6 +477,14 @@ export class ProceduralAudio {
     this.riverPanner.positionX.setValueAtTime(x, t);
     this.riverPanner.positionY.setValueAtTime(y, t);
     this.riverPanner.positionZ.setValueAtTime(z, t);
+  }
+
+  setWaterfallPosition(x: number, y: number, z: number): void {
+    if (!this.ctx || !this.waterfallPanner) return;
+    const t = this.ctx.currentTime;
+    this.waterfallPanner.positionX.setValueAtTime(x, t);
+    this.waterfallPanner.positionY.setValueAtTime(y, t);
+    this.waterfallPanner.positionZ.setValueAtTime(z, t);
   }
 
   private switchEngineVoice(next: 'off' | 'excavator' | 'truck' | 'bike'): void {
@@ -556,7 +582,7 @@ export class ProceduralAudio {
         ? 'off'
         : tele.activeVehicleId === 'dirtBike'
           ? 'bike'
-          : tele.activeVehicleId === 'dumpTruck'
+          : tele.activeVehicleId === 'dumpTruck' || tele.activeVehicleId === 'wheelLoader'
             ? 'truck'
             : 'excavator';
 
@@ -588,9 +614,11 @@ export class ProceduralAudio {
         const rate =
           wantedKind === 'bike'
             ? (0.9 + speedNorm * 1.45 + revNorm * 0.45) * toneScale
-            : wantedKind === 'truck'
-              ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
-              : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
+            : tele.activeVehicleId === 'wheelLoader'
+              ? 0.94 + speedNorm * 0.85 + revNorm * 0.36 + tele.excavatorHydRate * 0.16
+              : wantedKind === 'truck'
+                ? 0.85 + speedNorm * 0.95 + revNorm * 0.38
+                : 0.9 + speedNorm * 0.5 + revNorm * 0.35 + tele.excavatorHydRate * 0.2;
         this.engineSrc.playbackRate.setTargetAtTime(rate * (1 - tele.loadStrain * 0.14), t, 0.06);
       }
 
@@ -612,9 +640,9 @@ export class ProceduralAudio {
       );
       this.strainGain.gain.setTargetAtTime(strain > 0.1 ? strain * 0.38 : 0, t, 0.08);
 
-      // Excavator hydraulics & tracks
+      // Excavator / Wheel Loader hydraulics & tracks
       const hydActive =
-        wantedKind === 'excavator'
+        tele.activeVehicleId === 'excavator' || tele.activeVehicleId === 'wheelLoader'
           ? clamp(tele.excavatorHydRate, 0, 1)
           : wantedKind === 'truck' && tele.truckBedLifting
             ? 0.85

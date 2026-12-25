@@ -29,7 +29,14 @@ const PLAYER_RADIUS = 0.58;
 const PLAYER_HEIGHT = 1.75;
 const MIN_CLIMB_NORMAL_Y = 0.56;
 
-export type WorkerVisualPose = 'standing' | 'climbing' | 'cab' | 'bike' | 'ragdoll' | 'getup';
+export type WorkerVisualPose =
+  | 'standing'
+  | 'swimming'
+  | 'climbing'
+  | 'cab'
+  | 'bike'
+  | 'ragdoll'
+  | 'getup';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -78,6 +85,8 @@ export class WorkerPlayer implements IVehicle {
   private fallRollDeg = 0;
   private visualPose: WorkerVisualPose = 'standing';
   private climbPhase = 0;
+  private isSwimming = false;
+  private inWaterDepth = 0;
 
   private readonly normalScratch = new Vec3(0, 1, 0);
   private readonly camTarget = new Vec3();
@@ -353,6 +362,12 @@ export class WorkerPlayer implements IVehicle {
   }
 
   resetUpright(terrain: TerrainSurface): void {
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water && water.depth > 0.3 && terrain.findNearestDryBank) {
+      const bank = terrain.findNearestDryBank(this.pos.x, this.pos.z);
+      this.pos.x = bank.x;
+      this.pos.z = bank.z;
+    }
     const b = terrain.halfSize - 6;
     this.pos.x = clamp(this.pos.x, -b, b);
     this.pos.z = clamp(this.pos.z, -b, b);
@@ -360,6 +375,8 @@ export class WorkerPlayer implements IVehicle {
     this.vel.set(0, 0, 0);
     this.grounded = true;
     this.seated = false;
+    this.isSwimming = false;
+    this.inWaterDepth = 0;
     this.visualPose = 'standing';
     this.entity.setPosition(this.pos);
   }
@@ -445,6 +462,15 @@ export class WorkerPlayer implements IVehicle {
     this.lastMoveX = input.moveX;
     this.lastMoveZ = input.moveZ;
 
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    const waterDepth = water?.depth ?? 0;
+    this.inWaterDepth = waterDepth;
+    this.isSwimming = waterDepth > 0.85 && this.pos.y <= (water?.surfaceY ?? -999) + 0.1;
+
+    if (this.isSwimming) {
+      this.visualPose = 'swimming';
+    }
+
     const camYaw = input.cameraYawRad;
     const fwdX = -Math.sin(camYaw);
     const fwdZ = -Math.cos(camYaw);
@@ -455,20 +481,32 @@ export class WorkerPlayer implements IVehicle {
     const wishZ = fwdZ * input.moveZ + rightZ * input.moveX;
     const wishLen = Math.hypot(wishX, wishZ);
 
+    const speedScale = this.isSwimming
+      ? 0.56
+      : waterDepth > 0.15
+        ? clamp(1 - waterDepth * 0.52, 0.45, 0.95)
+        : 1.0;
+
     let targetVx = 0;
     let targetVz = 0;
     if (wishLen > 0.05) {
       const dirX = wishX / wishLen;
       const dirZ = wishZ / wishLen;
       const mag = Math.min(1, wishLen);
-      targetVx = dirX * RUN_SPEED * mag;
-      targetVz = dirZ * RUN_SPEED * mag;
+      targetVx = dirX * RUN_SPEED * speedScale * mag;
+      targetVz = dirZ * RUN_SPEED * speedScale * mag;
 
       const targetYaw = (Math.atan2(dirX, dirZ) * 180) / Math.PI;
       this.yawDeg = lerpAngleDeg(this.yawDeg, targetYaw, 1 - Math.exp(-14 * dt));
     }
 
-    const accel = this.grounded ? 16 : 6;
+    if (water && waterDepth > 0.2 && water.flowSpeed > 0.02) {
+      const currentFactor = this.isSwimming ? 1.0 : clamp((waterDepth - 0.15) * 0.75, 0, 0.7);
+      targetVx += water.flowX * water.flowSpeed * currentFactor;
+      targetVz += water.flowZ * water.flowSpeed * currentFactor;
+    }
+
+    const accel = this.isSwimming ? 5.5 : this.grounded ? 16 : 6;
     const blend = 1 - Math.exp(-accel * dt);
     this.vel.x += (targetVx - this.vel.x) * blend;
     this.vel.z += (targetVz - this.vel.z) * blend;
@@ -490,19 +528,26 @@ export class WorkerPlayer implements IVehicle {
       }
     }
 
-    if (this.grounded) {
-      this.coyoteTimer = 0.11;
-    } else {
-      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
-    }
-
-    if (input.jumpJustPressed && this.coyoteTimer > 0) {
-      this.vel.y = JUMP_SPEED;
-      this.grounded = false;
+    if (this.isSwimming && water) {
+      const targetFloatY = water.surfaceY - 0.72 + (input.jumpHeld ? 0.35 : 0);
+      const buoyVel = (targetFloatY - this.pos.y) * 5.2;
+      this.vel.y = lerp(this.vel.y, buoyVel, Math.min(1, 7.5 * dt));
       this.coyoteTimer = 0;
-    }
+    } else {
+      if (this.grounded) {
+        this.coyoteTimer = 0.11;
+      } else {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
 
-    this.vel.y += GRAVITY * dt;
+      if (input.jumpJustPressed && this.coyoteTimer > 0) {
+        this.vel.y = JUMP_SPEED;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+      }
+
+      this.vel.y += GRAVITY * dt;
+    }
 
     const prevX = this.pos.x;
     const prevZ = this.pos.z;
@@ -534,7 +579,13 @@ export class WorkerPlayer implements IVehicle {
 
     this.pos.y += this.vel.y * dt;
     const groundY = terrain.sampleHeight(this.pos.x, this.pos.z);
-    if (this.pos.y <= groundY) {
+    if (this.isSwimming && water) {
+      if (this.pos.y <= groundY) {
+        this.pos.y = groundY;
+        this.vel.y = Math.max(0, this.vel.y);
+      }
+      this.grounded = false;
+    } else if (this.pos.y <= groundY) {
       this.pos.y = groundY;
       this.vel.y = 0;
       this.grounded = true;
@@ -547,8 +598,8 @@ export class WorkerPlayer implements IVehicle {
 
     const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
     this.speedKmh = horizSpeed * 3.6;
-    if (this.grounded && horizSpeed > 0.3) {
-      this.walkPhase += horizSpeed * dt * 2.1;
+    if ((this.grounded || this.isSwimming) && horizSpeed > 0.3) {
+      this.walkPhase += horizSpeed * dt * (this.isSwimming ? 2.6 : 2.1);
       const bucket = Math.floor(this.walkPhase / Math.PI);
       if (bucket !== this.lastStepBucket) {
         this.lastStepBucket = bucket;
@@ -676,6 +727,20 @@ export class WorkerPlayer implements IVehicle {
       return;
     }
 
+    if (this.visualPose === 'swimming') {
+      const stroke = Math.sin(this.walkPhase * 1.15);
+      const kick = Math.sin(this.walkPhase * 2.3);
+      this.entity.setPosition(this.pos.x, this.pos.y + 0.15, this.pos.z);
+      this.entity.setEulerAngles(68, this.yawDeg, stroke * 10);
+      this.hipPivot.setLocalPosition(0, 0.56, 0);
+      this.torsoPivot.setLocalEulerAngles(8, stroke * 14, 0);
+      this.leftLegPivot.setLocalEulerAngles(kick * 28, 0, -6);
+      this.rightLegPivot.setLocalEulerAngles(-kick * 28, 0, 6);
+      this.leftArmPivot.setLocalEulerAngles(-125 + stroke * 48, 0, -24);
+      this.rightArmPivot.setLocalEulerAngles(-125 - stroke * 48, 0, 24);
+      return;
+    }
+
     if (this.visualPose === 'ragdoll') {
       this.entity.setPosition(this.pos.x, this.pos.y + 0.25, this.pos.z);
       this.entity.setEulerAngles(this.fallRollDeg, this.yawDeg, this.fallRollDeg * 0.45);
@@ -757,13 +822,18 @@ export class WorkerPlayer implements IVehicle {
   }
 
   getHudState(): VehicleHudState {
+    const waterTag = this.isSwimming
+      ? ' • Swimming (Space rise)'
+      : this.inWaterDepth > 0.18
+        ? ' • Wading'
+        : '';
     return {
       id: this.id,
       label: this.label,
       speedKmh: this.speedKmh,
       loadPercent: null,
       loadLabel: null,
-      hint: 'WASD/Joystick run • Space jump • F / 1-3 board vehicle • R unstuck',
+      hint: `WASD/Joystick ${this.isSwimming ? 'swim' : 'run'} • Space ${this.isSwimming ? 'surface' : 'jump'} • F / 1-5 board vehicle${waterTag} • R bank/unstuck`,
     };
   }
 

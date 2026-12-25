@@ -327,6 +327,19 @@ export class VehicleManager {
     return new Vec3(fallbackX, terrain.sampleHeight(fallbackX, fallbackZ), fallbackZ);
   }
 
+  private stepPassiveVehicles(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    skipId: VehicleId,
+  ): void {
+    for (const v of this.vehicles.values()) {
+      if (v.id === skipId || v.id === 'player' || !v.passiveUpdate) continue;
+      const others = this.getOtherDynamicColliders(v.id);
+      v.passiveUpdate(dt, terrain, collision, others);
+    }
+  }
+
   fixedUpdate(
     dt: number,
     input: ControlInput,
@@ -350,6 +363,8 @@ export class VehicleManager {
       active.resetUpright(terrain);
       statusMessage = `Reset ${active.label}`;
     }
+
+    this.stepPassiveVehicles(dt, terrain, collision, active.id);
 
     const player = this.getWorkerPlayer();
 

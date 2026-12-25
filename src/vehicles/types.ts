@@ -2,7 +2,7 @@ import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 
-export type VehicleId = 'excavator' | 'dumpTruck' | 'dirtBike' | 'player';
+export type VehicleId = 'excavator' | 'dumpTruck' | 'wheelLoader' | 'dirtBike' | 'player';
 
 export type BoardingState =
   | 'onFoot'
@@ -40,13 +40,19 @@ export interface ControlInput {
   resetJustPressed: boolean;
   /** Edge-triggered C / Reset camera behind me press. */
   resetCameraJustPressed: boolean;
-  /** Edge-triggered B / Toggle collider wireframe debug view. */
+  /** Edge-triggered V / Toggle collider wireframe debug view. */
   debugCollidersJustPressed: boolean;
+  /** Edge-triggered B / Toggle parking brake press. */
+  parkingBrakeJustPressed: boolean;
+  /** Held bucket/arm lift control [-1..1] (+1 PageUp/ArmUp, -1 PageDown/ArmDown). */
+  bucketLiftHeld: number;
+  /** Accumulated mouse-wheel bucket lift impulse (+ up, - down) when Shift+wheel is used. */
+  bucketLiftDelta: number;
   /** Edge-triggered Q / Bike variant switch press. */
   bikeVariantJustPressed: boolean;
   /** Edge-triggered Tab / Switch vehicle press. */
   cycleVehicleJustPressed: boolean;
-  /** Direct vehicle selection ('1'-'4') or null. */
+  /** Direct vehicle selection ('1'-'5') or null. */
   selectVehicleId: VehicleId | null;
   /** Screen coordinates for pointer/tap raycast. */
   pointerX: number;
@@ -127,6 +133,16 @@ export interface IVehicle {
     collision: CollisionWorld,
     otherColliders: readonly DynamicVehicleCollider[],
   ): void;
+  /** Passive physics step when unoccupied (slope roll, water current, settling). */
+  passiveUpdate?(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherColliders: readonly DynamicVehicleCollider[],
+  ): void;
+  /** Parking brake state if supported by this vehicle. */
+  isParkingBrakeOn?(): boolean;
+  toggleParkingBrake?(): boolean;
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };
   getCameraConfig(): CameraTargetConfig;

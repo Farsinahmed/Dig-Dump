@@ -35,6 +35,7 @@ import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
 import { DumpTruck } from './vehicles/dumpTruck';
+import { WheelLoader } from './vehicles/wheelLoader';
 import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import { HudController, type QualityPreset } from './ui/hud';
@@ -154,6 +155,7 @@ async function bootstrap(): Promise<void> {
   const player = new WorkerPlayer(device, materials, terrain, textures);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
   const dumpTruck = new DumpTruck(device, materials, terrain, particles, wheelBatcher, textures);
+  const wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
   const bikeClearingSpot = new Vec3(-18, 0, -14);
   const dirtBike = new DirtBike(
     device,
@@ -167,6 +169,7 @@ async function bootstrap(): Promise<void> {
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
   app.root.addChild(dumpTruck.entity);
+  app.root.addChild(wheelLoader.entity);
   app.root.addChild(dirtBike.entity);
 
   const saveManager = new SaveManager();
@@ -181,6 +184,7 @@ async function bootstrap(): Promise<void> {
     device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
     textures.setQuality(preset);
     particles.setEcoMode(preset === 'eco');
+    env.setWaterLowQuality(preset === 'eco');
     if (env.sunLightEntity.light) {
       env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
     }
@@ -237,8 +241,25 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  wheelLoader.setTransferHost({
+    tryLoadDumpTruck: (bx, by, bz, amountM3) => {
+      dumpTruck.getBedWorldCenter(bedCenterScratch);
+      const dist = Math.hypot(bx - bedCenterScratch.x, bz - bedCenterScratch.z);
+      if (dist > 4.9) return 0;
+      const added = dumpTruck.addLoadM3(amountM3);
+      if (added > 0) {
+        dirtMovedM3 += added;
+        audio.playDumpRattle();
+        saveManager.markDirty();
+        particles.emitDirtChunk(bx, by, bz, (bedCenterScratch.x - bx) * 1.2, 2.2, (bedCenterScratch.z - bz) * 1.2, 0.9, 0.55);
+      }
+      return added;
+    },
+  });
+
   vehicleManager.register(excavator, false);
   vehicleManager.register(dumpTruck, false);
+  vehicleManager.register(wheelLoader, false);
   vehicleManager.register(dirtBike, false);
   vehicleManager.register(player, true);
 
@@ -255,7 +276,7 @@ async function bootstrap(): Promise<void> {
     vehicleManager.switchImmediate(saved.activeVehicle);
     vehicleManager.updateVisuals(0, terrain);
     const startPos = vehicleManager.getActive().getTransform().position;
-    env.update(0, startPos.x, startPos.z);
+    env.update(0, 0, startPos.x, startPos.z, particles);
     dirtMovedM3 = saved.dirtMovedM3;
     Object.assign(inventory, saved.inventory);
     quality = saved.settings.quality;
@@ -304,6 +325,14 @@ async function bootstrap(): Promise<void> {
         hud.showToast(`Bike: ${cfg.name} (${cfg.description})`);
       }
     },
+    onToggleParkingBrake: () => {
+      const a = vehicleManager.getActive();
+      if (a.toggleParkingBrake) {
+        const engaged = a.toggleParkingBrake();
+        saveManager.markDirty();
+        hud.showToast(`Parking Brake: ${engaged ? 'ON' : 'OFF'}`);
+      }
+    },
     onReturnToBase: () => {
       const a = vehicleManager.getActive();
       const home =
@@ -311,9 +340,11 @@ async function bootstrap(): Promise<void> {
           ? [-15, -2]
           : a.id === 'dumpTruck'
             ? [-6, -14]
-            : a.id === 'dirtBike'
-              ? [-18, -13.2]
-              : [-10, -14];
+            : a.id === 'wheelLoader'
+              ? [-2, -23]
+              : a.id === 'dirtBike'
+                ? [-18, -13.2]
+                : [-10, -14];
       const pos = a.getTransform().position;
       pos.set(home[0], terrain.sampleHeight(home[0], home[1]), home[1]);
       a.resetUpright(terrain);
@@ -343,6 +374,7 @@ async function bootstrap(): Promise<void> {
       player.resetUpright(terrain);
       excavator.resetUpright(terrain);
       dumpTruck.resetUpright(terrain);
+      wheelLoader.resetUpright(terrain);
       dirtBike.resetUpright(terrain);
       saveManager.markDirty();
       void saveManager.saveNow(buildSaveSnapshot);
@@ -357,11 +389,13 @@ async function bootstrap(): Promise<void> {
       excavator.setBucketM3(0);
       dumpTruck.resetUpright(terrain);
       dumpTruck.setLoadM3(0);
+      wheelLoader.resetUpright(terrain);
+      wheelLoader.setBucketM3(0);
       dirtBike.resetUpright(terrain);
       dirtBike.setVariant('scrambler');
       dirtMovedM3 = 0;
       vehicleManager.switchImmediate('player');
-      env.update(0, 0, 0);
+      env.update(0, 0, 0, 0, particles);
       void saveManager.clear();
       hud.showToast('Started new forest sandbox');
     },
@@ -381,6 +415,7 @@ async function bootstrap(): Promise<void> {
     const pos = vehicleManager.getActive().getTransform().position;
     const riverPt = env.getNearestRiverPoint(pos.x, pos.z);
     audio.setRiverPosition(riverPt.x, riverPt.y, riverPt.z);
+    audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
   };
   window.addEventListener('pointerdown', unlockFirstGesture, { passive: true });
   window.addEventListener('keydown', unlockFirstGesture, { passive: true });
@@ -448,7 +483,13 @@ async function bootstrap(): Promise<void> {
       }
       if (stepInput.debugCollidersJustPressed) {
         const on = colliderDebug.toggle();
-        hud.showToast(`Colliders Debug (B): ${on ? 'ON' : 'OFF'}`);
+        hud.showToast(`Colliders Debug (V): ${on ? 'ON' : 'OFF'}`);
+      }
+      if (stepInput.parkingBrakeJustPressed) {
+        const act = vehicleManager.getActive();
+        if (act.isParkingBrakeOn) {
+          hud.showToast(`Parking Brake (B): ${act.isParkingBrakeOn() ? 'OFF' : 'ON'}`);
+        }
       }
 
       const prevVariant = dirtBike.getVariantId();
@@ -535,15 +576,28 @@ async function bootstrap(): Promise<void> {
       }
 
       // Stream terrain chunks, river water & forest props around active vehicle + stamp tyre trails
-      env.update(simTime, activeTf.position.x, activeTf.position.z);
+      env.update(
+        simTime,
+        FIXED_DT,
+        activeTf.position.x,
+        activeTf.position.z,
+        quality === 'eco' ? undefined : particles,
+      );
 
+      const waterSample = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
+      const wDepth = waterSample.depth;
       const movedTrailDist = Math.hypot(
         activeTf.position.x - lastTrailPos.x,
         activeTf.position.z - lastTrailPos.z,
       );
       if (movedTrailDist > 1.25 && active.id !== 'player') {
         lastTrailPos.copy(activeTf.position);
-        const w = active.id === 'excavator' ? 2.1 : active.id === 'dumpTruck' ? 2.2 : 0.42;
+        const w =
+          active.id === 'excavator'
+            ? 2.1
+            : active.id === 'dumpTruck' || active.id === 'wheelLoader'
+              ? 2.2
+              : 0.42;
         trails.stamp(
           activeTf.position.x,
           activeTf.position.z,
@@ -551,15 +605,22 @@ async function bootstrap(): Promise<void> {
           w,
           1.35,
           terrain,
-          terrain.sampleWaterDepth(activeTf.position.x, activeTf.position.z) > 0.02,
+          wDepth > 0.02,
         );
+        if (wDepth > 0.08 && quality !== 'eco') {
+          particles.emitDust(
+            activeTf.position.x,
+            waterSample.surfaceY + 0.14,
+            activeTf.position.z,
+            (Math.random() - 0.5) * 2.2,
+            1.2 + Math.random() * 1.1,
+            (Math.random() - 0.5) * 2.2,
+            0.55,
+            1.6,
+            0.55,
+          );
+        }
       }
-
-      // Sample river/ford water crossing drag, splashes, footsteps & hard collision impacts
-      const wDepth = terrain.sampleWaterDepth(activeTf.position.x, activeTf.position.z);
-      if (active.id === 'excavator') excavator.setWaterDepth(wDepth);
-      if (active.id === 'dumpTruck') dumpTruck.setWaterDepth(wDepth);
-      if (active.id === 'dirtBike') dirtBike.setWaterDepth(wDepth);
 
       const curSpeedMs = activeTf.speedKmh / 3.6;
       if (wDepth > 0.05 && prevWaterDepth <= 0.05 && curSpeedMs > 1.2) {
@@ -605,6 +666,7 @@ async function bootstrap(): Promise<void> {
       ...player.getDynamicColliders(),
       ...excavator.getDynamicColliders(),
       ...dumpTruck.getDynamicColliders(),
+      ...wheelLoader.getDynamicColliders(),
       ...dirtBike.getDynamicColliders(),
     ]);
     cameraCtrl.update(
@@ -618,10 +680,12 @@ async function bootstrap(): Promise<void> {
     );
     const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
     audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
+    audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
     audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);
 
     const exAudio = excavator.getAudioState();
     const trAudio = dumpTruck.getAudioState();
+    const wlAudio = wheelLoader.getAudioState();
     const bkAudio = dirtBike.getAudioState();
     const isSeated = vehicleManager.isVehicleSeated();
     const mudStrain = Math.min(0.55, terrain.sampleLooseDepth(activeTf.position.x, activeTf.position.z) * 0.32);
@@ -661,7 +725,24 @@ async function bootstrap(): Promise<void> {
               truckBedLifting: trAudio.bedLifting,
               truckDumping: trAudio.dumping,
             }
-          : active.id === 'dirtBike'
+          : active.id === 'wheelLoader'
+            ? {
+                activeVehicleId: active.id,
+                vehiclePos: activeTf.position,
+                speedKmh: activeTf.speedKmh,
+                signedSpeedMs: wlAudio.signedSpeed,
+                throttle: wlAudio.throttle,
+                loadStrain: Math.min(1, wlAudio.loadStrain + mudStrain),
+                isBike: false,
+                isReversing: wlAudio.signedSpeed < -0.45,
+                isSeated,
+                excavatorHydRate: wlAudio.hydRate,
+                excavatorBucketScrape: wlAudio.scraping,
+                excavatorPouring: wlAudio.pouring,
+                truckBedLifting: false,
+                truckDumping: false,
+              }
+            : active.id === 'dirtBike'
             ? {
                 activeVehicleId: active.id,
                 vehiclePos: activeTf.position,
@@ -706,9 +787,11 @@ async function bootstrap(): Promise<void> {
       const dc = app.stats.drawCalls;
       const hudState = active.getHudState();
       const seatedExcavator = vehicleManager.isVehicleSeated() && active.id === 'excavator';
+      const seatedLoader = vehicleManager.isVehicleSeated() && active.id === 'wheelLoader';
       const seatedTruckWithLoad =
         vehicleManager.isVehicleSeated() && active.id === 'dumpTruck' && dumpTruck.getLoadM3() > 0.05;
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
+      const brakeSupported = active.isParkingBrakeOn !== undefined;
       const markers = vehicleManager.getAll().map((v) => {
         const t = v.getTransform();
         return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
@@ -725,8 +808,15 @@ async function bootstrap(): Promise<void> {
         loadPercent: hudState.loadPercent,
         loadLabel: hudState.loadLabel,
         hint: vehicleManager.isControlLocked() ? 'Boarding vehicle...' : hudState.hint,
-        showActionBtn: seatedExcavator || seatedTruckWithLoad,
-        actionBtnLabel: seatedTruckWithLoad ? 'Tip Bed (E)' : 'Dig / Load (E)',
+        showActionBtn: seatedExcavator || seatedLoader || seatedTruckWithLoad,
+        actionBtnLabel: seatedTruckWithLoad
+          ? 'Tip Bed (E)'
+          : seatedLoader
+            ? 'Scoop/Dump (E)'
+            : 'Dig / Load (E)',
+        showBrakeBtn: brakeSupported,
+        parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
+        showLoaderArmBtns: seatedLoader,
         showBikeTypeBtn: showBikeBtn,
         bikeName: dirtBike.getConfig().name,
         quality,

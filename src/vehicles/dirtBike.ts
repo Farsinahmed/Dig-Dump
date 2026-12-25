@@ -96,6 +96,8 @@ export class DirtBike implements IVehicle {
   } | null = null;
   private dustTimer = 0;
   private waterDepth = 0;
+  private stalledInWater = false;
+  private parkingBrake = false;
   private nearStand = false;
 
   private readonly standPos: Vec3;
@@ -277,6 +279,15 @@ export class DirtBike implements IVehicle {
     return this.nearStand;
   }
 
+  isParkingBrakeOn(): boolean {
+    return this.parkingBrake;
+  }
+
+  toggleParkingBrake(): boolean {
+    this.parkingBrake = !this.parkingBrake;
+    return this.parkingBrake;
+  }
+
   setWaterDepth(depth: number): void {
     this.waterDepth = clamp(depth, 0, 1);
   }
@@ -408,6 +419,12 @@ export class DirtBike implements IVehicle {
   }
 
   resetUpright(terrain: TerrainSurface): void {
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water && water.depth > 0.25 && terrain.findNearestDryBank) {
+      const bank = terrain.findNearestDryBank(this.pos.x, this.pos.z);
+      this.pos.x = bank.x;
+      this.pos.z = bank.z;
+    }
     const b = terrain.halfSize - 7;
     this.pos.x = clamp(this.pos.x, -b, b);
     this.pos.z = clamp(this.pos.z, -b, b);
@@ -415,6 +432,8 @@ export class DirtBike implements IVehicle {
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
+    this.stalledInWater = false;
+    this.waterDepth = 0;
     this.airPitchOffsetDeg = 0;
     this.wheelieDeg = 0;
     this.leanDeg = 0;
@@ -427,6 +446,16 @@ export class DirtBike implements IVehicle {
     this.updateVisuals();
   }
 
+  passiveUpdate(
+    dt: number,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+  ): void {
+    this.stepPhysics(dt, 0, 0, false, false, false, terrain, collision, otherVehicles, true);
+    this.updateVisuals();
+  }
+
   fixedUpdate(
     dt: number,
     input: ControlInput,
@@ -434,11 +463,53 @@ export class DirtBike implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
+    if (input.parkingBrakeJustPressed) {
+      this.parkingBrake = !this.parkingBrake;
+    }
+    this.stepPhysics(
+      dt,
+      input.moveZ,
+      input.moveX,
+      input.jumpJustPressed,
+      input.bikeVariantJustPressed,
+      input.resetJustPressed,
+      terrain,
+      collision,
+      otherVehicles,
+      false,
+    );
+  }
+
+  private stepPhysics(
+    dt: number,
+    throttle: number,
+    steer: number,
+    jumpJustPressed: boolean,
+    bikeVariantJustPressed: boolean,
+    resetJustPressed: boolean,
+    terrain: TerrainSurface,
+    collision: CollisionWorld,
+    otherVehicles: readonly DynamicVehicleCollider[],
+    passive: boolean,
+  ): void {
     this.nearStand =
       Math.hypot(this.pos.x - this.standPos.x, this.pos.z - this.standPos.z) <= 8.5;
 
-    if (input.bikeVariantJustPressed && this.nearStand) {
+    if (!passive && bikeVariantJustPressed && this.nearStand) {
       this.cycleVariant();
+    }
+
+    const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
+    if (water) {
+      this.waterDepth = water.depth;
+    }
+    if (this.waterDepth > 0.72) {
+      this.stalledInWater = true;
+    } else if (this.waterDepth < 0.12 && (!passive && resetJustPressed)) {
+      this.stalledInWater = false;
+    } else if (this.waterDepth < 0.08 && Math.abs(throttle) < 0.1) {
+      // Auto-dry once pushed/rolled out onto bank
+      this.stalledInWater = false;
     }
 
     // Spring-damper suspension rebound
@@ -446,16 +517,30 @@ export class DirtBike implements IVehicle {
     this.suspensionVel += springF * dt;
     this.suspensionSquat = clamp(this.suspensionSquat + this.suspensionVel * dt, -0.24, 0.08);
 
-    // Bike tumbles and slides to rest on its side until remounted or reset
+    // Bike tumbles and slides downhill smoothly before friction stops it
     if (this.crashedDown) {
       this.crashRollDeg = moveToward(this.crashRollDeg, this.crashRollTarget, 310 * dt);
       this.yawDeg += this.crashSpinRate * dt;
       this.crashSpinRate *= Math.exp(-3.6 * dt);
-      this.speed = moveToward(this.speed, 0, 11.5 * dt);
-      if (Math.abs(this.speed) > 0.08) {
-        const yRad = (this.yawDeg * Math.PI) / 180;
-        const svx = Math.sin(yRad) * this.speed;
-        const svz = Math.cos(yRad) * this.speed;
+
+      const yRad = (this.yawDeg * Math.PI) / 180;
+      const fwdX = Math.sin(yRad);
+      const fwdZ = Math.cos(yRad);
+      terrain.sampleNormal(this.pos.x, this.pos.z, this.normalScratch);
+      const slideSlope = (this.normalScratch.x * fwdX + this.normalScratch.z * fwdZ) * 9.5;
+      this.speed = moveToward(this.speed + slideSlope * dt, 0, (4.8 + this.waterDepth * 3.5) * dt);
+
+      let svx = fwdX * this.speed + this.normalScratch.x * 2.2;
+      let svz = fwdZ * this.speed + this.normalScratch.z * 2.2;
+      if (Math.hypot(this.normalScratch.x, this.normalScratch.z) < 0.18) {
+        svx = fwdX * this.speed;
+        svz = fwdZ * this.speed;
+      }
+      if (water && water.depth > 0.15 && water.flowSpeed > 0.05) {
+        svx += water.flowX * water.flowSpeed * 0.8;
+        svz += water.flowZ * water.flowSpeed * 0.8;
+      }
+      if (Math.hypot(svx, svz) > 0.08) {
         const res = collision.resolveSweptCircleMotion(
           this.pos.x,
           this.pos.z,
@@ -480,64 +565,83 @@ export class DirtBike implements IVehicle {
     }
 
     const cfg = this.config;
-    const throttle = input.moveZ;
-    const steer = input.moveX;
-    this.lastThrottle = throttle;
-    this.lastSteer = steer;
-    this.steerVisualDeg += (-steer * 26 - this.steerVisualDeg) * (1 - Math.exp(-14 * dt));
+    const activeThrottle = passive || this.stalledInWater ? 0 : throttle;
+    this.lastThrottle = activeThrottle;
+    this.lastSteer = passive ? 0 : steer;
+    if (!passive) {
+      this.steerVisualDeg += (-steer * 26 - this.steerVisualDeg) * (1 - Math.exp(-14 * dt));
+    }
 
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
-    const waterSlow = 1 - this.waterDepth * 0.35;
+    const waterSlow = 1 / (1 + this.waterDepth * 1.15);
     const sandGrip = clamp(1 - looseDepth * 0.2 * (1.2 - cfg.slopeSpeedRetention), 0.68, 1.0) * waterSlow;
 
     if (this.grounded) {
-      const pitchRad = (this.pitchDeg * Math.PI) / 180;
-      const slopeGravity = -Math.sin(pitchRad) * 9.5;
+      const yawRadG = (this.yawDeg * Math.PI) / 180;
+      terrain.sampleNormal(this.pos.x, this.pos.z, this.normalScratch);
+      const downhillFwd =
+        this.normalScratch.x * Math.sin(yawRadG) + this.normalScratch.z * Math.cos(yawRadG);
+      const slopeGravity = downhillFwd * 12.0;
 
-      if (Math.abs(throttle) > 0.05) {
+      if (this.parkingBrake) {
+        this.speed = moveToward(this.speed, 0, 26 * dt);
+      } else if (Math.abs(activeThrottle) > 0.05) {
         const slopeFactor =
-          this.pitchDeg < -8
-            ? clamp(1 - ((Math.abs(this.pitchDeg) - 8) / 55) * (1 - cfg.slopeSpeedRetention), 0.48, 1.0)
+          downhillFwd < -0.14
+            ? clamp(1 - ((Math.abs(downhillFwd) - 0.14) / 0.7) * (1 - cfg.slopeSpeedRetention), 0.48, 1.0)
             : 1.0;
         const targetSpeed =
-          throttle > 0 ? throttle * cfg.topSpeed * slopeFactor * sandGrip : throttle * 6.5;
+          activeThrottle > 0
+            ? activeThrottle * cfg.topSpeed * slopeFactor * sandGrip
+            : activeThrottle * 6.5 * waterSlow;
         this.speed = moveToward(this.speed, targetSpeed, cfg.accel * sandGrip * dt);
+        this.speed += slopeGravity * 0.22 * dt;
       } else {
-        this.speed = (this.speed + slopeGravity * 0.55 * dt) * Math.exp(-2.6 * dt);
-        if (Math.abs(this.speed) < 0.1 && Math.abs(this.pitchDeg) < 7) {
+        this.speed = (this.speed + slopeGravity * dt) * Math.exp(-(0.85 + looseDepth * 0.8 + this.waterDepth * 1.7) * dt);
+        if (Math.abs(this.speed) < 0.06 && Math.abs(slopeGravity) < 0.9) {
           this.speed = 0;
         }
       }
 
-      if (Math.abs(this.speed) > 0.4 && Math.abs(steer) > 0.04) {
+      if (!passive && Math.abs(this.speed) > 0.4 && Math.abs(steer) > 0.04) {
         const steerScale = clamp(Math.abs(this.speed) / 6.0, 0.35, 1.0);
         const dirSign = this.speed >= 0 ? 1 : -1;
         this.yawDeg -= steer * cfg.steerRateDeg * steerScale * sandGrip * dirSign * dt;
       }
 
       const targetLean =
-        -steer * cfg.maxLeanDeg * clamp(Math.abs(this.speed) / (cfg.topSpeed * 0.65), 0, 1);
+        !passive
+          ? -steer * cfg.maxLeanDeg * clamp(Math.abs(this.speed) / (cfg.topSpeed * 0.65), 0, 1)
+          : 0;
       this.leanDeg += (targetLean - this.leanDeg) * (1 - Math.exp(-11 * dt));
 
       const wheelieTarget =
-        throttle > 0.6 && this.speed > 2 && this.speed < cfg.topSpeed * 0.72 ? -cfg.wheelieDeg : 0;
+        activeThrottle > 0.6 && this.speed > 2 && this.speed < cfg.topSpeed * 0.72 ? -cfg.wheelieDeg : 0;
       this.wheelieDeg += (wheelieTarget - this.wheelieDeg) * (1 - Math.exp(-8 * dt));
     } else {
       this.airPitchOffsetDeg = clamp(
-        this.airPitchOffsetDeg + throttle * cfg.airPitchRateDeg * dt,
+        this.airPitchOffsetDeg + activeThrottle * cfg.airPitchRateDeg * dt,
         -88,
         88,
       );
-      this.yawDeg -= steer * 45 * dt;
-      this.leanDeg += (-steer * 14 - this.leanDeg) * (1 - Math.exp(-6 * dt));
+      if (!passive) {
+        this.yawDeg -= steer * 45 * dt;
+        this.leanDeg += (-steer * 14 - this.leanDeg) * (1 - Math.exp(-6 * dt));
+      }
       this.wheelieDeg += (0 - this.wheelieDeg) * (1 - Math.exp(-6 * dt));
     }
 
     const yawRad = (this.yawDeg * Math.PI) / 180;
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
-    const vx = fwdX * this.speed;
-    const vz = fwdZ * this.speed;
+    let vx = fwdX * this.speed;
+    let vz = fwdZ * this.speed;
+
+    if (water && water.depth > 0.12 && water.flowSpeed > 0.05) {
+      const flowWeight = clamp(water.depth * 0.9, 0, 1.0) * (this.parkingBrake ? 0.35 : 1.0);
+      vx += water.flowX * water.flowSpeed * flowWeight;
+      vz += water.flowZ * water.flowSpeed * flowWeight;
+    }
 
     // Steep cliff climb clamp
     const nextX = this.pos.x + vx * dt;
@@ -573,11 +677,11 @@ export class DirtBike implements IVehicle {
     this.pos.x = res.x;
     this.pos.z = res.z;
     if (res.collided) {
-      if (preHitSpeed > 15.5) {
+      if (!passive && preHitSpeed > 15.5) {
         this.triggerCrash(preHitSpeed, this.lastSteer >= 0 ? 1 : -1);
         return;
       } else {
-        this.speed *= 0.35;
+        this.speed *= 0.3;
       }
     }
 
@@ -596,7 +700,7 @@ export class DirtBike implements IVehicle {
 
     if (this.grounded) {
       const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
-      if (input.jumpJustPressed) {
+      if (!passive && jumpJustPressed && !this.stalledInWater) {
         this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
         this.grounded = false;
         this.suspensionSquat = 0.06;
@@ -613,7 +717,7 @@ export class DirtBike implements IVehicle {
         const impactVel = this.verticalVel;
         this.pos.y = wheelGroundY;
         const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
-        if ((badLanding && impactVel < -5.5) || impactVel < -16.5) {
+        if (!passive && ((badLanding && impactVel < -5.5) || impactVel < -16.5)) {
           this.suspensionSquat = -0.22;
           this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
           return;
@@ -634,7 +738,7 @@ export class DirtBike implements IVehicle {
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     const absSpeed = Math.abs(this.speed);
-    if (this.grounded && absSpeed > 2.2) {
+    if (this.grounded && absSpeed > 2.2 && this.waterDepth < 0.15) {
       this.dustTimer += dt * (absSpeed / 5.0);
       if (this.dustTimer >= 0.11) {
         this.dustTimer = 0;
@@ -705,14 +809,16 @@ export class DirtBike implements IVehicle {
 
   getHudState(): VehicleHudState {
     const standHint = this.nearStand ? ' • Q swap bike type' : '';
+    const stallWarn = this.stalledInWater ? ' [STALLED IN WATER - R to recover]' : '';
+    const brakeTag = this.parkingBrake ? ' [BRAKE ON]' : '';
     return {
       id: this.id,
       label: `${this.config.name}`,
       speedKmh: Math.abs(this.speed) * 3.6,
       loadPercent: null,
-      loadLabel: null,
+      loadLabel: stallWarn ? 'Water Stalled' : brakeTag ? 'Brake On' : null,
       bikeVariantLabel: `${this.config.name} (${this.config.description})`,
-      hint: `WASD ride & air pitch • Space hop${standHint} • F exit • R upright`,
+      hint: `WASD ride & air pitch • Space hop • B brake${standHint}${stallWarn} • F exit • R bank/upright`,
     };
   }
 
@@ -724,6 +830,7 @@ export class DirtBike implements IVehicle {
       yaw: this.yawDeg,
       extra: {
         variant: this.config.id,
+        parkingBrake: this.parkingBrake,
       },
     };
   }
@@ -734,6 +841,8 @@ export class DirtBike implements IVehicle {
     if (typeof data.extra?.variant === 'string') {
       this.setVariant(data.extra.variant as BikeVariantId);
     }
+    this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    this.stalledInWater = false;
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
