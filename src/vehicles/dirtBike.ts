@@ -69,6 +69,8 @@ export class DirtBike implements IVehicle {
   private readonly pos = new Vec3(-18, 0, -13.2);
   private yawDeg = 90;
   private speed = 0;
+  private lastThrottle = 0;
+  private lastSteer = 0;
   private verticalVel = 0;
   private grounded = true;
   private pitchDeg = 0;
@@ -323,6 +325,8 @@ export class DirtBike implements IVehicle {
     const cfg = this.config;
     const throttle = input.moveZ;
     const steer = input.moveX;
+    this.lastThrottle = throttle;
+    this.lastSteer = steer;
     this.steerVisualDeg += (-steer * 26 - this.steerVisualDeg) * (1 - Math.exp(-14 * dt));
 
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
@@ -534,6 +538,12 @@ export class DirtBike implements IVehicle {
       pitchDeg: 15,
       fovBoost: 11,
       speedPullback: 2.2,
+      followYawDeg: this.yawDeg,
+      signedSpeedMs: this.speed,
+      throttleInput: this.lastThrottle,
+      steerInput: this.lastSteer,
+      mode: 'vehicle',
+      freezeAutoFollow: this.crashedTimer > 0,
     };
   }
 

@@ -67,6 +67,8 @@ export class WorkerPlayer implements IVehicle {
   private coyoteTimer = 0;
   private walkPhase = 0;
   private speedKmh = 0;
+  private lastMoveX = 0;
+  private lastMoveZ = 0;
   private seated = false;
   private visualPose: WorkerVisualPose = 'standing';
   private climbPhase = 0;
@@ -315,6 +317,8 @@ export class WorkerPlayer implements IVehicle {
   ): boolean {
     this.visualPose = 'standing';
     this.seated = false;
+    this.lastMoveX = 0;
+    this.lastMoveZ = 0;
     const dx = targetX - this.pos.x;
     const dz = targetZ - this.pos.z;
     const dist = Math.hypot(dx, dz);
@@ -370,6 +374,8 @@ export class WorkerPlayer implements IVehicle {
   ): void {
     this.visualPose = 'standing';
     this.seated = false;
+    this.lastMoveX = input.moveX;
+    this.lastMoveZ = input.moveZ;
 
     const camYaw = input.cameraYawRad;
     const fwdX = -Math.sin(camYaw);
@@ -543,6 +549,12 @@ export class WorkerPlayer implements IVehicle {
       pitchDeg: 17,
       fovBoost: 5,
       speedPullback: 1.2,
+      followYawDeg: this.yawDeg,
+      signedSpeedMs: this.speedKmh / 3.6,
+      throttleInput: this.lastMoveZ,
+      steerInput: this.lastMoveX,
+      mode: 'player',
+      freezeAutoFollow: this.seated,
     };
   }
 

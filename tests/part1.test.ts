@@ -23,6 +23,7 @@ function makeInput(overrides: Partial<ControlInput> = {}): ControlInput {
     actionJustPressed: false,
     enterExitJustPressed: false,
     resetJustPressed: false,
+    resetCameraJustPressed: false,
     bikeVariantJustPressed: false,
     cycleVehicleJustPressed: false,
     selectVehicleId: null,
@@ -35,6 +36,7 @@ function makeInput(overrides: Partial<ControlInput> = {}): ControlInput {
     orbitDeltaX: 0,
     orbitDeltaY: 0,
     zoomDelta: 0,
+    isOrbitDragging: false,
     cameraYawRad: 0,
     ...overrides,
   };

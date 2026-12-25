@@ -104,11 +104,14 @@ export class Excavator implements IVehicle {
   private pitchDeg = 0;
   private rollDeg = 0;
   private cabLocalYawDeg = 0;
+  private cabSlewSpeedDegSec = 0;
   private boomPitchDeg = -28;
   private stickPitchDeg = 76;
   private bucketCurlDeg = -32;
   private speed = 0;
   private speedKmh = 0;
+  private lastThrottle = 0;
+  private lastSteer = 0;
 
   private bucketM3 = 0;
   private isActive = false;
@@ -563,6 +566,8 @@ export class Excavator implements IVehicle {
   ): void {
     const turn = input.moveX;
     const throttle = input.moveZ;
+    this.lastThrottle = throttle;
+    this.lastSteer = turn;
 
     if (Math.abs(turn) > 0.04) {
       this.yawDeg -= turn * TRACK_TURN_SPEED * dt;
@@ -986,7 +991,9 @@ export class Excavator implements IVehicle {
       desiredWorldYaw = this.yawDeg + this.cabLocalYawDeg;
     }
     const desiredLocalCabYaw = normalizeAngleDeg(desiredWorldYaw - this.yawDeg);
+    const prevCabLocalYaw = this.cabLocalYawDeg;
     this.cabLocalYawDeg = moveTowardAngleDeg(this.cabLocalYawDeg, desiredLocalCabYaw, CAB_SLEW_DEG_PER_SEC * dt);
+    this.cabSlewSpeedDegSec = Math.abs(normalizeAngleDeg(this.cabLocalYawDeg - prevCabLocalYaw)) / Math.max(dt, 1e-4);
 
     // Enforce truck bed & self-cab anti-clipping elevation while slewing over/near truck
     let safeAimY = Math.max(aimWorldY, this.pos.y + 0.15);
@@ -1067,6 +1074,15 @@ export class Excavator implements IVehicle {
       pitchDeg: 22,
       fovBoost: 3,
       speedPullback: 0.8,
+      followYawDeg: this.yawDeg + this.cabLocalYawDeg,
+      signedSpeedMs: this.speed,
+      throttleInput: this.lastThrottle,
+      steerInput: this.lastSteer,
+      mode: 'excavator',
+      freezeAutoFollow: this.cyclePhase !== 'idleAim',
+      isRotatingCab:
+        this.cyclePhase === 'idleAim' &&
+        (this.cabSlewSpeedDegSec > 4.0 || Math.abs(this.lastSteer) > 0.05),
     };
   }
 

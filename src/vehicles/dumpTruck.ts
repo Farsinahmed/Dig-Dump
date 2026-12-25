@@ -72,6 +72,8 @@ export class DumpTruck implements IVehicle {
   private readonly pos = new Vec3(-6, 0, -14);
   private yawDeg = 0;
   private speed = 0;
+  private lastThrottle = 0;
+  private lastSteer = 0;
   private verticalVel = 0;
   private pitchDeg = 0;
   private rollDeg = 0;
@@ -449,6 +451,8 @@ export class DumpTruck implements IVehicle {
 
     const throttle = input.moveZ;
     const steerInput = input.moveX;
+    this.lastThrottle = throttle;
+    this.lastSteer = steerInput;
     this.steerAngleDeg += (-steerInput * 28 - this.steerAngleDeg) * (1 - Math.exp(-12 * dt));
 
     // Gravity along chassis slope pulls uphill/downhill realistically
@@ -688,6 +692,12 @@ export class DumpTruck implements IVehicle {
       pitchDeg: 18,
       fovBoost: 6,
       speedPullback: 1.8,
+      followYawDeg: this.yawDeg,
+      signedSpeedMs: this.speed,
+      throttleInput: this.lastThrottle,
+      steerInput: this.lastSteer,
+      mode: 'vehicle',
+      freezeAutoFollow: false,
     };
   }
 

@@ -716,6 +716,76 @@ export class CollisionWorld {
     };
   }
 
+  /**
+   * Computes a normalized clipped distance factor `t in [0.24, 1.0]` along the camera
+   * ray from `(startX, startY, startZ)` toward `(endX, endY, endZ)` so the camera never
+   * clips through terrain ridges, canyon walls/trees (`staticObstacles`), or vehicles.
+   */
+  sampleCameraRayClearT(
+    startX: number,
+    startY: number,
+    startZ: number,
+    endX: number,
+    endY: number,
+    endZ: number,
+    terrain: TerrainField,
+    dynamicColliders: readonly DynamicVehicleCollider[] = [],
+    selfId?: string,
+  ): number {
+    const steps = 14;
+    const camRadius = 0.44;
+    let bestT = 1.0;
+
+    for (let i = 3; i <= steps; i++) {
+      const t = i / steps;
+      const px = startX + (endX - startX) * t;
+      const py = startY + (endY - startY) * t;
+      const pz = startZ + (endZ - startZ) * t;
+
+      // Terrain ridge occlusion check
+      const groundH = terrain.sampleHeight(px, pz);
+      if (t < 0.94 && groundH + 0.65 > py && groundH > startY + 0.45) {
+        bestT = Math.min(bestT, Math.max(0.24, (i - 1) / steps));
+        break;
+      }
+
+      // Static obstacles (canyon pillars, boulders, trees, barriers)
+      let hit = false;
+      for (const obs of this.staticObstacles) {
+        const minY = obs.minY ?? -2;
+        const maxY =
+          obs.maxY ??
+          (terrain.sampleHeight(obs.x, obs.z) +
+            (obs.kind === 'circle' ? Math.max(2.0, obs.radius * 2.5) : 1.4));
+        if (py + 0.3 < minY || py - 0.3 > maxY) continue;
+
+        if (this.pushOutFromFootprint(px, pz, camRadius, obs).hit) {
+          hit = true;
+          break;
+        }
+      }
+
+      // Other vehicles (plus excavator boom/stick/bucket & truck bed)
+      if (!hit) {
+        for (const dyn of dynamicColliders) {
+          if (selfId && dyn.id === selfId) continue;
+          if (!overlapsY(py - 0.3, py + 0.3, dyn.minY, dyn.maxY)) continue;
+          if (this.pushOutFromFootprint(px, pz, camRadius, dyn.footprint).hit) {
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (hit) {
+        bestT = Math.min(bestT, Math.max(0.24, (i - 1) / steps));
+        break;
+      }
+    }
+
+    return bestT;
+  }
+
   destroy(): void {
     this.coneBuffer?.destroy();
     this.barrelBuffer?.destroy();

@@ -38,6 +38,8 @@ export interface ControlInput {
   enterExitJustPressed: boolean;
   /** Edge-triggered R / Reset stuck vehicle press. */
   resetJustPressed: boolean;
+  /** Edge-triggered C / Reset camera behind me press. */
+  resetCameraJustPressed: boolean;
   /** Edge-triggered Q / Bike variant switch press. */
   bikeVariantJustPressed: boolean;
   /** Edge-triggered Tab / Switch vehicle press. */
@@ -57,6 +59,8 @@ export interface ControlInput {
   orbitDeltaY: number;
   /** Accumulated camera zoom delta since last read. */
   zoomDelta: number;
+  /** True while user is actively holding a mouse/touch orbit drag or pinch. */
+  isOrbitDragging: boolean;
   /** Camera yaw in radians (used for camera-relative worker movement). */
   cameraYawRad: number;
 }
@@ -68,6 +72,20 @@ export interface CameraTargetConfig {
   pitchDeg: number;
   fovBoost: number;
   speedPullback: number;
+  /** World heading yaw in degrees (+Z = 0) of the target cab/vehicle/worker. */
+  followYawDeg?: number;
+  /** Signed forward velocity in m/s (negative when reversing). */
+  signedSpeedMs?: number;
+  /** Forward/reverse throttle input [-1..1]. */
+  throttleInput?: number;
+  /** Strafe/steer input [-1..1]. */
+  steerInput?: number;
+  /** Behavior mode for chase camera damping & feedback-loop prevention. */
+  mode?: 'vehicle' | 'excavator' | 'player';
+  /** True while Excavator automatic JCB cycle or vehicle boarding locks auto-follow. */
+  freezeAutoFollow?: boolean;
+  /** True when Excavator cab is actively rotating under user aim/steer. */
+  isRotatingCab?: boolean;
 }
 
 export interface VehicleHudState {

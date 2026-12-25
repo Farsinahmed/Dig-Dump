@@ -366,6 +366,8 @@ async function bootstrap(): Promise<void> {
 
   let lastSavedActivePos = vehicleManager.getActive().getTransform().position.clone();
   let lastSavedActiveId = vehicleManager.getActiveId();
+  let lastRayPointerX = -1;
+  let lastRayPointerY = -1;
 
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
@@ -376,7 +378,16 @@ async function bootstrap(): Promise<void> {
       simTime += FIXED_DT;
 
       const stepInput = input.consumeStepInput(cameraCtrl.getYawRad());
-      cameraCtrl.applyUserLook(stepInput.orbitDeltaX, stepInput.orbitDeltaY, stepInput.zoomDelta);
+      cameraCtrl.applyUserLook(
+        stepInput.orbitDeltaX,
+        stepInput.orbitDeltaY,
+        stepInput.zoomDelta,
+        stepInput.isOrbitDragging,
+      );
+      if (stepInput.resetCameraJustPressed) {
+        const camCfg = vehicleManager.getActive().getCameraConfig();
+        cameraCtrl.resetBehindTarget(camCfg.followYawDeg, camCfg.pitchDeg);
+      }
 
       const prevVariant = dirtBike.getVariantId();
       const { statusMessage } = vehicleManager.fixedUpdate(FIXED_DT, stepInput, terrain, collision);
@@ -392,10 +403,14 @@ async function bootstrap(): Promise<void> {
 
       const active = vehicleManager.getActive();
       const activeTf = active.getTransform();
+      input.setAllowLeftDragOrbit(
+        !(active.id === 'excavator' && vehicleManager.isVehicleSeated()),
+      );
 
       if (active.id !== lastSavedActiveId) {
         lastSavedActiveId = active.id;
         lastSavedActivePos.copy(activeTf.position);
+        cameraCtrl.resetVehicleState();
         saveManager.markDirty();
       } else if (activeTf.position.distance(lastSavedActivePos) > 0.4) {
         lastSavedActivePos.copy(activeTf.position);
@@ -404,13 +419,20 @@ async function bootstrap(): Promise<void> {
 
       if (active.id === 'excavator' && vehicleManager.isVehicleSeated()) {
         if (stepInput.hasPointer) {
-          const rect = canvas.getBoundingClientRect();
-          const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
-          const sy = (stepInput.tapTriggered ? stepInput.tapY : stepInput.pointerY) - rect.top;
-          cameraComp.screenToWorld(sx, sy, cameraComp.nearClip, rayOrigin);
-          cameraComp.screenToWorld(sx, sy, 220, rayEnd);
-          rayDir.sub2(rayEnd, rayOrigin).normalize();
-          terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
+          const pointerMoved =
+            stepInput.tapTriggered ||
+            Math.hypot(stepInput.pointerX - lastRayPointerX, stepInput.pointerY - lastRayPointerY) > 1.5;
+          if (pointerMoved || !cursorHit.hit) {
+            lastRayPointerX = stepInput.pointerX;
+            lastRayPointerY = stepInput.pointerY;
+            const rect = canvas.getBoundingClientRect();
+            const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
+            const sy = (stepInput.tapTriggered ? stepInput.tapY : stepInput.pointerY) - rect.top;
+            cameraComp.screenToWorld(sx, sy, cameraComp.nearClip, rayOrigin);
+            cameraComp.screenToWorld(sx, sy, 220, rayEnd);
+            rayDir.sub2(rayEnd, rayOrigin).normalize();
+            terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
+          }
         } else {
           const yawRad = (activeTf.yaw * Math.PI) / 180;
           cursorHit.x = activeTf.position.x + Math.sin(yawRad) * 5.2;
@@ -488,7 +510,15 @@ async function bootstrap(): Promise<void> {
     const activeTf = active.getTransform();
     vehicleManager.updateVisuals(rawDt, terrain);
     wheelBatcher.flush();
-    cameraCtrl.update(rawDt, active.getCameraConfig(), terrain, activeTf.speedKmh);
+    cameraCtrl.update(
+      rawDt,
+      active.getCameraConfig(),
+      terrain,
+      activeTf.speedKmh,
+      collision,
+      vehicleManager.getOtherDynamicColliders(active.id),
+      active.id,
+    );
     audio.updateEngine(activeTf.speedKmh, active.id !== 'player', active.id === 'dirtBike');
     hud.tickToast(rawDt);
 

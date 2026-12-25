@@ -9,6 +9,7 @@ export interface TouchControlsDom {
   btnJump: HTMLButtonElement;
   btnReset: HTMLButtonElement;
   btnSwitch: HTMLButtonElement;
+  btnResetCamera?: HTMLButtonElement;
   btnBikeVariant?: HTMLButtonElement;
 }
 
@@ -31,7 +32,12 @@ export class InputManager {
   private hasPointer = false;
   private mouseLeftHeld = false;
   private rightMousePointerId: number | null = null;
+  private middleMousePointerId: number | null = null;
   private leftMousePointerId: number | null = null;
+  private leftDownX = 0;
+  private leftDownY = 0;
+  private leftOrbitStarted = false;
+  private allowLeftDragOrbit = true;
 
   // Touch canvas tracking (tap vs drag + 2-finger pinch)
   private readonly canvasTouches = new Map<
@@ -55,6 +61,7 @@ export class InputManager {
   private actionQueued = false;
   private enterExitQueued = false;
   private resetQueued = false;
+  private resetCameraQueued = false;
   private bikeVariantQueued = false;
   private cycleVehicleQueued = false;
   private selectVehicleId: VehicleId | null = null;
@@ -76,6 +83,10 @@ export class InputManager {
 
     this.bindDesktopEvents();
     this.bindCanvasPointerEvents();
+  }
+
+  setAllowLeftDragOrbit(allow: boolean): void {
+    this.allowLeftDragOrbit = allow;
   }
 
   attachTouchControls(dom: TouchControlsDom): void {
@@ -132,6 +143,11 @@ export class InputManager {
     this.bindTapButton(btnSwitch, () => {
       this.cycleVehicleQueued = true;
     });
+    if (dom.btnResetCamera) {
+      this.bindTapButton(dom.btnResetCamera, () => {
+        this.resetCameraQueued = true;
+      });
+    }
     if (dom.btnBikeVariant) {
       this.bindTapButton(dom.btnBikeVariant, () => {
         this.bikeVariantQueued = true;
@@ -216,6 +232,7 @@ export class InputManager {
         if (e.code === 'KeyE') this.actionQueued = true;
         if (e.code === 'KeyF') this.enterExitQueued = true;
         if (e.code === 'KeyR') this.resetQueued = true;
+        if (e.code === 'KeyC') this.resetCameraQueued = true;
         if (e.code === 'KeyQ') this.bikeVariantQueued = true;
         if (e.code === 'Digit1') this.selectVehicleId = 'excavator';
         if (e.code === 'Digit2') this.selectVehicleId = 'dumpTruck';
@@ -235,7 +252,9 @@ export class InputManager {
       this.touchActionHeld = false;
       this.touchJumpHeld = false;
       this.rightMousePointerId = null;
+      this.middleMousePointerId = null;
       this.leftMousePointerId = null;
+      this.leftOrbitStarted = false;
       this.canvasTouches.clear();
       this.lastPinchDist = null;
     });
@@ -243,6 +262,12 @@ export class InputManager {
 
   private bindCanvasPointerEvents(): void {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse' && this.leftMousePointerId === null && this.rightMousePointerId === null) {
+        this.hasPointer = false;
+      }
+    });
 
     this.canvas.addEventListener('pointerdown', (e) => {
       this.pointerX = e.clientX;
@@ -253,13 +278,24 @@ export class InputManager {
         if (e.button === 2) {
           this.rightMousePointerId = e.pointerId;
           this.canvas.setPointerCapture(e.pointerId);
+        } else if (e.button === 1) {
+          e.preventDefault();
+          this.middleMousePointerId = e.pointerId;
+          this.canvas.setPointerCapture(e.pointerId);
         } else if (e.button === 0) {
           this.leftMousePointerId = e.pointerId;
-          this.mouseLeftHeld = true;
-          this.actionQueued = true;
-          this.tapQueued = true;
-          this.tapX = e.clientX;
-          this.tapY = e.clientY;
+          this.leftDownX = e.clientX;
+          this.leftDownY = e.clientY;
+          this.leftOrbitStarted = e.shiftKey || e.altKey;
+          if (!this.leftOrbitStarted && !this.allowLeftDragOrbit) {
+            this.mouseLeftHeld = true;
+            this.actionQueued = true;
+            this.tapQueued = true;
+            this.tapX = e.clientX;
+            this.tapY = e.clientY;
+          } else {
+            this.canvas.setPointerCapture(e.pointerId);
+          }
         }
         return;
       }
@@ -285,9 +321,27 @@ export class InputManager {
       this.hasPointer = true;
 
       if (e.pointerType === 'mouse') {
-        if (e.pointerId === this.rightMousePointerId || (e.buttons & 2) !== 0) {
+        if (
+          e.pointerId === this.rightMousePointerId ||
+          e.pointerId === this.middleMousePointerId ||
+          (e.buttons & 2) !== 0 ||
+          (e.buttons & 4) !== 0
+        ) {
           this.orbitDeltaX += e.movementX;
           this.orbitDeltaY += e.movementY;
+        } else if (
+          e.pointerId === this.leftMousePointerId &&
+          (this.allowLeftDragOrbit || e.shiftKey || e.altKey)
+        ) {
+          if (!this.leftOrbitStarted) {
+            if (Math.hypot(e.clientX - this.leftDownX, e.clientY - this.leftDownY) >= 6) {
+              this.leftOrbitStarted = true;
+            }
+          }
+          if (this.leftOrbitStarted) {
+            this.orbitDeltaX += e.movementX;
+            this.orbitDeltaY += e.movementY;
+          }
         }
         return;
       }
@@ -317,8 +371,18 @@ export class InputManager {
         if (e.pointerId === this.rightMousePointerId) {
           this.rightMousePointerId = null;
         }
+        if (e.pointerId === this.middleMousePointerId) {
+          this.middleMousePointerId = null;
+        }
         if (e.pointerId === this.leftMousePointerId) {
+          if (this.allowLeftDragOrbit && !this.leftOrbitStarted) {
+            this.tapQueued = true;
+            this.tapX = e.clientX;
+            this.tapY = e.clientY;
+            this.actionQueued = true;
+          }
           this.leftMousePointerId = null;
+          this.leftOrbitStarted = false;
           this.mouseLeftHeld = false;
         }
         return;
@@ -387,6 +451,16 @@ export class InputManager {
     const moveX = Math.max(-1, Math.min(1, kx + this.joyX));
     const moveZ = Math.max(-1, Math.min(1, kz + this.joyY));
 
+    const touchOrbitActive =
+      this.canvasTouches.size >= 2 ||
+      (this.canvasTouches.size === 1 &&
+        (this.canvasTouches.values().next().value?.travel ?? 0) >= TAP_MAX_DIST_PX);
+    const isOrbitDragging =
+      this.rightMousePointerId !== null ||
+      this.middleMousePointerId !== null ||
+      this.leftOrbitStarted ||
+      touchOrbitActive;
+
     const snapshot: ControlInput = {
       moveX,
       moveZ,
@@ -396,6 +470,7 @@ export class InputManager {
       actionJustPressed: this.actionQueued,
       enterExitJustPressed: this.enterExitQueued,
       resetJustPressed: this.resetQueued,
+      resetCameraJustPressed: this.resetCameraQueued,
       bikeVariantJustPressed: this.bikeVariantQueued,
       cycleVehicleJustPressed: this.cycleVehicleQueued,
       selectVehicleId: this.selectVehicleId,
@@ -408,6 +483,7 @@ export class InputManager {
       orbitDeltaX: this.orbitDeltaX,
       orbitDeltaY: this.orbitDeltaY,
       zoomDelta: this.zoomDelta,
+      isOrbitDragging,
       cameraYawRad,
     };
 
@@ -415,6 +491,7 @@ export class InputManager {
     this.actionQueued = false;
     this.enterExitQueued = false;
     this.resetQueued = false;
+    this.resetCameraQueued = false;
     this.bikeVariantQueued = false;
     this.cycleVehicleQueued = false;
     this.selectVehicleId = null;

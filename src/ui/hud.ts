@@ -139,6 +139,7 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
+            <button type="button" class="touch-btn" id="tbtn-cam">Cam (C)</button>
             <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
             <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
           </div>
@@ -222,6 +223,7 @@ export class HudController {
       btnJump: document.getElementById('tbtn-jump') as HTMLButtonElement,
       btnReset: document.getElementById('tbtn-reset') as HTMLButtonElement,
       btnSwitch: document.getElementById('tbtn-switch') as HTMLButtonElement,
+      btnResetCamera: document.getElementById('tbtn-cam') as HTMLButtonElement,
       btnBikeVariant: this.tbtnBike,
     };
 
