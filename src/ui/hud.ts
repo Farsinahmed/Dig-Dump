@@ -1,6 +1,7 @@
 import type { TouchControlsDom } from '../input/inputManager';
 import type { AudioBus, AudioVolumeSettings } from '../core/audio';
 import type { VehicleId } from '../vehicles/types';
+import { BUILD_VERSION } from '../version';
 import {
   MISSION_1_TARGET_M3,
   MISSION_2_TARGET_M3,
@@ -111,6 +112,7 @@ export class HudController {
         <div class="hud-group hud-right-stack">
           <div class="hud-missions-mini" id="hud-missions" aria-label="Sandbox missions"></div>
           <div class="hud-controls-row">
+            <div class="hud-badge" id="hud-version">${BUILD_VERSION}</div>
             <div class="hud-badge hud-telemetry" id="draw-telemetry">
               FPS <strong id="hud-fps">60</strong>
               <span>|</span>

@@ -1,4 +1,6 @@
 import './ui/styles.css';
+import { registerSW } from 'virtual:pwa-register';
+import { BUILD_VERSION } from './version';
 import {
   AppBase,
   AppOptions,
@@ -43,6 +45,30 @@ const EXCAVATOR_BRUSH_RADIUS = 2.2;
 const AUTO_SAVE_INTERVAL_SEC = 5.0;
 
 async function bootstrap(): Promise<void> {
+  document.title = `Forest Excavation Sandbox (${BUILD_VERSION})`;
+  if ('serviceWorker' in navigator) {
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        void updateSW(true);
+      },
+      onRegisteredSW(_url, reg) {
+        if (reg) {
+          void reg.update();
+          window.setInterval(() => {
+            void reg.update();
+          }, 30_000);
+        }
+      },
+    });
+  }
+
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('#game-canvas element is missing');
   const hudRoot = document.getElementById('hud-root');
