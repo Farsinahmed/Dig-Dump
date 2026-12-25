@@ -142,7 +142,7 @@ export class WeatherSystem {
     // 1. Slanted rain streak instancing pool
     const dropMesh = Mesh.fromGeometry(
       device,
-      new CylinderGeometry({ radius: 0.025, height: 1.1, capSegments: 4 }),
+      new CylinderGeometry({ radius: 0.04, height: 1.35, capSegments: 4 }),
     );
     this.dropMat = materials.getToonMaterial({
       color: '#D8F2FF',
@@ -243,11 +243,47 @@ export class WeatherSystem {
     this.overrideMode = mode;
     if (mode !== 'auto') {
       this.phase = mode;
+      this.intensity = gradeToTargetIntensity(mode);
+      this.wetness = Math.max(this.wetness, this.intensity * 0.65);
     }
   }
 
   getOverride(): 'auto' | RainGrade {
     return this.overrideMode;
+  }
+
+  getSnapshot(): {
+    phase: RainGrade;
+    overrideMode: 'auto' | RainGrade;
+    phaseTimer: number;
+    intensity: number;
+    wetness: number;
+  } {
+    return {
+      phase: this.phase,
+      overrideMode: this.overrideMode,
+      phaseTimer: this.phaseTimer,
+      intensity: this.intensity,
+      wetness: this.wetness,
+    };
+  }
+
+  restoreSnapshot(snap: {
+    phase: RainGrade;
+    overrideMode: 'auto' | RainGrade;
+    phaseTimer: number;
+    intensity: number;
+    wetness: number;
+  }): void {
+    this.phase = snap.phase;
+    this.overrideMode = snap.overrideMode;
+    this.phaseTimer = snap.phaseTimer;
+    this.intensity = snap.intensity;
+    this.wetness = snap.wetness;
+    if (this.intensity < 0.02) {
+      this.dropMi.instancingCount = 0;
+      this.ringMi.instancingCount = 0;
+    }
   }
 
   getState(): {

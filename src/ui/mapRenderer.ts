@@ -208,7 +208,7 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     };
     label('Waterfall', wfPt, -wfR - 6);
     label('Quarry Base', basePt, -baseRad - 6);
-    label('Bridge', toMap(FOREST_BRIDGE.x, FOREST_BRIDGE.z), -10);
+    label('Bridge', toMap(FOREST_BRIDGE.x, FOREST_BRIDGE.z), 15);
     label('Lake', toMap(LAKE_CENTER.x, LAKE_CENTER.z), 4);
   }
 

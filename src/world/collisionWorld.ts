@@ -300,7 +300,7 @@ export class CollisionWorld {
       const coneEntity = new Entity('InstancedCones');
       coneEntity.addComponent('render', {
         meshInstances: [this.coneMeshInst],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
       if (coneEntity.render) {
@@ -325,7 +325,7 @@ export class CollisionWorld {
       const barrelEntity = new Entity('InstancedBarrels');
       barrelEntity.addComponent('render', {
         meshInstances: [this.barrelMeshInst],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
       if (barrelEntity.render) {

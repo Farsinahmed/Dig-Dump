@@ -21,10 +21,10 @@ import type {
 export const FOREST_WORLD_SIZE = 2400;
 export const FOREST_HALF_SIZE = 1200;
 export const FOREST_CELL_SIZE = 2.0;
-export const FOREST_CHUNK_CELLS = 24; // 48m x 48m chunks
-export const FOREST_CHUNK_WORLD = FOREST_CELL_SIZE * FOREST_CHUNK_CELLS; // 48m
-export const FOREST_CHUNKS_PER_SIDE = Math.round(FOREST_WORLD_SIZE / FOREST_CHUNK_WORLD); // 50
-export const FOREST_STREAM_RADIUS = 2; // 5x5 = 25 active streamed chunks (240m x 240m)
+export const FOREST_CHUNK_CELLS = 40; // 80m x 80m chunks
+export const FOREST_CHUNK_WORLD = FOREST_CELL_SIZE * FOREST_CHUNK_CELLS; // 80m
+export const FOREST_CHUNKS_PER_SIDE = Math.round(FOREST_WORLD_SIZE / FOREST_CHUNK_WORLD); // 30
+export const FOREST_STREAM_RADIUS = 1; // 3x3 = 9 active streamed chunks (240m x 240m)
 export const FOREST_WATER_LEVEL = -0.35; // Reference level at bridge (z=0); water varies monotonically along river
 
 export interface BridgeBounds {

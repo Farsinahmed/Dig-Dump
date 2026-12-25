@@ -1,15 +1,21 @@
 import {
+  ADDRESS_CLAMP_TO_EDGE,
   BUFFER_DYNAMIC,
   BoundingBox,
   Color,
-  CylinderGeometry,
   Entity,
+  FILTER_LINEAR,
   GraphicsDevice,
   Mat4,
   Mesh,
   MeshInstance,
+  PIXELFORMAT_RGBA8,
+  PlaneGeometry,
+  Quat,
   ShaderMaterial,
   StandardMaterial,
+  Texture,
+  Vec2,
   Vec3,
   VertexBuffer,
   VertexFormat,
@@ -295,6 +301,7 @@ export class AtmosphereController {
   private readonly scratchMat = new Mat4();
   private readonly scratchPos = new Vec3();
   private readonly scratchScl = new Vec3();
+  private readonly identityQuat = new Quat();
   private lowQuality = false;
 
   constructor(
@@ -335,19 +342,51 @@ export class AtmosphereController {
     this.wsLampEntity.setPosition(-24, 2.75, -19.2);
     this.root.addChild(this.wsLampEntity);
 
-    // Height fog mist layer hovering over river valley & low ground around sunrise (1 draw call, 0 shadows)
+    // Soft radial-faded mist sheets drifting low over river valley & flat ground (1 draw call, 0 shadows)
+    const mistSize = 64;
+    const mistPixels = new Uint8Array(mistSize * mistSize * 4);
+    for (let y = 0; y < mistSize; y++) {
+      for (let x = 0; x < mistSize; x++) {
+        const nx = (x / (mistSize - 1)) * 2 - 1;
+        const ny = (y / (mistSize - 1)) * 2 - 1;
+        const r2 = nx * nx + ny * ny;
+        const falloff = r2 >= 1 ? 0 : Math.pow(1 - r2, 2.2);
+        const idx = (y * mistSize + x) * 4;
+        mistPixels[idx] = 255;
+        mistPixels[idx + 1] = 255;
+        mistPixels[idx + 2] = 255;
+        mistPixels[idx + 3] = Math.round(falloff * 255);
+      }
+    }
+    const mistAlphaTex = new Texture(device, {
+      width: mistSize,
+      height: mistSize,
+      format: PIXELFORMAT_RGBA8,
+      mipmaps: true,
+      minFilter: FILTER_LINEAR,
+      magFilter: FILTER_LINEAR,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+    });
+    mistAlphaTex.lock().set(mistPixels);
+    mistAlphaTex.unlock();
+
     const mistMesh = Mesh.fromGeometry(
       device,
-      new CylinderGeometry({ radius: 1.0, height: 1.0, capSegments: 12 }),
+      new PlaneGeometry({ halfExtents: new Vec2(1.0, 1.0) }),
     );
     this.mistMat = materials.getToonMaterial({
       color: '#FCE4BC',
       emissive: '#FFE0B0',
-      emissiveIntensity: 0.25,
-      opacity: 0,
+      emissiveIntensity: 0.22,
+      opacity: 0.01,
       depthWrite: false,
-      keyTag: 'morning-river-mist',
+      keyTag: 'morning-river-mist-soft',
     });
+    this.mistMat.opacityMap = mistAlphaTex;
+    this.mistMat.opacityMapChannel = 'a';
+    this.mistMat.twoSidedLighting = true;
+    this.mistMat.update();
     const vbFormat = VertexFormat.getDefaultInstancingFormat(device);
     this.mistVb = new VertexBuffer(device, vbFormat, 28, {
       data: this.mistMatrices.buffer as ArrayBuffer,
@@ -384,6 +423,9 @@ export class AtmosphereController {
     isVehicleSeated: boolean,
     riverDist: number,
     riverHalfW: number,
+    camX = playerX,
+    camY = playerY,
+    camZ = playerZ,
   ): AtmosphereSample {
     // Thickest morning fog over river & low elevation (y < 3m)
     const nearRiverFactor = 1 - smoothstep(riverHalfW, riverHalfW + 55, riverDist);
@@ -397,7 +439,7 @@ export class AtmosphereController {
       morningFogOverride,
     );
 
-    this.skyEntity.setPosition(playerX, playerY, playerZ);
+    this.skyEntity.setPosition(camX, camY, camZ);
     this.fogTargetPos.set(playerX, playerY, playerZ);
 
     const sunComp = this.sunLightEntity.light;
@@ -443,17 +485,18 @@ export class AtmosphereController {
       for (let i = 0; i < pts.length && count < budget; i += Math.max(1, Math.floor(pts.length / budget))) {
         const p = pts[i];
         if (Math.hypot(p.x - playerX, p.z - playerZ) > 260) continue;
-        const rad = p.halfWidth * 1.75;
-        this.scratchPos.set(p.x, p.surfaceY + 1.1, p.z);
-        this.scratchScl.set(rad, 1.8 + mistStrength * 1.4, rad);
-        this.scratchMat.setTRS(this.scratchPos, this.skyEntity.getRotation(), this.scratchScl);
+        const rad = p.halfWidth * 1.65;
+        this.scratchPos.set(p.x, p.surfaceY + 0.7 + (i % 3) * 0.35, p.z);
+        this.scratchScl.set(rad, 1, rad);
+        this.scratchMat.setTRS(this.scratchPos, this.identityQuat, this.scratchScl);
         this.mistMatrices.set(this.scratchMat.data, count * 16);
         count++;
       }
       this.mistMi.instancingCount = count;
       if (count > 0) {
         this.mistMat.diffuse.lerp(hexColor('#D8ECFA'), hexColor('#FFE0B5'), 1 - sample.nightFactor);
-        this.mistMat.opacity = clamp(mistStrength * 0.34, 0, 0.36);
+        this.mistMat.emissive.lerp(hexColor('#3E536E'), hexColor('#FFD8A6'), 1 - sample.nightFactor);
+        this.mistMat.opacity = clamp(mistStrength * 0.42, 0, 0.45);
         this.mistMat.update();
         const locked = this.mistVb.lock() as ArrayBuffer;
         new Float32Array(locked).set(this.mistMatrices.subarray(0, count * 16));

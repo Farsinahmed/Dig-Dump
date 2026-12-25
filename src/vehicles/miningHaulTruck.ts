@@ -362,6 +362,9 @@ export class MiningHaulTruck implements IVehicle {
       castShadows: true,
       receiveShadows: true,
     });
+    if (chassisMeshEntity.render) {
+      chassisMeshEntity.render.meshInstances[1].castShadow = false;
+    }
     this.chassisPivot.addChild(chassisMeshEntity);
 
     // Twin hydraulic hoist pistons beneath bed

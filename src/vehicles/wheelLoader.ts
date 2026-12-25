@@ -309,6 +309,9 @@ export class WheelLoader implements IVehicle {
       castShadows: true,
       receiveShadows: true,
     });
+    if (this.rearPivot.render) {
+      this.rearPivot.render.meshInstances[1].castShadow = false;
+    }
 
     // Articulated front chassis frame + mudguards + work lamps
     const frontParts: GeometryPart[] = [
@@ -350,7 +353,7 @@ export class WheelLoader implements IVehicle {
     ];
     this.frontFramePivot.addComponent('render', {
       meshInstances: [new MeshInstance(mergeGeometries(device, frontParts, true), metalMat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
 
@@ -395,6 +398,9 @@ export class WheelLoader implements IVehicle {
       castShadows: true,
       receiveShadows: true,
     });
+    if (this.liftArmPivot.render) {
+      this.liftArmPivot.render.meshInstances[1].castShadow = false;
+    }
 
     // Wide serrated front scoop bucket (2.6 m wide)
     const bucketParts: GeometryPart[] = [

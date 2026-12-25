@@ -126,7 +126,7 @@ async function bootstrap(): Promise<void> {
     clearColor: hexColor(PALETTE.skyHorizon),
     fov: 54,
     nearClip: 0.3,
-    farClip: 340,
+    farClip: 480,
     gammaCorrection: GAMMA_SRGB,
     toneMapping: TONEMAP_NEUTRAL,
   });
@@ -338,7 +338,7 @@ async function bootstrap(): Promise<void> {
   const cameraCtrl = new CameraController(cameraEntity);
   const photoMode = new PhotoModeController();
   let morningFogOverride: number | null = null;
-  let prePhotoWeatherOverride = weather.getOverride();
+  let prePhotoWeatherSnap = weather.getSnapshot();
   let prePhotoTimeOfDay = timeOfDay;
 
   const syncPhotoVisualEffects = () => {
@@ -355,7 +355,7 @@ async function bootstrap(): Promise<void> {
   const togglePhotoMode = () => {
     if (!photoMode.isActive()) {
       const wSt = weather.getState();
-      prePhotoWeatherOverride = weather.getOverride();
+      prePhotoWeatherSnap = weather.getSnapshot();
       prePhotoTimeOfDay = timeOfDay;
       const curFog = morningFogOverride ?? 0;
       const anchor = vehicleManager.getActive().getTransform().position;
@@ -367,7 +367,7 @@ async function bootstrap(): Promise<void> {
         timeOfDay,
         wSt.phase,
         curFog,
-        prePhotoWeatherOverride,
+        prePhotoWeatherSnap.overrideMode,
         morningFogOverride,
       );
       input.setAllowLeftDragOrbit(true);
@@ -377,7 +377,8 @@ async function bootstrap(): Promise<void> {
       const snap = photoMode.exit(cameraEntity);
       if (snap) {
         timeOfDay = prePhotoTimeOfDay;
-        weather.setOverride(prePhotoWeatherOverride);
+        weather.restoreSnapshot(prePhotoWeatherSnap);
+        terrain.setWeatherState(prePhotoWeatherSnap.intensity, prePhotoWeatherSnap.wetness);
         morningFogOverride = snap.morningFogOverride;
       }
       syncPhotoVisualEffects();
@@ -640,7 +641,7 @@ async function bootstrap(): Promise<void> {
       const pWeather = weather.getState();
       terrain.setWeatherState(pWeather.intensity, pWeather.wetness);
       const activeWater = terrain.sampleWaterState(freePos.x, freePos.z);
-      atmosphere.update(
+      const pAtmo = atmosphere.update(
         photoMode.getSettings().timeOfDay,
         pWeather.intensity,
         morningFogOverride,
@@ -651,7 +652,11 @@ async function bootstrap(): Promise<void> {
         false,
         activeWater.distToRiver,
         Math.max(8, 12),
+        freePos.x,
+        freePos.y,
+        freePos.z,
       );
+      cameraComp.clearColor = pAtmo.skyHorizon;
       hud.tickToast(rawDt);
       return;
     }
@@ -949,7 +954,11 @@ async function bootstrap(): Promise<void> {
       vehicleManager.isVehicleSeated(),
       activeWater.distToRiver,
       Math.max(8, 12),
+      camPosNow.x,
+      camPosNow.y,
+      camPosNow.z,
     );
+    cameraComp.clearColor = atmoSample.skyHorizon;
     audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
     audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
     audio.updateListener(cameraEntity.getPosition(), cameraEntity.forward, cameraEntity.up);

@@ -1127,7 +1127,7 @@ export function buildForestEnvironment(
   const rockBoulders = makeInstancedEntity(device, 'ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_ROCK_BOULDERS, true);
   const rockSlabs = makeInstancedEntity(device, 'ForestRockSlabs', rockSlabMesh, boulderMat, MAX_ROCK_SLABS, false);
   const rockChunks = makeInstancedEntity(device, 'ForestRockChunks', rockChunkMesh, boulderMat, MAX_ROCK_CHUNKS, false);
-  const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, true);
+  const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, false);
 
   root.addChild(pines.entity);
   root.addChild(oaks.entity);

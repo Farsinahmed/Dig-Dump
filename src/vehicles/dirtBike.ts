@@ -216,7 +216,7 @@ export class DirtBike implements IVehicle {
     const trimEntity = new Entity('DirtBikeHardware');
     trimEntity.addComponent('render', {
       meshInstances: [new MeshInstance(mergeGeometries(device, trimParts, true), vertexMat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
     this.bikePivot.addChild(trimEntity);

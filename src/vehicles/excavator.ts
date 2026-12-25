@@ -215,7 +215,7 @@ export class Excavator implements IVehicle {
     const tracksEntity = new Entity('ExcavatorTracks');
     tracksEntity.addComponent('render', {
       meshInstances: [new MeshInstance(mergeGeometries(device, trackParts, true), vertexMat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
     this.chassisPivot.addChild(tracksEntity);

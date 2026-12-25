@@ -343,6 +343,9 @@ export class OffRoadJeep implements IVehicle {
       castShadows: true,
       receiveShadows: true,
     });
+    if (this.chassisPivot.render) {
+      this.chassisPivot.render.meshInstances[1].castShadow = false;
+    }
 
     // Allocate 4 off-road wheels in shared WheelBatcher (0 extra draw calls)
     for (let i = 0; i < 4; i++) {

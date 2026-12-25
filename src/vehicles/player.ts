@@ -186,12 +186,12 @@ export class WorkerPlayer implements IVehicle {
     );
     this.leftLegPivot.addComponent('render', {
       meshInstances: [new MeshInstance(legMesh, mat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
     this.rightLegPivot.addComponent('render', {
       meshInstances: [new MeshInstance(legMesh, mat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
 
