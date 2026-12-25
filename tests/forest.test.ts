@@ -65,6 +65,10 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     // Waterfall cliff rim cannot be dug
     expect(terrain.digBrush(WATERFALL_POS.x - 16, WATERFALL_POS.z - 16, 4.0, 2.5)).toBe(0);
 
+    // Quarry workstation slab at (-24, -20) cannot be dug, while quarry rim rises in terraces
+    expect(terrain.digBrush(-24, -20, 2.0, 2.0)).toBe(0);
+    expect(terrain.sampleRawGroundHeight(-35, 0)).toBeGreaterThan(terrain.sampleRawGroundHeight(0, 0) + 1.5);
+
     // Dry bank lookup returns land safely outside deep river/lake water
     const bank = terrain.findNearestDryBank(LAKE_CENTER.x, LAKE_CENTER.z);
     expect(terrain.sampleWaterDepth(bank.x, bank.z)).toBeLessThanOrEqual(0.1);

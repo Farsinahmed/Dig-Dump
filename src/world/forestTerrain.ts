@@ -374,8 +374,21 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     }
   }
 
-  // Construction yard flat leveling (y = 0.25)
+  // Construction yard flat leveling (y = 0.25) + stepped quarry terraces along West/North-West/South-West rim
   base = base * (1 - clearingFactor) + 0.25 * clearingFactor;
+
+  const isEastBridgeRoad = x > 14 && Math.abs(z) < 10.5;
+  const nearWorkstation = Math.hypot(x + 24, z + 20) < 6.2;
+  const onQuarryArc = (x < 16 || Math.abs(z) > 13) && !isEastBridgeRoad && !nearWorkstation;
+  if (onQuarryArc && baseDist > 24 && baseDist < 48) {
+    // 2 stepped quarry rock terraces with accessible south-east drive ramp (z > 10 && x > 6)
+    const isRampGap = x > 4 && z > 12 && z < 26;
+    if (!isRampGap) {
+      const bench1 = smoothstep(25.5, 29.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
+      const bench2 = smoothstep(32.5, 36.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
+      base = Math.max(base, 0.25 + bench1 * 1.9 + bench2 * 2.15);
+    }
+  }
 
   // Timber bridge East & West approach ramps at z = 0
   const laneDistZ = Math.abs(z);
@@ -405,19 +418,21 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
   }
 
-  // Loose soil stockpile at (-14, 14) + secondary gravel berm (+12, -16) + soft riverbank mud
+  // Quarry dirt & gravel stockpiles leaving wide center apron (-18..+18) clear for driving & maneuvering
   const moundA = Math.hypot(x + 14, z - 14);
-  const moundB = Math.hypot(x - 12, z + 16);
+  const moundB = Math.hypot(x - 14, z - 18);
+  const moundC = Math.hypot(x - 12, z + 24);
   const bankMudMask =
     riverDist >= halfW - 1.0 && riverDist <= halfW + 4.4 && clearingFactor < 0.25 && Math.abs(z) > 6
       ? Math.sin(riverDist * 0.7) * 0.1 + 0.3
       : 0;
   const loose =
-    (moundA < 9.5 ? (1 - smoothstep(2.5, 9.5, moundA)) * 1.65 : 0) +
-    (moundB < 8.5 ? (1 - smoothstep(2.0, 8.5, moundB)) * 1.35 : 0) +
+    (moundA < 8.5 ? (1 - smoothstep(2.2, 8.5, moundA)) * 1.75 : 0) +
+    (moundB < 8.0 ? (1 - smoothstep(2.0, 8.0, moundB)) * 1.45 : 0) +
+    (moundC < 7.5 ? (1 - smoothstep(1.8, 7.5, moundC)) * 1.35 : 0) +
     Math.max(0, bankMudMask);
 
-  // Riverbed, bridge abutments, and solid waterfall cliff rock CANNOT be dug
+  // Riverbed, bridge abutments, workstation slab, and solid waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
   const inRiverChannel = riverDist <= halfW + 2.5;
@@ -426,7 +441,7 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   return {
     base,
     loose,
-    diggable: !nearBridgeAbutment && !inRiverChannel && !isSolidCliff,
+    diggable: !nearBridgeAbutment && !inRiverChannel && !isSolidCliff && !nearWorkstation,
     clearingFactor,
     riverDist,
     riverHalfW: halfW,

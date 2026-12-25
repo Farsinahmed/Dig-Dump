@@ -541,6 +541,277 @@ export function buildForestEnvironment(
   });
   root.addChild(wfCliffRocksEntity);
 
+  // 6b. Base Quarry Perimeter Rock Walls, Terrace Boulders & Crushed Gravel Cones
+  const quarryWallParts: GeometryPart[] = [];
+  const quarryWallSpots: Array<[number, number, number, number, number]> = [
+    // [x, z, radius, height, colorKind (0=rock, 1=gravel)]
+    [-34, -28, 5.4, 9.2, 0],
+    [-37, -14, 5.8, 10.4, 0],
+    [-38, 2, 6.2, 11.0, 0],
+    [-36, 16, 5.5, 9.6, 0],
+    [-28, 29, 5.2, 8.8, 0],
+    [-14, 34, 4.8, 7.6, 0],
+    [4, 34, 4.6, 6.8, 0],
+    [-14, -34, 5.0, 8.2, 0],
+    [22, -29, 4.5, 7.2, 0],
+    // Quarry boulders & crushed gravel mounds around yard perimeter
+    [-28, 18, 2.2, 2.9, 0],
+    [-29, -8, 1.85, 2.5, 0],
+    [18, 26, 2.3, 3.0, 0],
+    [-8, 28, 2.6, 2.1, 1],
+    [20, -20, 2.4, 2.0, 1],
+  ];
+  for (let i = 0; i < quarryWallSpots.length; i++) {
+    const [qx, qz, qRad, qH, qKind] = quarryWallSpots[i];
+    const qy = terrain.sampleRawGroundHeight(qx, qz);
+    quarryWallParts.push({
+      geometry: new ConeGeometry({
+        baseRadius: qRad,
+        height: qH,
+        capSegments: qKind === 1 ? 10 : 6,
+      }),
+      transform: trsMatrix(qx, qy + qH * 0.42, qz, qKind === 1 ? 0 : 4, i * 41, 0),
+      colorHex: qKind === 1 ? '#C78A4A' : '#85776C',
+    });
+    collision.addStaticObstacle({
+      id: `quarry-rock-${i}`,
+      kind: 'circle',
+      x: qx,
+      z: qz,
+      radius: qRad * 0.85,
+      minY: qy - 1.5,
+      maxY: qy + qH,
+    });
+  }
+  const quarryWallsEntity = new Entity('QuarryWallsAndBoulders');
+  quarryWallsEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(mergeGeometries(device, quarryWallParts, true), boulderMat)],
+    castShadows: true,
+    receiveShadows: true,
+  });
+  root.addChild(quarryWallsEntity);
+
+  // 6c. Enterable Quarry Workstation Shed at (-24, -20) with Workbench, Tools, Fuel Drums & Lights
+  const wsX = -24;
+  const wsZ = -20;
+  const wsFloorY = 0.34;
+  const wsParts: GeometryPart[] = [
+    // Concrete pad
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(2.8, 0.14, 2.3) }),
+      transform: trsMatrix(wsX, 0.25, wsZ),
+      colorHex: '#94989E',
+    },
+    // Back wall (-Z)
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(2.75, 1.4, 0.14) }),
+      transform: trsMatrix(wsX, wsFloorY + 1.4, wsZ - 2.16),
+      colorHex: '#D8CFC2',
+    },
+    // Left wall (-X) & Right wall (+X)
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 1.4, 2.2) }),
+      transform: trsMatrix(wsX - 2.66, wsFloorY + 1.4, wsZ),
+      colorHex: '#D8CFC2',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 1.4, 2.2) }),
+      transform: trsMatrix(wsX + 2.66, wsFloorY + 1.4, wsZ),
+      colorHex: '#D8CFC2',
+    },
+    // Front door piers (wide 2.4m walk-in doorway centered at wsX)
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 1.4, 0.14) }),
+      transform: trsMatrix(wsX - 1.98, wsFloorY + 1.4, wsZ + 2.16),
+      colorHex: '#19C8C8',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 1.4, 0.14) }),
+      transform: trsMatrix(wsX + 1.98, wsFloorY + 1.4, wsZ + 2.16),
+      colorHex: '#19C8C8',
+    },
+    // Door header beam + sloped corrugated metal roof & front awning
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(1.25, 0.28, 0.15) }),
+      transform: trsMatrix(wsX, wsFloorY + 2.55, wsZ + 2.16),
+      colorHex: '#E8323C',
+    },
+    {
+      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(3.15, 0.1, 2.85), radius: 0.04 }),
+      transform: trsMatrix(wsX, wsFloorY + 2.95, wsZ + 0.15, 6, 0, 0),
+      colorHex: '#3D4852',
+    },
+    // Interior Workbench along back wall
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(1.35, 0.08, 0.42) }),
+      transform: trsMatrix(wsX + 0.3, wsFloorY + 0.88, wsZ - 1.6),
+      colorHex: '#8C5B35',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.1, 0.42, 0.36) }),
+      transform: trsMatrix(wsX - 0.85, wsFloorY + 0.44, wsZ - 1.6),
+      colorHex: '#383E46',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.1, 0.42, 0.36) }),
+      transform: trsMatrix(wsX + 1.45, wsFloorY + 0.44, wsZ - 1.6),
+      colorHex: '#383E46',
+    },
+    // Red Toolbox + Bench Vice + Wall Tools Rack (shovel, pickaxe, wrench silhouettes)
+    {
+      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.16, 0.18), radius: 0.03 }),
+      transform: trsMatrix(wsX - 0.25, wsFloorY + 1.1, wsZ - 1.62),
+      colorHex: PALETTE.truckRed,
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.12, 0.12) }),
+      transform: trsMatrix(wsX + 0.95, wsFloorY + 1.06, wsZ - 1.42),
+      colorHex: '#4E5763',
+    },
+    // Pegboard & hung tools on back/right wall
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(1.15, 0.42, 0.04) }),
+      transform: trsMatrix(wsX + 0.3, wsFloorY + 1.55, wsZ - 1.98),
+      colorHex: '#4B525B',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.05, 0.48, 0.05) }),
+      transform: trsMatrix(wsX + 2.38, wsFloorY + 0.9, wsZ - 0.4, 0, 0, 8),
+      colorHex: '#8A5A32',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.22, 0.04) }),
+      transform: trsMatrix(wsX + 2.36, wsFloorY + 0.34, wsZ - 0.4),
+      colorHex: '#A7B1BC',
+    },
+    // Fuel Drums inside back-left & beside entrance
+    {
+      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX - 1.85, wsFloorY + 0.48, wsZ - 1.45),
+      colorHex: PALETTE.truckRed,
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX - 1.85, wsFloorY + 0.48, wsZ - 0.55),
+      colorHex: '#F2A91A',
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX + 3.2, wsFloorY + 0.48, wsZ + 1.3),
+      colorHex: PALETTE.truckRed,
+    },
+  ];
+  const wsMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    vertexColors: true,
+    diffuseMap: textures?.vehicleAtlas,
+    keyTag: textures ? 'workstation-atlas' : 'workstation-notex',
+  });
+  const wsLightsMesh = mergeGeometries(
+    device,
+    [
+      // Ceiling work light tube + exterior porch lamp above door
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.95, 0.06, 0.14) }),
+        transform: trsMatrix(wsX, wsFloorY + 2.66, wsZ - 0.2),
+        colorHex: '#FFF6CA',
+      },
+      {
+        geometry: new SphereGeometry({ radius: 0.14, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(wsX, wsFloorY + 2.48, wsZ + 2.42),
+        colorHex: '#FFE27A',
+      },
+    ],
+    false,
+  );
+  const workstationEntity = new Entity('QuarryWorkstation');
+  workstationEntity.addComponent('render', {
+    meshInstances: [
+      new MeshInstance(mergeGeometries(device, wsParts, true), wsMat),
+      new MeshInstance(wsLightsMesh, materials.getGlowingLightMaterial('#FFF4B8', 1.5)),
+    ],
+    castShadows: true,
+    receiveShadows: true,
+  });
+  root.addChild(workstationEntity);
+
+  // Wall & furniture colliders (leaving the 2.4m front doorway & center floor completely walkable!)
+  collision.addStaticObstacle({
+    id: 'ws-wall-back',
+    kind: 'obb',
+    x: wsX,
+    z: wsZ - 2.16,
+    halfWidth: 2.8,
+    halfLength: 0.35,
+    yawRad: 0,
+    minY: 0,
+    maxY: 3.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-wall-left',
+    kind: 'obb',
+    x: wsX - 2.66,
+    z: wsZ,
+    halfWidth: 0.32,
+    halfLength: 2.25,
+    yawRad: 0,
+    minY: 0,
+    maxY: 3.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-wall-right',
+    kind: 'obb',
+    x: wsX + 2.66,
+    z: wsZ,
+    halfWidth: 0.32,
+    halfLength: 2.25,
+    yawRad: 0,
+    minY: 0,
+    maxY: 3.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-pier-fl',
+    kind: 'obb',
+    x: wsX - 1.98,
+    z: wsZ + 2.16,
+    halfWidth: 0.8,
+    halfLength: 0.3,
+    yawRad: 0,
+    minY: 0,
+    maxY: 3.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-pier-fr',
+    kind: 'obb',
+    x: wsX + 1.98,
+    z: wsZ + 2.16,
+    halfWidth: 0.8,
+    halfLength: 0.3,
+    yawRad: 0,
+    minY: 0,
+    maxY: 3.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-workbench',
+    kind: 'obb',
+    x: wsX + 0.3,
+    z: wsZ - 1.6,
+    halfWidth: 1.38,
+    halfLength: 0.45,
+    yawRad: 0,
+    minY: 0,
+    maxY: 1.6,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-drum-out',
+    kind: 'circle',
+    x: wsX + 3.2,
+    z: wsZ + 1.3,
+    radius: 0.42,
+    minY: 0,
+    maxY: 1.5,
+  });
+
   // 7. Varied Instanced Forest Vegetation, Reeds, Rocks & Fallen Logs (streamed per 48m chunk)
   const treeTexMat = materials.getToonMaterial({
     color: '#FFFFFF',
