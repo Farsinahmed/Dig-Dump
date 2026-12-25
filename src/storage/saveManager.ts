@@ -1,7 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
-import type { MissionProgressSnapshot } from '../world/missions';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { QualityPreset } from '../ui/hud';
 
@@ -22,7 +21,6 @@ export interface SaveStateV1 {
   };
   activeVehicle: VehicleId;
   vehicles: Partial<Record<VehicleId, VehicleSaveData>>;
-  missions: Partial<MissionProgressSnapshot>;
   dirtMovedM3: number;
   inventory: Record<string, number>;
   settings: {
@@ -110,11 +108,6 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
       ? (obj.vehicles as Partial<Record<VehicleId, VehicleSaveData>>)
       : {};
 
-  const missionsRaw =
-    obj.missions && typeof obj.missions === 'object'
-      ? (obj.missions as Partial<MissionProgressSnapshot>)
-      : {};
-
   const dirtMovedM3 =
     typeof obj.dirtMovedM3 === 'number' && Number.isFinite(obj.dirtMovedM3) && obj.dirtMovedM3 >= 0
       ? obj.dirtMovedM3
@@ -152,7 +145,6 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     },
     activeVehicle,
     vehicles: vehiclesRaw,
-    missions: missionsRaw,
     dirtMovedM3,
     inventory,
     settings: {

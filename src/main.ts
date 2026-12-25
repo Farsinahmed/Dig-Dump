@@ -30,7 +30,6 @@ import { CursorRing } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
 import { buildForestEnvironment } from './world/forestEnvironment';
 import { TrailBatcher } from './world/trailBatcher';
-import { MissionManager } from './world/missions';
 import { VehicleManager } from './vehicles/vehicleManager';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
@@ -147,7 +146,6 @@ async function bootstrap(): Promise<void> {
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
 
-  const missions = new MissionManager(1);
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
@@ -216,10 +214,6 @@ async function bootstrap(): Promise<void> {
           0.95,
           0.6,
         );
-        if (missions.recordTruckLoaded(added)) {
-          audio.playMissionChime();
-          hud.showToast('Mission 1 Complete: Truck Loaded!');
-        }
       }
       return added;
     },
@@ -258,7 +252,6 @@ async function bootstrap(): Promise<void> {
     vehicleManager.updateVisuals(0, terrain);
     const startPos = vehicleManager.getActive().getTransform().position;
     env.update(0, startPos.x, startPos.z);
-    missions.restore(saved.missions);
     dirtMovedM3 = saved.dirtMovedM3;
     Object.assign(inventory, saved.inventory);
     quality = saved.settings.quality;
@@ -286,7 +279,6 @@ async function bootstrap(): Promise<void> {
       },
       activeVehicle: vehicleManager.getActiveId(),
       vehicles,
-      missions: missions.getSnapshot(),
       dirtMovedM3,
       inventory: { ...inventory },
       settings: {
@@ -307,6 +299,22 @@ async function bootstrap(): Promise<void> {
         saveManager.markDirty();
         hud.showToast(`Bike: ${cfg.name} (${cfg.description})`);
       }
+    },
+    onReturnToBase: () => {
+      const a = vehicleManager.getActive();
+      const home =
+        a.id === 'excavator'
+          ? [-15, -2]
+          : a.id === 'dumpTruck'
+            ? [-6, -14]
+            : a.id === 'dirtBike'
+              ? [-18, -13.2]
+              : [-10, -14];
+      const pos = a.getTransform().position;
+      pos.set(home[0], terrain.sampleHeight(home[0], home[1]), home[1]);
+      a.resetUpright(terrain);
+      cameraCtrl.resetBehindTarget(a.getCameraConfig().followYawDeg, a.getCameraConfig().pitchDeg);
+      hud.showToast('Returned to Base Clearing');
     },
     onToggleQuality: () => {
       applyQualityPreset(quality === 'high' ? 'eco' : 'high');
@@ -347,7 +355,6 @@ async function bootstrap(): Promise<void> {
       dumpTruck.setLoadM3(0);
       dirtBike.resetUpright(terrain);
       dirtBike.setVariant('scrambler');
-      missions.resetAll();
       dirtMovedM3 = 0;
       vehicleManager.switchImmediate('player');
       env.update(0, 0, 0);
@@ -564,7 +571,6 @@ async function bootstrap(): Promise<void> {
       }
       prevStepSpeedMs = curSpeedMs;
 
-      missions.step(FIXED_DT);
       trails.stepAndFlush(FIXED_DT);
       collision.step(FIXED_DT, terrain);
       particles.step(FIXED_DT, terrain);
@@ -685,6 +691,10 @@ async function bootstrap(): Promise<void> {
       const seatedTruckWithLoad =
         vehicleManager.isVehicleSeated() && active.id === 'dumpTruck' && dumpTruck.getLoadM3() > 0.05;
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
+      const markers = vehicleManager.getAll().map((v) => {
+        const t = v.getTransform();
+        return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
+      });
       hud.update({
         fps,
         totalDc: dc.total,
@@ -692,7 +702,6 @@ async function bootstrap(): Promise<void> {
         shadowDc: dc.shadow,
         drawCallBudget: DRAW_CALL_BUDGET,
         movedM3: dirtMovedM3,
-        missions: missions.getSnapshot(),
         activeId: hudState.id,
         speedKmh: hudState.speedKmh,
         loadPercent: hudState.loadPercent,
@@ -705,6 +714,7 @@ async function bootstrap(): Promise<void> {
         quality,
         muted,
         volumes: audio.getVolumes(),
+        markers,
       });
       fpsAccum = 0;
       fpsFrames = 0;

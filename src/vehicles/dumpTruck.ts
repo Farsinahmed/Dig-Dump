@@ -838,7 +838,7 @@ export class DumpTruck implements IVehicle {
       loadLabel: `Bed ${pct}% (${this.loadM3.toFixed(1)} m³)`,
       hint:
         this.loadM3 > 0.01
-          ? 'WASD drive • Space brake • E tip bed at Drop-Off Zone • F exit • R unstuck'
+          ? 'WASD drive • Space brake • E tip bed anywhere • F exit • R unstuck'
           : 'WASD drive • Space brake • Park by Excavator to load • F exit • R unstuck',
     };
   }

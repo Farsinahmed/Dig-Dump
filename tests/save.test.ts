@@ -29,7 +29,6 @@ describe('SaveManager migration and terrain chunk persistence', () => {
       terrain: { cellSize: 1.5, baseChunks, looseChunks },
       activeVehicle: 'excavator',
       vehicles: { excavator: { x: 1, y: 0, z: 2, yaw: 45 } },
-      missions: { score: 250, mission1Done: true },
       dirtMovedM3: 5.0,
       inventory: {},
       settings: { quality: 'eco', muted: false },

@@ -2,23 +2,26 @@ import type { TouchControlsDom } from '../input/inputManager';
 import type { AudioBus, AudioVolumeSettings } from '../core/audio';
 import type { VehicleId } from '../vehicles/types';
 import { BUILD_VERSION } from '../version';
-import {
-  MISSION_1_TARGET_M3,
-  MISSION_2_TARGET_M3,
-  MISSION_3_PAR_SEC,
-  type MissionProgressSnapshot,
-} from '../world/missions';
+import { FOREST_BRIDGE, getRiverCenterX } from '../world/forestTerrain';
 
 export type QualityPreset = 'high' | 'eco';
 
 export interface HudCallbacks {
   onSelectVehicle: (id: VehicleId) => void;
   onCycleBike: () => void;
+  onReturnToBase: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
   onVolumeChange: (bus: AudioBus, value: number) => void;
   onConfirmResetTerrain: () => void;
   onConfirmNewGame: () => void;
+}
+
+export interface MinimapMarker {
+  id: VehicleId;
+  x: number;
+  z: number;
+  yawDeg: number;
 }
 
 export interface HudViewState {
@@ -28,7 +31,6 @@ export interface HudViewState {
   shadowDc: number;
   drawCallBudget: number;
   movedM3: number;
-  missions: MissionProgressSnapshot;
   activeId: VehicleId;
   speedKmh: number;
   loadPercent: number | null;
@@ -41,6 +43,7 @@ export interface HudViewState {
   quality: QualityPreset;
   muted: boolean;
   volumes: AudioVolumeSettings;
+  markers: readonly MinimapMarker[];
 }
 
 /**
@@ -70,8 +73,7 @@ export class HudController {
   private readonly dcTotalEl: HTMLElement;
   private readonly dcBreakEl: HTMLElement;
   private readonly movedM3El: HTMLElement;
-  private readonly scoreEl: HTMLElement;
-  private readonly missionsEl: HTMLElement;
+  private readonly minimapCtx: CanvasRenderingContext2D | null;
   private readonly loadWrapEl: HTMLElement;
   private readonly loadLabelEl: HTMLElement;
   private readonly loadFillEl: HTMLElement;
@@ -106,12 +108,12 @@ export class HudController {
             <div class="hud-meter-track"><div class="hud-meter-fill" id="hud-load-fill"></div></div>
           </div>
           <div class="hud-badge">Moved <strong id="hud-moved-m3">0.0</strong> m&sup3;</div>
-          <div class="hud-badge">Score <strong id="hud-score">0</strong></div>
+          <button type="button" class="hud-btn" id="btn-return-base">Base</button>
         </div>
 
         <div class="hud-group hud-right-stack">
-          <div class="hud-missions-mini" id="hud-missions" aria-label="Sandbox missions"></div>
           <div class="hud-controls-row">
+            <canvas id="hud-minimap" width="76" height="76" style="border-radius:12px;border:2px solid rgba(255,255,255,0.55);background:#2d5a2e;pointer-events:auto" aria-label="Forest mini-map"></canvas>
             <div class="hud-badge" id="hud-version">${BUILD_VERSION}</div>
             <div class="hud-badge hud-telemetry" id="draw-telemetry">
               FPS <strong id="hud-fps">60</strong>
@@ -196,6 +198,7 @@ export class HudController {
     this.touchLayer = document.getElementById('touch-layer')!;
 
     this.btnBike.addEventListener('click', callbacks.onCycleBike);
+    document.getElementById('btn-return-base')!.addEventListener('click', callbacks.onReturnToBase);
     this.btnQuality.addEventListener('click', callbacks.onToggleQuality);
     this.btnMute.addEventListener('click', callbacks.onToggleMute);
     this.btnMixer.addEventListener('click', () => {
@@ -269,8 +272,8 @@ export class HudController {
     this.dcTotalEl = document.getElementById('hud-dc-total')!;
     this.dcBreakEl = document.getElementById('hud-dc-breakdown')!;
     this.movedM3El = document.getElementById('hud-moved-m3')!;
-    this.scoreEl = document.getElementById('hud-score')!;
-    this.missionsEl = document.getElementById('hud-missions')!;
+    const miniCanvas = document.getElementById('hud-minimap') as HTMLCanvasElement | null;
+    this.minimapCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
     this.loadWrapEl = document.getElementById('hud-load-wrap')!;
     this.loadLabelEl = document.getElementById('hud-load-label')!;
     this.loadFillEl = document.getElementById('hud-load-fill')!;
@@ -317,7 +320,6 @@ export class HudController {
     this.dcTotalEl.classList.toggle('budget-warn', state.totalDc >= state.drawCallBudget);
     this.dcBreakEl.textContent = `(M:${state.forwardDc}+S:${state.shadowDc}/${state.drawCallBudget})`;
     this.movedM3El.textContent = state.movedM3.toFixed(1);
-    this.scoreEl.textContent = String(state.missions.score);
     this.speedValEl.textContent = String(Math.round(state.speedKmh));
     this.hintEl.textContent = state.hint;
 
@@ -336,18 +338,7 @@ export class HudController {
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
     this.tbtnAction.textContent = state.actionBtnLabel;
 
-    const m = state.missions;
-    const m1Text = `1. Load Truck: ${Math.min(MISSION_1_TARGET_M3, m.truckLoadedM3).toFixed(1)}/${MISSION_1_TARGET_M3.toFixed(0)} m³`;
-    const m2Text = `2. Deliver: ${Math.min(MISSION_2_TARGET_M3, m.deliveredM3).toFixed(1)}/${MISSION_2_TARGET_M3.toFixed(0)} m³`;
-    const m3Text = m.trialActive
-      ? `3. Flag Trial: ${m.trialCheckpointsHit}/${m.trialTotalCheckpoints} (${m.trialElapsedSec.toFixed(1)}s / ${MISSION_3_PAR_SEC}s)`
-      : `3. Flag Trial (<${MISSION_3_PAR_SEC}s)${m.trialBestSec !== null ? ` Best ${m.trialBestSec.toFixed(1)}s` : ''}`;
-
-    this.missionsEl.innerHTML = `
-      <span class="${m.mission1Done ? 'hud-mission-done' : ''}">${m.mission1Done ? '✓' : '○'} ${m1Text}</span>
-      <span class="${m.mission2Done ? 'hud-mission-done' : ''}">${m.mission2Done ? '✓' : '○'} ${m2Text}</span>
-      <span class="${m.mission3Done ? 'hud-mission-done' : ''}">${m.mission3Done ? '✓' : '○'} ${m3Text}</span>
-    `;
+    this.renderMinimap(state.activeId, state.markers);
 
     for (const btn of this.vehButtons) {
       btn.classList.toggle('active', btn.dataset.veh === state.activeId);
@@ -361,6 +352,62 @@ export class HudController {
         state.activeId === 'dumpTruck' ? '#e8323c' : '#19c8c8';
     } else {
       this.loadWrapEl.style.display = 'none';
+    }
+  }
+
+  private renderMinimap(activeId: VehicleId, markers: readonly MinimapMarker[]): void {
+    const ctx = this.minimapCtx;
+    if (!ctx) return;
+    const size = 76;
+    const half = size * 0.5;
+    const active = markers.find((m) => m.id === activeId) ?? markers[0];
+    const cx = active ? active.x : 0;
+    const cz = active ? active.z : 0;
+    const scale = size / 440; // Shows ±220m radar window centered on player
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#2d5c2f';
+    ctx.fillRect(0, 0, size, size);
+
+    // Draw river ribbon across minimap window
+    ctx.strokeStyle = '#4fc7e8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let py = 0; py <= size; py += 6) {
+      const wz = cz + (py - half) / scale;
+      const wx = getRiverCenterX(wz);
+      const px = half + (wx - cx) * scale;
+      if (py === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Base clearing & timber bridge markers
+    const bx = half + (0 - cx) * scale;
+    const bz = half + (0 - cz) * scale;
+    ctx.fillStyle = 'rgba(223, 150, 74, 0.75)';
+    ctx.beginPath();
+    ctx.arc(bx, bz, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#d8a24a';
+    ctx.fillRect(half + (FOREST_BRIDGE.x - cx) * scale - 4, half + (FOREST_BRIDGE.z - cz) * scale - 2, 8, 4);
+
+    // Vehicle markers
+    for (const m of markers) {
+      const px = Math.max(4, Math.min(size - 4, half + (m.x - cx) * scale));
+      const pz = Math.max(4, Math.min(size - 4, half + (m.z - cz) * scale));
+      ctx.fillStyle =
+        m.id === 'excavator'
+          ? '#19c8c8'
+          : m.id === 'dumpTruck'
+            ? '#e8323c'
+            : m.id === 'dirtBike'
+              ? '#b788ff'
+              : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px, pz, m.id === activeId ? 3.8 : 2.5, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 }
