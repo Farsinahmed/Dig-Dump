@@ -166,8 +166,9 @@ export class ProceduralAudio {
   private readonly cc0Buffers = new Map<string, AudioBuffer>();
   private cc0Attempted = false;
 
-  // Vehicle 3D engine rig
+  // Vehicle 3D engine & SFX panners (kept strictly on separate buses)
   private enginePanner: PannerNode | null = null;
+  private vehicleSfxPanner: PannerNode | null = null;
   private engineVoiceGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineSrc: AudioBufferSourceNode | null = null;
@@ -279,8 +280,10 @@ export class ProceduralAudio {
       bike: buildCombustionWaveBuffer(ctx, 4, 72, 'bike'),
     };
 
-    // 3D positional engine panner
+    // 3D positional engine panner (strictly -> engineBus) & vehicle SFX panner (-> sfxBus)
     this.enginePanner = this.makePanner(ctx);
+    this.vehicleSfxPanner = this.makePanner(ctx);
+    this.vehicleSfxPanner.connect(this.sfxBus);
     this.engineVoiceGain = ctx.createGain();
     this.engineVoiceGain.gain.value = 0;
     this.engineFilter = ctx.createBiquadFilter();
@@ -318,7 +321,7 @@ export class ProceduralAudio {
     this.hydGain.gain.value = 0;
     hydSrc.connect(this.hydFilter);
     this.hydFilter.connect(this.hydGain);
-    this.hydGain.connect(this.enginePanner);
+    this.hydGain.connect(this.vehicleSfxPanner);
     hydSrc.start();
 
     // Track rumble loop
@@ -332,7 +335,7 @@ export class ProceduralAudio {
     this.trackGain.gain.value = 0;
     trkSrc.connect(trkBp);
     trkBp.connect(this.trackGain);
-    this.trackGain.connect(this.enginePanner);
+    this.trackGain.connect(this.vehicleSfxPanner);
     trkSrc.start();
 
     // Dirt pour / scrape loop
@@ -347,7 +350,7 @@ export class ProceduralAudio {
     this.pourGain.gain.value = 0;
     pourSrc.connect(this.pourFilter);
     this.pourFilter.connect(this.pourGain);
-    this.pourGain.connect(this.enginePanner);
+    this.pourGain.connect(this.vehicleSfxPanner);
     pourSrc.start();
 
     // Forest/Basin Wind & Leaves Ambience Loops
@@ -535,6 +538,11 @@ export class ProceduralAudio {
       this.enginePanner.positionY.setValueAtTime(tele.vehiclePos.y + 1.0, t);
       this.enginePanner.positionZ.setValueAtTime(tele.vehiclePos.z, t);
     }
+    if (this.vehicleSfxPanner) {
+      this.vehicleSfxPanner.positionX.setValueAtTime(tele.vehiclePos.x, t);
+      this.vehicleSfxPanner.positionY.setValueAtTime(tele.vehiclePos.y + 1.0, t);
+      this.vehicleSfxPanner.positionZ.setValueAtTime(tele.vehiclePos.z, t);
+    }
 
     const wantedKind: 'off' | 'excavator' | 'truck' | 'bike' =
       !tele.isSeated || tele.activeVehicleId === 'player'
@@ -640,7 +648,7 @@ export class ProceduralAudio {
   }
 
   private playReverseBeep(): void {
-    if (this.muted || !this.ctx || !this.enginePanner || !this.sfxBus) return;
+    if (this.muted || !this.ctx || !this.vehicleSfxPanner) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -651,8 +659,7 @@ export class ProceduralAudio {
     g.gain.setValueAtTime(0.14, t + 0.26);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
     osc.connect(g);
-    g.connect(this.enginePanner);
-    this.enginePanner.connect(this.sfxBus);
+    g.connect(this.vehicleSfxPanner);
     osc.start(t);
     osc.stop(t + 0.36);
   }

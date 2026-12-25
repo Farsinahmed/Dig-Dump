@@ -576,6 +576,7 @@ async function bootstrap(): Promise<void> {
     const trAudio = dumpTruck.getAudioState();
     const bkAudio = dirtBike.getAudioState();
     const isSeated = vehicleManager.isVehicleSeated();
+    const mudStrain = Math.min(0.55, terrain.sampleLooseDepth(activeTf.position.x, activeTf.position.z) * 0.32);
 
     const activeTele =
       active.id === 'excavator'
@@ -585,7 +586,7 @@ async function bootstrap(): Promise<void> {
             speedKmh: activeTf.speedKmh,
             signedSpeedMs: exAudio.signedSpeed,
             throttle: exAudio.throttle,
-            loadStrain: exAudio.loadStrain,
+            loadStrain: Math.min(1, exAudio.loadStrain + mudStrain),
             isBike: false,
             isReversing: false,
             isSeated,
@@ -602,7 +603,7 @@ async function bootstrap(): Promise<void> {
               speedKmh: activeTf.speedKmh,
               signedSpeedMs: trAudio.signedSpeed,
               throttle: trAudio.throttle,
-              loadStrain: trAudio.loadStrain,
+              loadStrain: Math.min(1, trAudio.loadStrain + mudStrain),
               isBike: false,
               isReversing: trAudio.isReversing,
               isSeated,
@@ -619,7 +620,7 @@ async function bootstrap(): Promise<void> {
                 speedKmh: activeTf.speedKmh,
                 signedSpeedMs: bkAudio.signedSpeed,
                 throttle: bkAudio.throttle,
-                loadStrain: bkAudio.loadStrain,
+                loadStrain: Math.min(1, bkAudio.loadStrain + mudStrain),
                 isBike: true,
                 bikeToneScale: bkAudio.toneScale,
                 isReversing: false,
