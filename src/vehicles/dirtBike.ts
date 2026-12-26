@@ -123,6 +123,8 @@ export class DirtBike implements IVehicle {
   private dustTimer = 0;
   private waterDepth = 0;
   private stalledInWater = false;
+  private jumpCooldown = 0;
+  private recentRampVy = 0;
   private parkingBrake = false;
   private isBraking = false;
   private lightsOn = false;
@@ -598,6 +600,9 @@ export class DirtBike implements IVehicle {
     if (!passive && bikeVariantJustPressed && this.nearStand) {
       this.cycleVariant();
     }
+    if (this.jumpCooldown > 0) {
+      this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    }
 
     const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
     if (water) {
@@ -880,14 +885,23 @@ export class DirtBike implements IVehicle {
       wheelGroundY = Math.max(minPosForRear, minPosForFront, minPosForBelly);
 
       if (this.grounded) {
-        const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
-        if (!passive && jumpJustPressed && s === 0 && !this.stalledInWater) {
-          this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
+        const rawSlopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
+        this.recentRampVy = Math.max(rawSlopeVy, this.recentRampVy * Math.exp(-3.2 * subDt));
+        if (!passive && jumpJustPressed && s === 0 && this.jumpCooldown <= 0 && !this.stalledInWater) {
+          const rampAssist =
+            Math.max(rawSlopeVy, this.recentRampVy) * (0.35 + 0.35 * cfg.rampBoost);
+          this.verticalVel = cfg.hopSpeed + rampAssist;
           this.grounded = false;
-          this.suspensionSquat = 0.06;
+          this.jumpCooldown = 0.2;
+          this.airPitchOffsetDeg = -11;
+          this.suspensionSquat = 0.065;
+          this.suspensionVel = 2.0;
+          this.recentRampVy = 0;
         } else if (this.pos.y > wheelGroundY + 0.06) {
-          if (this.speed > 6.5) {
-            this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
+          const rampVy = Math.max(rawSlopeVy, this.recentRampVy) * cfg.rampBoost;
+          if (this.speed > 5.0 && rampVy > 0.25) {
+            this.verticalVel = Math.max(this.verticalVel, rampVy);
+            this.airPitchOffsetDeg = -clamp(rampVy * 2.2, 4, 15);
           }
           this.grounded = false;
         }
@@ -916,12 +930,14 @@ export class DirtBike implements IVehicle {
             this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
             return;
           }
-          this.suspensionVel = clamp(impactVel * 0.34, -4.0, 0);
+          this.suspensionVel = clamp(impactVel * 0.42, -4.8, -0.9);
           this.verticalVel = 0;
           this.grounded = true;
           this.airPitchOffsetDeg = 0;
+          this.jumpCooldown = Math.max(this.jumpCooldown, 0.14);
+          this.recentRampVy = 0;
         }
-        this.pitchDeg += (terrainPitchDeg + this.airPitchOffsetDeg - this.pitchDeg) * (1 - Math.exp(-8 * subDt));
+        this.pitchDeg += (terrainPitchDeg + this.airPitchOffsetDeg - this.pitchDeg) * (1 - Math.exp(-9.5 * subDt));
       } else {
         const stepDelta = wheelGroundY - this.pos.y;
         if (stepDelta > 0.04) {
@@ -1104,6 +1120,8 @@ export class DirtBike implements IVehicle {
     this.speed = 0;
     this.verticalVel = 0;
     this.grounded = true;
+    this.jumpCooldown = 0;
+    this.recentRampVy = 0;
     this.crashedDown = false;
     this.crashRollDeg = 0;
     this.crashSpinRate = 0;
