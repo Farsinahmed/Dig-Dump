@@ -32,6 +32,7 @@ import { CollisionWorld, type StaticObstacle } from './collisionWorld';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
+import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
 import {
   FOREST_BRIDGE,
   FOREST_CHUNKS_PER_SIDE,
@@ -783,7 +784,7 @@ export function buildForestEnvironment(
     const qYaw = hash2d(i, 59, 7) * 360;
     const qRoll = (hash2d(i, 61, 8) - 0.5) * 16;
     qsPos.set(wx, wy - 0.12 * sy, wz);
-    qsRot.setFromEulerAngles(qPitch, qYaw, qRoll);
+    setSlopeRotationQuat(qsRot, qYaw, qPitch, qRoll);
     qsScl.set(sx, sy, sz);
     qsMat.setTRS(qsPos, qsRot, qsScl);
     quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
@@ -1461,7 +1462,7 @@ export function buildForestEnvironment(
           const pitchTilt = (hash2d(cx, cz, 395 + i) - 0.5) * 14;
           const rockYaw = hash2d(cx, cz, 400 + i) * 360;
           tmpPos.set(wx, wy - 0.24, wz);
-          tmpRot.setFromEulerAngles(pitchTilt, rockYaw, 0);
+          setSlopeRotationQuat(tmpRot, rockYaw, pitchTilt, 0);
           tmpScl.set(sclX, sclY, sclZ);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
 
@@ -1526,11 +1527,11 @@ export function buildForestEnvironment(
             kind: 'obb',
             x: wx,
             z: wz,
-            halfWidth: 0.42,
-            halfLength: 2.1,
+            halfWidth: 0.36,
+            halfLength: 2.08,
             yawRad: (yaw * Math.PI) / 180,
-            minY: wy - 0.2,
-            maxY: wy + 0.9,
+            minY: wy - 0.12,
+            maxY: wy + 0.64,
           });
         }
       }

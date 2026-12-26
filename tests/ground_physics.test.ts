@@ -7,7 +7,7 @@ import { MiningHaulTruck } from '../src/vehicles/miningHaulTruck';
 import { WheelLoader } from '../src/vehicles/wheelLoader';
 import { DirtBike } from '../src/vehicles/dirtBike';
 import { Excavator } from '../src/vehicles/excavator';
-import type { ControlInput } from '../src/vehicles/types';
+import type { ControlInput, IVehicle } from '../src/vehicles/types';
 
 function makeInput(overrides: Partial<ControlInput> = {}): ControlInput {
   return {
@@ -179,5 +179,70 @@ describe('Section 1: Non-sinking wheel & track slope physics across all 5 vehicl
       }
     }
     expect(sawNoseUpOnClimbStart).toBe(true);
+  });
+
+  it('Section 2: DirtBike and all wheeled vehicles fall cleanly under gravity without floating in mid-air after jumps or rock drop-offs', () => {
+    const terrain = new RampAndCrestTerrain();
+    const collision = new CollisionWorld(terrain.halfSize - 6);
+
+    // Flat section at x=0, z=-30..0 (y=0), plus a climbable rock pad at z=-10 (top ~0.75m)
+    collision.addStaticObstacle({
+      id: 'drop-rock',
+      kind: 'circle',
+      x: 0,
+      z: -10,
+      radius: 1.5,
+      minY: -0.1,
+      maxY: 0.78,
+      climbable: true,
+      topY: 0.75,
+    });
+
+    const bike = new DirtBike(null, null, terrain, null, null, new Vec3(0, 0, -24));
+    bike.restore({ x: 0, y: 3.5, z: -24, yaw: 0 });
+    bike.enter();
+
+    // Bike dropped 3.5m in air must fall smoothly under gravity to y=0 without floating
+    for (let i = 0; i < 65; i++) {
+      bike.fixedUpdate(1 / 60, makeInput({ moveZ: 0 }), terrain, collision, []);
+      bike.updateVisuals();
+    }
+    const afterDropY = bike.getTransform().position.y;
+    expect(afterDropY).toBeLessThanOrEqual(0.03);
+    expect(afterDropY).toBeGreaterThanOrEqual(-0.01);
+
+    // Ride across the rock at z=-10 and keep rolling onto flat ground (stop before z=6 ramp):
+    // bike must fall back down and not remain floating above y=0
+    bike.restore({ x: 0, y: 0, z: -15, yaw: 0 });
+    bike.resetUpright(terrain);
+    for (let i = 0; i < 95; i++) {
+      bike.fixedUpdate(1 / 60, makeInput({ moveZ: 1 }), terrain, collision, []);
+      bike.updateVisuals();
+    }
+    const postRockTf = bike.getTransform();
+    expect(postRockTf.position.z).toBeGreaterThan(-6.0);
+    expect(postRockTf.position.z).toBeLessThan(6.0);
+    expect(postRockTf.position.y).toBeLessThanOrEqual(terrain.sampleHeight(postRockTf.position.x, postRockTf.position.z) + 0.03);
+
+    // Check Jeep, Haul Truck & Wheel Loader dropped from 2.5m above flat ground also land flush
+    const droppedVehicles: IVehicle[] = [
+      new OffRoadJeep(null, null, terrain, null, null),
+      new MiningHaulTruck(null, null, terrain, null, null),
+      new WheelLoader(null, null, terrain, null, null),
+    ];
+    for (let idx = 0; idx < droppedVehicles.length; idx++) {
+      const v = droppedVehicles[idx];
+      v.restore({ x: 12 + idx * 14, y: 2.5, z: -20, yaw: 0 });
+      v.enter();
+      for (let i = 0; i < 90; i++) {
+        v.fixedUpdate(1 / 60, makeInput({ moveZ: 0.4 }), terrain, collision, []);
+        v.updateVisuals(1 / 60);
+      }
+      const contacts = v.getGroundContacts?.() ?? [];
+      for (const c of contacts) {
+        expect(c.y).toBeLessThanOrEqual(0.03);
+        expect(c.y).toBeGreaterThanOrEqual(-0.01);
+      }
+    }
   });
 });

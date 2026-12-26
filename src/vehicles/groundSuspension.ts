@@ -291,7 +291,7 @@ export function solveGroundSuspensionStep(
   const targetRideY = Math.max(wheelAvgY - sag, minChassisY);
   const gravity = cfg.gravity ?? -22;
 
-  if (cfg.allowAirborne && state.posY > targetRideY + cfg.maxDroopM + 0.05) {
+  if (cfg.allowAirborne && state.posY > targetRideY + cfg.maxDroopM + 0.025) {
     state.grounded = false;
     state.verticalVel += gravity * dt;
     state.posY += state.verticalVel * dt;

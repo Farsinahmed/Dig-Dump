@@ -871,8 +871,13 @@ export class DirtBike implements IVehicle {
 
       rearY = this.suspState.wheelGroundY[0];
       frontY = this.suspState.wheelGroundY[1];
-      wheelGroundY = this.suspState.posY;
+      const bellyY = sampleBikeGround(this.pos.x, this.pos.z, this.pos.y);
       terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
+      const curSinPitch = -Math.sin((this.pitchDeg * Math.PI) / 180);
+      const minPosForRear = rearY + WHEEL_BASE_HALF * curSinPitch;
+      const minPosForFront = frontY - WHEEL_BASE_HALF * curSinPitch;
+      const minPosForBelly = bellyY - 0.22;
+      wheelGroundY = Math.max(minPosForRear, minPosForFront, minPosForBelly);
 
       if (this.grounded) {
         const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
@@ -880,8 +885,10 @@ export class DirtBike implements IVehicle {
           this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
           this.grounded = false;
           this.suspensionSquat = 0.06;
-        } else if (this.pos.y > wheelGroundY + 0.25 && this.speed > 7) {
-          this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
+        } else if (this.pos.y > wheelGroundY + 0.06) {
+          if (this.speed > 6.5) {
+            this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
+          }
           this.grounded = false;
         }
       }
@@ -889,10 +896,16 @@ export class DirtBike implements IVehicle {
       if (!this.grounded) {
         this.verticalVel += GRAVITY * subDt;
         this.pos.y += this.verticalVel * subDt;
-        if (this.pos.y <= wheelGroundY) {
+        const postSinPitch = -Math.sin((this.pitchDeg * Math.PI) / 180);
+        const landFloorY = Math.max(
+          rearY + WHEEL_BASE_HALF * postSinPitch,
+          frontY - WHEEL_BASE_HALF * postSinPitch,
+          minPosForBelly,
+        );
+        if (this.pos.y <= landFloorY) {
           const impactVel = this.verticalVel;
-          this.pos.y = wheelGroundY;
-          this.suspState.posY = wheelGroundY;
+          this.pos.y = landFloorY;
+          this.suspState.posY = landFloorY;
           const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
           if (
             !passive &&
@@ -918,14 +931,39 @@ export class DirtBike implements IVehicle {
         this.verticalVel = 0;
         this.pitchDeg += (terrainPitchDeg + this.wheelieDeg - this.pitchDeg) * (1 - Math.exp(-16 * subDt));
       }
+      this.suspState.posY = this.pos.y;
+      this.suspState.verticalVel = this.verticalVel;
     }
 
-    // Re-sync final contact bottoms when wheelieing/leaning on grounded surface
+    // Re-sync final contact bottoms (grounded on surface vs airborne at true wheel bottoms)
     if (this.grounded) {
-      this.suspState.wheelBottomY[0] = Math.max(rearY, this.suspState.wheelBottomY[0]);
-      this.suspState.wheelBottomY[1] = Math.max(frontY, this.suspState.wheelBottomY[1]);
-      if (this.suspState.wheelContacts[0]) this.suspState.wheelContacts[0].y = this.suspState.wheelBottomY[0];
-      if (this.suspState.wheelContacts[1]) this.suspState.wheelContacts[1].y = this.suspState.wheelBottomY[1];
+      const sinPitch = -Math.sin((this.pitchDeg * Math.PI) / 180);
+      const rearBot = Math.max(rearY, this.pos.y - WHEEL_BASE_HALF * sinPitch);
+      const frontBot = Math.max(frontY, this.pos.y + WHEEL_BASE_HALF * sinPitch);
+      this.suspState.wheelBottomY[0] = rearBot;
+      this.suspState.wheelBottomY[1] = frontBot;
+      if (this.suspState.wheelContacts[0]) {
+        this.suspState.wheelContacts[0].y = rearBot;
+        this.suspState.wheelContacts[0].grounded = rearBot <= rearY + 0.06;
+      }
+      if (this.suspState.wheelContacts[1]) {
+        this.suspState.wheelContacts[1].y = frontBot;
+        this.suspState.wheelContacts[1].grounded = frontBot <= frontY + 0.06;
+      }
+    } else {
+      const sinPitch = -Math.sin((this.pitchDeg * Math.PI) / 180);
+      const rearBot = Math.max(rearY, this.pos.y + this.suspensionSquat - WHEEL_BASE_HALF * sinPitch);
+      const frontBot = Math.max(frontY, this.pos.y + this.suspensionSquat + WHEEL_BASE_HALF * sinPitch);
+      this.suspState.wheelBottomY[0] = rearBot;
+      this.suspState.wheelBottomY[1] = frontBot;
+      if (this.suspState.wheelContacts[0]) {
+        this.suspState.wheelContacts[0].y = rearBot;
+        this.suspState.wheelContacts[0].grounded = rearBot <= rearY + 0.06;
+      }
+      if (this.suspState.wheelContacts[1]) {
+        this.suspState.wheelContacts[1].y = frontBot;
+        this.suspState.wheelContacts[1].grounded = frontBot <= frontY + 0.06;
+      }
     }
 
     // Rider weight-shift / standing up on pegs when climbing ledges/rocks or jumping
@@ -990,7 +1028,10 @@ export class DirtBike implements IVehicle {
         WHEEL_WIDTH * 0.5,
       );
       const wheelGround = this.grounded
-        ? (this.suspState.wheelBottomY[i] ?? this.pos.y)
+        ? Math.max(
+            this.suspState.wheelBottomY[i] ?? this.pos.y,
+            this.pos.y + this.suspensionSquat + this.scratchWheelPos.y,
+          )
         : this.pos.y + this.suspensionSquat + this.scratchWheelPos.y;
       this.scratchWheelPos.x += this.pos.x;
       this.scratchWheelPos.z += this.pos.z;
