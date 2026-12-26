@@ -1,4 +1,5 @@
 import {
+  ADDRESS_CLAMP_TO_EDGE,
   ADDRESS_REPEAT,
   FILTER_LINEAR,
   FILTER_LINEAR_MIPMAP_LINEAR,
@@ -53,6 +54,8 @@ export class ProceduralTextureBank {
   readonly rockNormalTex: Texture;
   readonly barkTex: Texture;
   readonly leafTex: Texture;
+  readonly leafCardAtlas: Texture;
+  readonly treeBillboardAtlas: Texture;
   readonly waterTex: Texture;
   readonly waterfallFoamTex: Texture;
 
@@ -77,6 +80,18 @@ export class ProceduralTextureBank {
     );
     this.barkTex = this.register(texSize, initialQuality, (s) => this.paintBark(s));
     this.leafTex = this.register(texSize, initialQuality, (s) => this.paintLeaves(s));
+    this.leafCardAtlas = this.register(
+      texSize,
+      initialQuality,
+      (s) => this.paintLeafCardAtlas(s),
+      ADDRESS_CLAMP_TO_EDGE,
+    );
+    this.treeBillboardAtlas = this.register(
+      texSize,
+      initialQuality,
+      (s) => this.paintTreeBillboardAtlas(s),
+      ADDRESS_CLAMP_TO_EDGE,
+    );
     this.waterTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
       this.paintWater(s),
     );
@@ -89,6 +104,7 @@ export class ProceduralTextureBank {
     size: number,
     quality: TextureQuality,
     paint: (s: number) => HTMLCanvasElement,
+    addressMode: number = ADDRESS_REPEAT,
   ): Texture {
     const canvas = paint(size);
     const tex = new Texture(this.device, {
@@ -98,8 +114,8 @@ export class ProceduralTextureBank {
       mipmaps: true,
       minFilter: quality === 'eco' ? FILTER_LINEAR_MIPMAP_NEAREST : FILTER_LINEAR_MIPMAP_LINEAR,
       magFilter: FILTER_LINEAR,
-      addressU: ADDRESS_REPEAT,
-      addressV: ADDRESS_REPEAT,
+      addressU: addressMode,
+      addressV: addressMode,
       anisotropy: quality === 'eco' ? 1 : 4,
       flipY: false,
       levels: [canvas],
@@ -559,6 +575,219 @@ export class ProceduralTextureBank {
         ctx.restore();
       });
     }
+    return canvas;
+  }
+
+  private paintLeafCardAtlas(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const rng = createDeterministicRng(4049);
+    const half = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    // Tile (0,0): Scots Pine needle sprigs radiating along fine twigs (alpha cutout)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, half, half);
+    ctx.clip();
+    const drawTwigSprig = (cx: number, cy: number, ang: number, len: number) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      ctx.strokeStyle = '#6E4C2E';
+      ctx.lineWidth = Math.max(2, size / 135);
+      ctx.beginPath();
+      ctx.moveTo(0, len * 0.45);
+      ctx.lineTo(0, -len * 0.5);
+      ctx.stroke();
+      const needleCount = 26;
+      for (let i = 0; i < needleCount; i++) {
+        const y = len * (0.4 - (i / needleCount) * 0.9);
+        const side = i % 2 === 0 ? -1 : 1;
+        const spread = (0.38 + rng() * 0.52) * side;
+        const nLen = len * (0.28 + rng() * 0.24);
+        ctx.strokeStyle = rng() > 0.45 ? '#DCF2CC' : '#B8DE9E';
+        ctx.lineWidth = Math.max(1.8, size / 120);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(Math.sin(spread) * nLen, y - Math.cos(spread) * nLen);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    drawTwigSprig(half * 0.5, half * 0.55, 0, half * 0.72);
+    drawTwigSprig(half * 0.34, half * 0.56, -0.58, half * 0.56);
+    drawTwigSprig(half * 0.66, half * 0.56, 0.58, half * 0.56);
+    ctx.restore();
+
+    // Tile (1,0): Broadleaf Oak lobed leaf cluster (alpha cutout)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(half, 0, half, half);
+    ctx.clip();
+    const drawLeaf = (
+      lx: number,
+      ly: number,
+      ang: number,
+      lw: number,
+      lh: number,
+      fill: string,
+      vein: string,
+    ) => {
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(0, lh * 0.5);
+      ctx.bezierCurveTo(-lw * 0.7, lh * 0.22, -lw * 0.6, -lh * 0.28, 0, -lh * 0.5);
+      ctx.bezierCurveTo(lw * 0.6, -lh * 0.28, lw * 0.7, lh * 0.22, 0, lh * 0.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = vein;
+      ctx.lineWidth = Math.max(1.2, size / 240);
+      ctx.beginPath();
+      ctx.moveTo(0, lh * 0.44);
+      ctx.lineTo(0, -lh * 0.38);
+      ctx.stroke();
+      ctx.restore();
+    };
+    const oakCx = half * 1.5;
+    const oakCy = half * 0.5;
+    const oakAngles = [-1.4, -0.8, -0.25, 0.3, 0.85, 1.45, -2.1, 2.15, 0.0];
+    for (let i = 0; i < oakAngles.length; i++) {
+      const a = oakAngles[i];
+      const r = i === 8 ? 0 : half * (0.17 + (i % 2) * 0.05);
+      drawLeaf(
+        oakCx + Math.sin(a) * r,
+        oakCy - Math.cos(a) * r,
+        a * 0.85,
+        half * 0.22,
+        half * 0.36,
+        i % 3 === 0 ? '#E8F6D5' : i % 2 === 0 ? '#D4ECC0' : '#BDDCA5',
+        'rgba(88, 130, 62, 0.55)',
+      );
+    }
+    ctx.restore();
+
+    // Tile (0,1): Silver Birch delicate serrated clusters (alpha cutout)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, half, half, half);
+    ctx.clip();
+    const bCx = half * 0.5;
+    const bCy = half * 1.5;
+    ctx.strokeStyle = '#6D5D4E';
+    ctx.lineWidth = Math.max(1.4, size / 210);
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2 + (rng() - 0.5) * 0.3;
+      const dist = half * (0.12 + rng() * 0.19);
+      const px = bCx + Math.cos(a) * dist;
+      const py = bCy + Math.sin(a) * dist;
+      ctx.beginPath();
+      ctx.moveTo(bCx, bCy + half * 0.06);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+      drawLeaf(
+        px,
+        py,
+        a + Math.PI * 0.5,
+        half * 0.14,
+        half * 0.22,
+        i % 2 === 0 ? '#F2FAD8' : '#DCF0B4',
+        'rgba(105, 138, 62, 0.45)',
+      );
+    }
+    ctx.restore();
+
+    // Tile (1,1): Opaque seamless vertical Bark for unified 1-draw-call fractal tree instancing
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(half, half, half, half);
+    ctx.clip();
+    ctx.fillStyle = '#E6DCD2';
+    ctx.fillRect(half, half, half, half);
+    for (let x = half; x < size; x += Math.max(2, size / 48)) {
+      ctx.fillStyle = rng() > 0.45 ? 'rgba(72, 44, 28, 0.34)' : 'rgba(255, 248, 238, 0.2)';
+      const w = (1.2 + rng() * 2.8) * (size / 512);
+      ctx.fillRect(x, half, w, half);
+    }
+    for (let i = 0; i < 16; i++) {
+      const kx = half + 10 + rng() * (half - 20);
+      const ky = half + 10 + rng() * (half - 20);
+      const kr = (3 + rng() * 5.5) * (size / 512);
+      ctx.strokeStyle = 'rgba(56, 34, 22, 0.38)';
+      ctx.lineWidth = Math.max(1.2, size / 240);
+      ctx.beginPath();
+      ctx.ellipse(kx, ky, kr * 0.65, kr * 1.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    return canvas;
+  }
+
+  private paintTreeBillboardAtlas(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const rng = createDeterministicRng(5103);
+    ctx.clearRect(0, 0, size, size);
+    const colW = size / 3;
+
+    const drawMiniBranch = (x1: number, y1: number, x2: number, y2: number, w: number, col: string) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(1.5, w);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
+
+    // Col 0: Pine tree billboard
+    const px = colW * 0.5;
+    drawMiniBranch(px, size * 0.96, px, size * 0.16, size * 0.032, '#5F3D24');
+    for (let t = 0; t < 8; t++) {
+      const y = size * (0.2 + t * 0.078);
+      const span = colW * (0.14 + t * 0.042);
+      drawMiniBranch(px, y, px - span * 0.7, y + size * 0.04, size * 0.012, '#5F3D24');
+      drawMiniBranch(px, y, px + span * 0.7, y + size * 0.04, size * 0.012, '#5F3D24');
+      for (let b = 0; b < 9; b++) {
+        const bx = px + (rng() - 0.5) * span * 1.5;
+        const by = y + (rng() - 0.3) * size * 0.07;
+        ctx.fillStyle = b % 3 === 0 ? '#4B9E44' : b % 2 === 0 ? '#368438' : '#26692B';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, colW * 0.12, size * 0.045, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Col 1: Broadleaf Oak billboard
+    const ox = colW * 1.5;
+    drawMiniBranch(ox, size * 0.96, ox, size * 0.44, size * 0.044, '#6A472C');
+    drawMiniBranch(ox, size * 0.55, ox - colW * 0.24, size * 0.34, size * 0.022, '#6A472C');
+    drawMiniBranch(ox, size * 0.52, ox + colW * 0.24, size * 0.33, size * 0.022, '#6A472C');
+    for (let b = 0; b < 26; b++) {
+      const a = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng()) * colW * 0.36;
+      ctx.fillStyle = b % 3 === 0 ? '#68BA49' : b % 2 === 0 ? '#4C9E3B' : '#377E2D';
+      ctx.beginPath();
+      ctx.arc(ox + Math.cos(a) * r, size * 0.36 + Math.sin(a) * size * 0.21, colW * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Col 2: Birch billboard
+    const bx = colW * 2.5;
+    drawMiniBranch(bx, size * 0.96, bx - colW * 0.03, size * 0.38, size * 0.026, '#EAE3D6');
+    drawMiniBranch(bx - colW * 0.02, size * 0.54, bx - colW * 0.19, size * 0.3, size * 0.015, '#EAE3D6');
+    drawMiniBranch(bx - colW * 0.01, size * 0.5, bx + colW * 0.19, size * 0.28, size * 0.015, '#EAE3D6');
+    for (let b = 0; b < 22; b++) {
+      const a = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng()) * colW * 0.29;
+      ctx.fillStyle = b % 3 === 0 ? '#9BD652' : b % 2 === 0 ? '#7EC043' : '#63A336';
+      ctx.beginPath();
+      ctx.arc(bx + Math.cos(a) * r, size * 0.32 + Math.sin(a) * size * 0.22, colW * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     return canvas;
   }
 

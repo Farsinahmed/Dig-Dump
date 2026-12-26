@@ -30,6 +30,7 @@ import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryB
 import type { ParticlePool } from '../core/particlePool';
 import { CollisionWorld, type StaticObstacle } from './collisionWorld';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
+import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
 import {
   FOREST_BRIDGE,
@@ -110,12 +111,45 @@ function uploadMatrixBatch(
   mi: MeshInstance,
   matrices: Float32Array,
   count: number,
+  entity?: Entity,
+  padXZ = 8,
+  padY = 14,
 ): void {
   mi.instancingCount = count;
   if (count <= 0) return;
   const locked = vb.lock() as ArrayBuffer;
   new Float32Array(locked).set(matrices.subarray(0, count * 16));
   vb.unlock();
+
+  if (entity?.render?.customAabb) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < count; i++) {
+      const off = i * 16;
+      const x = matrices[off + 12];
+      const y = matrices[off + 13];
+      const z = matrices[off + 14];
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5 + padY * 0.35;
+    const cz = (minZ + maxZ) * 0.5;
+    entity.render.customAabb.center.set(cx, cy, cz);
+    entity.render.customAabb.halfExtents.set(
+      (maxX - minX) * 0.5 + padXZ,
+      (maxY - minY) * 0.5 + padY,
+      (maxZ - minZ) * 0.5 + padXZ,
+    );
+  }
 }
 
 /**
@@ -773,7 +807,7 @@ export function buildForestEnvironment(
       );
     }
   }
-  uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter);
+  uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter, quarryScatter.entity, 6, 4);
   root.addChild(quarryScatter.entity);
 
   const quarryWallMeshHi = mergeGeometries(device, quarryWallParts, true);
@@ -1034,69 +1068,7 @@ export function buildForestEnvironment(
     keyTag: textures ? 'forest-leaves' : 'forest-leaves-notex',
   });
 
-  const pineMesh = mergeGeometries(
-    device,
-    [
-      {
-        geometry: new CylinderGeometry({ radius: 0.34, height: 3.6, capSegments: 7 }),
-        transform: trsMatrix(0, 1.8, 0),
-        colorHex: '#6F492C',
-      },
-      {
-        geometry: new ConeGeometry({ baseRadius: 2.3, height: 4.2, capSegments: 7 }),
-        transform: trsMatrix(0, 4.4, 0),
-        colorHex: '#2E7836',
-      },
-      {
-        geometry: new ConeGeometry({ baseRadius: 1.75, height: 3.6, capSegments: 7 }),
-        transform: trsMatrix(0, 6.4, 0),
-        colorHex: '#398A3F',
-      },
-      {
-        geometry: new ConeGeometry({ baseRadius: 1.15, height: 2.8, capSegments: 7 }),
-        transform: trsMatrix(0, 8.2, 0),
-        colorHex: '#469C48',
-      },
-    ],
-    true,
-  );
-  const oakMesh = mergeGeometries(
-    device,
-    [
-      {
-        geometry: new CylinderGeometry({ radius: 0.45, height: 3.4, capSegments: 8 }),
-        transform: trsMatrix(0, 1.7, 0),
-        colorHex: '#7A5132',
-      },
-      {
-        geometry: new SphereGeometry({ radius: 2.3, latitudeBands: 6, longitudeBands: 9 }),
-        transform: trsMatrix(0, 4.5, 0, 0, 0, 0, 1.2, 0.85, 1.15),
-        colorHex: '#4BA03F',
-      },
-      {
-        geometry: new SphereGeometry({ radius: 1.55, latitudeBands: 5, longitudeBands: 8 }),
-        transform: trsMatrix(1.1, 5.2, 0.7, 0, 0, 0, 1.0, 0.78, 1.0),
-        colorHex: '#62B84A',
-      },
-    ],
-    true,
-  );
-  const birchMesh = mergeGeometries(
-    device,
-    [
-      {
-        geometry: new CylinderGeometry({ radius: 0.24, height: 4.5, capSegments: 7 }),
-        transform: trsMatrix(0, 2.25, 0),
-        colorHex: '#EDE6DA',
-      },
-      {
-        geometry: new SphereGeometry({ radius: 1.7, latitudeBands: 6, longitudeBands: 8 }),
-        transform: trsMatrix(0, 5.2, 0, 0, 0, 0, 1.0, 1.15, 1.0),
-        colorHex: '#7BC043',
-      },
-    ],
-    true,
-  );
+  const fractalTrees = createFractalTreeLibrary(device, materials, textures);
   const bushMesh = mergeGeometries(
     device,
     [
@@ -1198,9 +1170,9 @@ export function buildForestEnvironment(
     true,
   );
 
-  const MAX_PINES = 180;
-  const MAX_OAKS = 140;
-  const MAX_BIRCH = 120;
+  const MAX_NEAR_VARIANT = 36;
+  const MAX_MID_SPECIES = 160;
+  const MAX_FAR_BILLBOARD = 260;
   const MAX_BUSHES = 220;
   const MAX_GRASS = 320;
   const MAX_REEDS = 150;
@@ -1209,9 +1181,34 @@ export function buildForestEnvironment(
   const MAX_ROCK_CHUNKS = 55;
   const MAX_LOGS = 80;
 
-  const pines = makeInstancedEntity(device, 'ForestPines', pineMesh, leafTexMat, MAX_PINES, true);
-  const oaks = makeInstancedEntity(device, 'ForestOaks', oakMesh, leafTexMat, MAX_OAKS, true);
-  const birches = makeInstancedEntity(device, 'ForestBirches', birchMesh, leafTexMat, MAX_BIRCH, true);
+  const nearTreePools = fractalTrees.variants.map((v) => {
+    const batch = makeInstancedEntity(
+      device,
+      `FractalTree-${v.species}-${v.variantIndex}`,
+      v.mesh,
+      fractalTrees.treeMat,
+      MAX_NEAR_VARIANT,
+      v.variantIndex < 2,
+    );
+    root.addChild(batch.entity);
+    return batch;
+  });
+  const speciesOrder: readonly TreeSpecies[] = ['pine', 'oak', 'birch'];
+  const midTreePools: Record<TreeSpecies, ReturnType<typeof makeInstancedEntity>> = {
+    pine: makeInstancedEntity(device, 'FractalTreeMid-pine', fractalTrees.midMeshes.pine, fractalTrees.treeMat, MAX_MID_SPECIES, false),
+    oak: makeInstancedEntity(device, 'FractalTreeMid-oak', fractalTrees.midMeshes.oak, fractalTrees.treeMat, MAX_MID_SPECIES, false),
+    birch: makeInstancedEntity(device, 'FractalTreeMid-birch', fractalTrees.midMeshes.birch, fractalTrees.treeMat, MAX_MID_SPECIES, false),
+  };
+  const billboardTreePools: Record<TreeSpecies, ReturnType<typeof makeInstancedEntity>> = {
+    pine: makeInstancedEntity(device, 'FractalTreeBillboard-pine', fractalTrees.billboardMeshes.pine, fractalTrees.billboardMat, MAX_FAR_BILLBOARD, false),
+    oak: makeInstancedEntity(device, 'FractalTreeBillboard-oak', fractalTrees.billboardMeshes.oak, fractalTrees.billboardMat, MAX_FAR_BILLBOARD, false),
+    birch: makeInstancedEntity(device, 'FractalTreeBillboard-birch', fractalTrees.billboardMeshes.birch, fractalTrees.billboardMat, MAX_FAR_BILLBOARD, false),
+  };
+  for (const sp of speciesOrder) {
+    root.addChild(midTreePools[sp].entity);
+    root.addChild(billboardTreePools[sp].entity);
+  }
+
   const bushes = makeInstancedEntity(device, 'ForestBushes', bushMesh, leafTexMat, MAX_BUSHES, false);
   const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, leafTexMat, MAX_GRASS, false);
   const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, leafTexMat, MAX_REEDS, false);
@@ -1220,9 +1217,6 @@ export function buildForestEnvironment(
   const rockChunks = makeInstancedEntity(device, 'ForestRockChunks', rockChunkMesh, boulderMat, MAX_ROCK_CHUNKS, false);
   const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, false);
 
-  root.addChild(pines.entity);
-  root.addChild(oaks.entity);
-  root.addChild(birches.entity);
   root.addChild(bushes.entity);
   root.addChild(grass.entity);
   root.addChild(reeds.entity);
@@ -1239,13 +1233,103 @@ export function buildForestEnvironment(
   const waterOffset = new Vec2(0, 0);
   const rapidFoamSpots: Array<{ x: number; y: number; z: number }> = [];
 
+  interface TreePlacement {
+    wx: number;
+    wy: number;
+    wz: number;
+    scale: number;
+    yaw: number;
+    speciesIdx: number;
+    variantIndex: number;
+    matrix16: Float32Array;
+  }
+  const treePlacements: TreePlacement[] = [];
+  const nearCounts = new Array<number>(fractalTrees.variants.length).fill(0);
+  const midCounts: Record<TreeSpecies, number> = { pine: 0, oak: 0, birch: 0 };
+  const farCounts: Record<TreeSpecies, number> = { pine: 0, oak: 0, birch: 0 };
+
   let currentTileX = Number.NaN;
   let currentTileZ = Number.NaN;
+  let lastLodX = Number.NaN;
+  let lastLodZ = Number.NaN;
 
-  const populateNearbyProps = (centerTileX: number, centerTileZ: number) => {
-    let nPine = 0;
-    let nOak = 0;
-    let nBirch = 0;
+  const updateTreeLodBuckets = (focusX: number, focusZ: number) => {
+    nearCounts.fill(0);
+    midCounts.pine = 0;
+    midCounts.oak = 0;
+    midCounts.birch = 0;
+    farCounts.pine = 0;
+    farCounts.oak = 0;
+    farCounts.birch = 0;
+
+    // Keep quarry clearing crisp and comfortably below 80 DCs even right near the rim
+    const inQuarryZone = Math.hypot(focusX, focusZ) < 95;
+    const nearRadius = lowWaterMode ? 28 : inQuarryZone ? 40 : 54;
+    const midRadius = lowWaterMode ? 72 : 112;
+    const nearRadiusSq = nearRadius * nearRadius;
+    const midRadiusSq = midRadius * midRadius;
+
+    for (let i = 0; i < treePlacements.length; i++) {
+      const tp = treePlacements[i];
+      const dx = tp.wx - focusX;
+      const dz = tp.wz - focusZ;
+      const distSq = dx * dx + dz * dz;
+      const sp = speciesOrder[tp.speciesIdx];
+
+      if (distSq <= nearRadiusSq) {
+        const poolIdx = tp.speciesIdx * 3 + tp.variantIndex;
+        const n = nearCounts[poolIdx];
+        if (n < MAX_NEAR_VARIANT) {
+          nearTreePools[poolIdx].matrices.set(tp.matrix16, n * 16);
+          nearCounts[poolIdx] = n + 1;
+          continue;
+        }
+      }
+
+      if (distSq <= midRadiusSq && midCounts[sp] < MAX_MID_SPECIES) {
+        midTreePools[sp].matrices.set(tp.matrix16, midCounts[sp]++ * 16);
+      } else if (farCounts[sp] < MAX_FAR_BILLBOARD) {
+        billboardTreePools[sp].matrices.set(tp.matrix16, farCounts[sp]++ * 16);
+      }
+    }
+
+    for (let i = 0; i < fractalTrees.variants.length; i++) {
+      uploadMatrixBatch(
+        nearTreePools[i].vb,
+        nearTreePools[i].mi,
+        nearTreePools[i].matrices,
+        nearCounts[i],
+        nearTreePools[i].entity,
+        8,
+        14,
+      );
+    }
+    for (const sp of speciesOrder) {
+      uploadMatrixBatch(
+        midTreePools[sp].vb,
+        midTreePools[sp].mi,
+        midTreePools[sp].matrices,
+        midCounts[sp],
+        midTreePools[sp].entity,
+        10,
+        14,
+      );
+      uploadMatrixBatch(
+        billboardTreePools[sp].vb,
+        billboardTreePools[sp].mi,
+        billboardTreePools[sp].matrices,
+        farCounts[sp],
+        billboardTreePools[sp].entity,
+        10,
+        14,
+      );
+    }
+    lastLodX = focusX;
+    lastLodZ = focusZ;
+  };
+
+  const populateNearbyProps = (centerTileX: number, centerTileZ: number, focusX = 0, focusZ = 0) => {
+    treePlacements.length = 0;
     let nBush = 0;
     let nGrass = 0;
     let nReed = 0;
@@ -1282,46 +1366,38 @@ export function buildForestEnvironment(
           const scale = 0.8 + hash2d(cx, cz, 50 + i) * 0.65;
           const yaw = hash2d(cx, cz, 80 + i) * 360;
           const kindRoll = hash2d(cx, cz, 120 + i);
+          const varRoll = hash2d(cx, cz, 145 + i);
 
-          tmpPos.set(wx, wy - 0.12, wz);
+          tmpPos.set(wx, wy - 0.1, wz);
           tmpRot.setFromEulerAngles(0, yaw, 0);
           tmpScl.set(scale, scale, scale);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
 
-          if (kindRoll < 0.44 && nPine < MAX_PINES) {
-            pines.matrices.set(tmpMat.data, nPine++ * 16);
-            streamedObstacles.push({
-              id: `pine-${cx}-${cz}-${i}`,
-              kind: 'circle',
-              x: wx,
-              z: wz,
-              radius: 0.36 * scale,
-              minY: wy,
-              maxY: wy + 3.8 * scale,
-            });
-          } else if (kindRoll < 0.76 && nOak < MAX_OAKS) {
-            oaks.matrices.set(tmpMat.data, nOak++ * 16);
-            streamedObstacles.push({
-              id: `oak-${cx}-${cz}-${i}`,
-              kind: 'circle',
-              x: wx,
-              z: wz,
-              radius: 0.46 * scale,
-              minY: wy,
-              maxY: wy + 3.6 * scale,
-            });
-          } else if (nBirch < MAX_BIRCH) {
-            birches.matrices.set(tmpMat.data, nBirch++ * 16);
-            streamedObstacles.push({
-              id: `birch-${cx}-${cz}-${i}`,
-              kind: 'circle',
-              x: wx,
-              z: wz,
-              radius: 0.26 * scale,
-              minY: wy,
-              maxY: wy + 4.4 * scale,
-            });
-          }
+          const speciesIdx = kindRoll < 0.44 ? 0 : kindRoll < 0.76 ? 1 : 2;
+          const variantIndex = Math.min(2, Math.floor(varRoll * 3));
+          const trunkBaseR = fractalTrees.variants[speciesIdx * 3 + variantIndex].trunkBaseRadius;
+
+          treePlacements.push({
+            wx,
+            wy,
+            wz,
+            scale,
+            yaw,
+            speciesIdx,
+            variantIndex,
+            matrix16: new Float32Array(tmpMat.data),
+          });
+
+          // Collide with trunk only, never branches or leaf canopy
+          streamedObstacles.push({
+            id: `${speciesOrder[speciesIdx]}-${cx}-${cz}-${i}`,
+            kind: 'circle',
+            x: wx,
+            z: wz,
+            radius: Math.max(0.24, trunkBaseR * 0.96 * scale),
+            minY: wy,
+            maxY: wy + 3.8 * scale,
+          });
         }
 
         // Bushes, Grass & Riverbank Reeds
@@ -1460,16 +1536,14 @@ export function buildForestEnvironment(
       }
     }
 
-    uploadMatrixBatch(pines.vb, pines.mi, pines.matrices, nPine);
-    uploadMatrixBatch(oaks.vb, oaks.mi, oaks.matrices, nOak);
-    uploadMatrixBatch(birches.vb, birches.mi, birches.matrices, nBirch);
-    uploadMatrixBatch(bushes.vb, bushes.mi, bushes.matrices, nBush);
-    uploadMatrixBatch(grass.vb, grass.mi, grass.matrices, nGrass);
-    uploadMatrixBatch(reeds.vb, reeds.mi, reeds.matrices, nReed);
-    uploadMatrixBatch(rockBoulders.vb, rockBoulders.mi, rockBoulders.matrices, nRockBoulders);
-    uploadMatrixBatch(rockSlabs.vb, rockSlabs.mi, rockSlabs.matrices, nRockSlabs);
-    uploadMatrixBatch(rockChunks.vb, rockChunks.mi, rockChunks.matrices, nRockChunks);
-    uploadMatrixBatch(logs.vb, logs.mi, logs.matrices, nLog);
+    updateTreeLodBuckets(focusX, focusZ);
+    uploadMatrixBatch(bushes.vb, bushes.mi, bushes.matrices, nBush, bushes.entity, 4, 4);
+    uploadMatrixBatch(grass.vb, grass.mi, grass.matrices, nGrass, grass.entity, 4, 4);
+    uploadMatrixBatch(reeds.vb, reeds.mi, reeds.matrices, nReed, reeds.entity, 4, 4);
+    uploadMatrixBatch(rockBoulders.vb, rockBoulders.mi, rockBoulders.matrices, nRockBoulders, rockBoulders.entity, 6, 6);
+    uploadMatrixBatch(rockSlabs.vb, rockSlabs.mi, rockSlabs.matrices, nRockSlabs, rockSlabs.entity, 6, 6);
+    uploadMatrixBatch(rockChunks.vb, rockChunks.mi, rockChunks.matrices, nRockChunks, rockChunks.entity, 6, 6);
+    uploadMatrixBatch(logs.vb, logs.mi, logs.matrices, nLog, logs.entity, 6, 4);
 
     collision.setStreamedObstacles(streamedObstacles);
   };
@@ -1520,6 +1594,9 @@ export function buildForestEnvironment(
       waterMat.update();
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
       waterfallSys.setLowQuality(low);
+      if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
+        updateTreeLodBuckets(lastLodX, lastLodZ);
+      }
     },
     update(
       timeSec: number,
@@ -1534,6 +1611,14 @@ export function buildForestEnvironment(
       waterMat.diffuseMapOffset = waterOffset;
       waterMat.update();
 
+      fractalTrees.updateWind(timeSec, rainIntensity);
+      const distQuarry = Math.hypot(playerX, playerZ);
+      workstationEntity.enabled = distQuarry < 180;
+      quarryScatter.entity.enabled = distQuarry < 180;
+      quarryRubbleEntity.enabled = distQuarry < 210;
+      quarryWallsEntity.enabled = distQuarry < 260;
+      bridgeEntity.enabled =
+        Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;
       waterfallSys.update(timeSec, dt, playerX, playerZ, particles, rainIntensity);
 
       const tx = clampTile(playerX);
@@ -1542,7 +1627,9 @@ export function buildForestEnvironment(
         currentTileX = tx;
         currentTileZ = tz;
         terrain.updateStreamingCenter(playerX, playerZ);
-        populateNearbyProps(tx, tz);
+        populateNearbyProps(tx, tz, playerX, playerZ);
+      } else if (Math.hypot(playerX - lastLodX, playerZ - lastLodZ) > 14) {
+        updateTreeLodBuckets(playerX, playerZ);
       }
 
       // River rock rapid foam sprays (throttled in Low water mode)
@@ -1573,9 +1660,12 @@ export function buildForestEnvironment(
       return out;
     },
     destroy() {
-      pines.vb.destroy();
-      oaks.vb.destroy();
-      birches.vb.destroy();
+      for (const t of nearTreePools) t.vb.destroy();
+      for (const sp of speciesOrder) {
+        midTreePools[sp].vb.destroy();
+        billboardTreePools[sp].vb.destroy();
+      }
+      fractalTrees.destroy();
       bushes.vb.destroy();
       grass.vb.destroy();
       reeds.vb.destroy();
