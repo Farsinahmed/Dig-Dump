@@ -860,14 +860,7 @@ async function bootstrap(): Promise<void> {
         );
         if (msg) hud.showToast(msg);
 
-        terrain.sampleNormal(activeTf.position.x, activeTf.position.z, normalScratch);
-        cursorRing.updateReachRings(
-          true,
-          activeTf.position.x,
-          activeTf.position.y,
-          activeTf.position.z,
-          normalScratch,
-        );
+        cursorRing.updateReachRings(false, 0, 0, 0);
         const locked = excavator.getLockedTarget();
         cursorRing.updateLockedMarker(locked.active, locked.x, locked.y, locked.z, locked.kind);
 
@@ -879,21 +872,30 @@ async function bootstrap(): Promise<void> {
               : !inReach || !hoverDiggable || hoverTruckDetected
                 ? 'red'
                 : 'green';
-          cursorRing.updatePose(
-            cursorHit.x,
-            cursorHit.y,
-            cursorHit.z,
-            cursorHit.normal,
-            markerTone,
-            hoverTruckDetected ? 1.5 : EXCAVATOR_BRUSH_RADIUS,
-          );
-          cursorRing.updateTruckOutline(
-            hoverTruckDetected,
-            haulTf.position.x,
-            haulTf.position.y,
-            haulTf.position.z,
-            haulTf.yaw,
-          );
+          if (hoverTruckDetected) {
+            haulTruck.getBedWorldCenter(bedCenterScratch);
+            cursorRing.updatePose(
+              bedCenterScratch.x,
+              haulTruck.getBedTopY() + 0.14,
+              bedCenterScratch.z,
+              Vec3.UP,
+              markerTone,
+              1.0,
+              false,
+            );
+          } else {
+            // Show only the small marker dot cleanly without large brush/reach rings
+            cursorRing.updatePose(
+              cursorHit.x,
+              cursorHit.y,
+              cursorHit.z,
+              cursorHit.normal,
+              markerTone,
+              EXCAVATOR_BRUSH_RADIUS,
+              false,
+            );
+          }
+          cursorRing.updateTruckOutline(false, 0, 0, 0, 0);
         } else {
           cursorRing.setVisible(false);
           cursorRing.updateTruckOutline(false, 0, 0, 0, 0);

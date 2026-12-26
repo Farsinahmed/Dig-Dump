@@ -1,6 +1,5 @@
 import {
   BLEND_NONE,
-  BoxGeometry,
   CULLFACE_NONE,
   Color,
   Entity,
@@ -14,7 +13,6 @@ import {
   TorusGeometry,
   Vec3,
 } from 'playcanvas';
-import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 
 export type CursorMarkerTone = 'green' | 'blue' | 'red';
 
@@ -91,57 +89,11 @@ export function raycastHaulTruckBox(
   };
 }
 
-function buildWireframeBoxParts(
-  halfW: number,
-  height: number,
-  minZ: number,
-  maxZ: number,
-  thickness = 0.055,
-): GeometryPart[] {
-  const lenZ = maxZ - minZ;
-  const cz = (minZ + maxZ) * 0.5;
-  const cy = height * 0.5;
-  const parts: GeometryPart[] = [];
-
-  // 4 horizontal bottom + 4 horizontal top edges
-  for (const y of [0.12, height]) {
-    parts.push(
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(halfW, thickness, thickness) }),
-        transform: trsMatrix(0, y, minZ),
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(halfW, thickness, thickness) }),
-        transform: trsMatrix(0, y, maxZ),
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(thickness, thickness, lenZ * 0.5) }),
-        transform: trsMatrix(-halfW, y, cz),
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(thickness, thickness, lenZ * 0.5) }),
-        transform: trsMatrix(halfW, y, cz),
-      },
-    );
-  }
-  // 4 vertical corner posts
-  for (const sx of [-halfW, halfW]) {
-    for (const sz of [minZ, maxZ]) {
-      parts.push({
-        geometry: new BoxGeometry({ halfExtents: new Vec3(thickness, cy, thickness) }),
-        transform: trsMatrix(sx, cy, sz),
-      });
-    }
-  }
-  return parts;
-}
-
 /**
  * 3D Excavator feedback overlays:
- * - Hover cursor dot + ring (`green` = diggable & in reach, `blue` = haul truck detected, `red` = out of reach / non-diggable)
- * - Ground minimum & maximum reach rings centered around Excavator
- * - Blue haul truck highlight outline box when targeting truck
- * - Distinct locked target beacon while an automatic dig/drop job executes
+ * - Compact target marker dot (`green` = diggable & in reach, `blue` = haul truck detected at dump center, `red` = out of reach / non-diggable)
+ * - Ground reach rings and haul truck wireframe box/curves removed for clean quarry visibility
+ * - Distinct locked target dot while an automatic dig/drop job executes
  */
 export class CursorRing {
   readonly root: Entity;
@@ -164,6 +116,8 @@ export class CursorRing {
   private currentRadius = 2.2;
 
   constructor(device: GraphicsDevice, minReach = 2.6, maxReach = 9.8) {
+    void minReach;
+    void maxReach;
     this.root = new Entity('CursorIndicator');
 
     this.dotMat = this.makeUnlitMat('#2EE66B');
@@ -197,59 +151,19 @@ export class CursorRing {
     });
     this.ringEntity.setLocalPosition(0, 0.1, 0);
     this.ringEntity.setLocalScale(this.currentRadius, 1, this.currentRadius);
+    this.ringEntity.enabled = false;
     this.root.addChild(this.ringEntity);
 
-    // Merged min + max reach ring centered around the excavator (1 draw call only when seated)
-    const reachMesh = mergeGeometries(
-      device,
-      [
-        {
-          geometry: new TorusGeometry({ tubeRadius: 0.055, ringRadius: minReach, segments: 36, sides: 6 }),
-          transform: trsMatrix(0, 0.14, 0),
-        },
-        {
-          geometry: new TorusGeometry({ tubeRadius: 0.065, ringRadius: maxReach, segments: 56, sides: 6 }),
-          transform: trsMatrix(0, 0.14, 0),
-        },
-      ],
-      false,
-    );
     this.reachEntity = new Entity('ExcavatorReachRings');
-    this.reachEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(reachMesh, this.reachMat)],
-      castShadows: false,
-      receiveShadows: false,
-    });
     this.reachEntity.enabled = false;
 
-    // Blue haul truck highlight outline box (1 draw call only when aiming at truck)
-    const outlineMesh = mergeGeometries(
-      device,
-      buildWireframeBoxParts(2.42, 4.55, -3.55, 3.85, 0.06),
-      false,
-    );
     this.truckOutlineEntity = new Entity('HaulTruckHighlightOutline');
-    this.truckOutlineEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(outlineMesh, this.truckOutlineMat)],
-      castShadows: false,
-      receiveShadows: false,
-    });
     this.truckOutlineEntity.enabled = false;
 
-    // Crisp locked target beacon ring shown at the fixed world point while a job runs
-    const lockedMesh = mergeGeometries(
+    // Small target sphere shown at locked world point / truck center while job runs
+    const lockedMesh = Mesh.fromGeometry(
       device,
-      [
-        {
-          geometry: new TorusGeometry({ tubeRadius: 0.065, ringRadius: 1.15, segments: 24, sides: 6 }),
-          transform: trsMatrix(0, 0.18, 0),
-        },
-        {
-          geometry: new SphereGeometry({ radius: 0.16, latitudeBands: 6, longitudeBands: 8 }),
-          transform: trsMatrix(0, 0.3, 0),
-        },
-      ],
-      false,
+      new SphereGeometry({ radius: 0.18, latitudeBands: 6, longitudeBands: 8 }),
     );
     this.lockedEntity = new Entity('ExcavatorLockedJobMarker');
     this.lockedEntity.addComponent('render', {
@@ -301,32 +215,24 @@ export class CursorRing {
     this.ringMat.update();
   }
 
-  updateReachRings(visible: boolean, exX: number, exY: number, exZ: number, groundNormal?: Vec3): void {
-    this.reachEntity.enabled = visible;
-    if (!visible) return;
-    this.reachEntity.setPosition(exX, exY, exZ);
-    if (groundNormal) {
-      this.alignToNormal(this.reachEntity, groundNormal);
-    }
+  updateReachRings(_visible: boolean, _exX: number, _exY: number, _exZ: number, _groundNormal?: Vec3): void {
+    this.reachEntity.enabled = false;
   }
 
   updateTruckOutline(
-    visible: boolean,
-    truckX: number,
-    truckY: number,
-    truckZ: number,
-    truckYawDeg: number,
+    _visible: boolean,
+    _truckX: number,
+    _truckY: number,
+    _truckZ: number,
+    _truckYawDeg: number,
   ): void {
-    this.truckOutlineEntity.enabled = visible;
-    if (!visible) return;
-    this.truckOutlineEntity.setPosition(truckX, truckY, truckZ);
-    this.truckOutlineEntity.setEulerAngles(0, truckYawDeg, 0);
+    this.truckOutlineEntity.enabled = false;
   }
 
   updateLockedMarker(visible: boolean, x: number, y: number, z: number, tone: 'dig' | 'drop' | 'truck'): void {
     this.lockedEntity.enabled = visible;
     if (!visible) return;
-    this.lockedEntity.setPosition(x, y, z);
+    this.lockedEntity.setPosition(x, y + (tone === 'truck' ? 0.28 : 0.2), z);
     if (this.currentLockedTone !== tone) {
       this.currentLockedTone = tone;
       const hex = tone === 'dig' ? '#2EE66B' : tone === 'truck' ? '#38B6FF' : '#FFB038';
@@ -356,8 +262,10 @@ export class CursorRing {
     normal: Vec3,
     tone: CursorMarkerTone,
     radius: number,
+    showRing = true,
   ): void {
     this.root.enabled = true;
+    this.ringEntity.enabled = showRing;
     this.setTone(tone);
     this.setBrushRadius(radius);
 
