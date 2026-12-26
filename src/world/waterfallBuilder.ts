@@ -233,8 +233,8 @@ export function buildForestWaterfall(
   const rightX = -dirZ;
   const rightZ = dirX;
 
-  // Upstream cliff lip behind plunge pool (-18m SE -> -18m along -dir)
-  const lipDist = 17.5;
+  // Upstream cliff lip right in front of back rock wall (`along = -13.5`)
+  const lipDist = 13.5;
   const lipX = wfX - dirX * lipDist;
   const lipZ = wfZ - dirZ * lipDist;
 
@@ -301,27 +301,28 @@ export function buildForestWaterfall(
     }
   };
 
-  // Curved wet main drop wall flanks (leaving central overflow chute notch open at lateral ~ 0)
+  // Full-height curved wet granite cliff face (`poolY - 2` up to `topY + 3`) backing the streams cleanly
   const amphitheaterSpecs: Array<[number, number, number, number, number, number, RockShapeKind, number]> = [
-    [-21.5, -12.5, poolY - 1, 5.2, 16.5, 4.6, 'tallColumn', 0.82],
-    [-20.5, -5.8, poolY - 1, 3.8, 13.5, 3.6, 'blockyBoulder', 0.92],
-    [-20.5, 6.2, poolY - 1, 4.0, 14.0, 3.8, 'tallColumn', 0.92],
-    [-21.0, 13.2, poolY - 1, 5.4, 16.0, 4.8, 'stackedSlabs', 0.8],
-    [-16.0, -18.8, poolY - 1, 5.0, 13.8, 4.4, 'wideOutcrop', 0.62],
-    [-15.5, 19.2, poolY - 1, 4.9, 13.4, 4.4, 'blockyBoulder', 0.62],
-    [-8.0, -23.5, poolY - 1, 4.4, 10.5, 4.0, 'stackedSlabs', 0.42],
-    [-7.5, 24.0, poolY - 1, 4.6, 10.2, 4.1, 'wideOutcrop', 0.42],
-    // Stepped protruding rock shelves breaking the falling curtain mid-drop
-    [-13.5, -2.5, poolY + 12.2, 2.8, 2.2, 2.6, 'flatSlab', 0.95],
-    [-10.5, 3.6, poolY + 6.4, 2.9, 2.4, 2.7, 'sharpChunk', 0.95],
-    [-8.2, -5.2, poolY + 4.2, 2.6, 2.2, 2.5, 'blockyBoulder', 0.92],
-    // Narrow overflow lip bed shelf under top chute + flanking upper rim crags blocking top reach naturally
-    [-18.8, 0.2, topY - 2.8, 3.8, 1.5, 3.4, 'flatSlab', 0.96],
-    [-26.0, -18.0, topY - 4.0, 5.6, 6.2, 5.0, 'blockyBoulder', 0.3],
-    [-27.5, -6.5, topY - 3.5, 5.2, 6.6, 4.8, 'tallColumn', 0.35],
-    [-27.5, 6.5, topY - 3.5, 5.2, 6.4, 4.8, 'blockyBoulder', 0.35],
-    [-25.5, 18.5, topY - 4.0, 5.6, 6.0, 5.0, 'wideOutcrop', 0.3],
-    [-31.0, 0.0, topY - 3.0, 6.4, 7.2, 5.8, 'blockyBoulder', 0.25],
+    [-16.2, -13.5, poolY - 2, 5.6, 18.2, 5.2, 'tallColumn', 0.8],
+    [-15.8, -6.4, poolY - 2, 4.6, 16.8, 4.6, 'blockyBoulder', 0.92],
+    [-15.5, 0.0, poolY - 2, 5.2, 16.0, 4.4, 'stackedSlabs', 0.95],
+    [-15.8, 6.4, poolY - 2, 4.6, 17.2, 4.6, 'tallColumn', 0.92],
+    [-16.2, 13.8, poolY - 2, 5.8, 18.0, 5.2, 'stackedSlabs', 0.8],
+    [-12.5, -19.5, poolY - 2, 5.4, 15.0, 4.8, 'wideOutcrop', 0.62],
+    [-12.0, 19.8, poolY - 2, 5.4, 14.8, 4.8, 'blockyBoulder', 0.62],
+    [-5.5, -24.0, poolY - 2, 4.8, 11.2, 4.2, 'stackedSlabs', 0.42],
+    [-5.0, 24.5, poolY - 2, 4.8, 11.0, 4.2, 'wideOutcrop', 0.42],
+    // Stepped protruding wet rock ledges that split & deflect the falling water forward
+    [-10.2, -3.2, poolY + 13.5, 3.0, 3.2, 2.8, 'flatSlab', 0.95],
+    [-7.5, 3.8, poolY + 7.2, 3.1, 3.4, 2.8, 'sharpChunk', 0.95],
+    [-5.8, -5.6, poolY + 4.0, 2.8, 2.8, 2.6, 'blockyBoulder', 0.92],
+    // Narrow overflow lip rock shelf at top notch + towering upper rim boulders blocking top reach naturally
+    [-15.2, 0.0, topY - 2.2, 4.2, 1.8, 3.6, 'flatSlab', 0.96],
+    [-23.5, -18.5, topY - 3.5, 6.2, 7.2, 5.4, 'blockyBoulder', 0.3],
+    [-24.5, -7.2, topY - 3.2, 5.4, 7.4, 5.0, 'tallColumn', 0.35],
+    [-24.5, 7.2, topY - 3.2, 5.4, 7.2, 5.0, 'blockyBoulder', 0.35],
+    [-23.0, 19.0, topY - 3.5, 6.2, 7.0, 5.4, 'wideOutcrop', 0.3],
+    [-29.5, 0.0, topY - 2.8, 7.0, 8.0, 6.2, 'blockyBoulder', 0.25],
   ];
 
   for (let i = 0; i < amphitheaterSpecs.length; i++) {
@@ -374,62 +375,62 @@ export function buildForestWaterfall(
 
   // 2. Multi-stream Parabolic Accelerating Waterfall + Frothy Foam Layer + Plunge Pool Apron
   const streams: StreamDef[] = [
-    // Main heavy cascade dropping cleanly from overflow lip onto mid-step and plunging to pool
+    // Main heavy cascade pouring cleanly out over lip & rock steps down into plunge pool (`along = -13.5 + 18.5 = +5.0`)
     {
       lateralOffset: 0.0,
-      dropDist: 16.2,
-      topWidth: 5.4,
-      botWidth: 9.4,
-      startY: topY - 1.2,
+      dropDist: 18.5,
+      topWidth: 5.8,
+      botWidth: 10.6,
+      startY: topY - 1.1,
       endY: poolY - 0.6,
-      stepBumpT: 0.48,
-      lateralDrift: 0.4,
+      stepBumpT: 0.45,
+      lateralDrift: 0.5,
       uvShift: 0.0,
     },
     // Left split stream cascading around left mid-step boulder
     {
-      lateralOffset: -3.2,
-      dropDist: 15.2,
-      topWidth: 2.3,
-      botWidth: 4.1,
-      startY: topY - 1.6,
+      lateralOffset: -3.4,
+      dropDist: 17.5,
+      topWidth: 2.5,
+      botWidth: 4.5,
+      startY: topY - 1.5,
       endY: poolY - 0.5,
-      stepBumpT: 0.36,
-      lateralDrift: -2.4,
+      stepBumpT: 0.35,
+      lateralDrift: -2.8,
       uvShift: 0.27,
     },
     // Right split stream winding past right rock outcrop
     {
-      lateralOffset: 3.1,
-      dropDist: 15.8,
-      topWidth: 2.2,
-      botWidth: 3.8,
-      startY: topY - 1.7,
+      lateralOffset: 3.3,
+      dropDist: 18.0,
+      topWidth: 2.4,
+      botWidth: 4.2,
+      startY: topY - 1.6,
       endY: poolY - 0.5,
-      stepBumpT: 0.64,
-      lateralDrift: 2.1,
+      stepBumpT: 0.62,
+      lateralDrift: 2.6,
       uvShift: 0.53,
     },
     // Far left secondary side veil
     {
-      lateralOffset: -5.4,
-      dropDist: 13.6,
-      topWidth: 1.4,
-      botWidth: 2.8,
-      startY: topY - 3.6,
+      lateralOffset: -5.8,
+      dropDist: 15.8,
+      topWidth: 1.5,
+      botWidth: 3.1,
+      startY: topY - 3.2,
       endY: poolY - 0.4,
-      stepBumpT: 0.55,
-      lateralDrift: -1.6,
+      stepBumpT: 0.52,
+      lateralDrift: -1.8,
       uvShift: 0.78,
     },
     // Upper cliff notch feeder spout feeding the lip cleanly from rock plateau
     {
       lateralOffset: 0.0,
-      dropDist: 6.2,
-      topWidth: 4.6,
-      botWidth: 5.4,
-      startY: topY - 0.4,
-      endY: topY - 1.2,
+      dropDist: 6.5,
+      topWidth: 4.8,
+      botWidth: 5.8,
+      startY: topY - 0.3,
+      endY: topY - 1.1,
       lateralDrift: 0,
       uvShift: 0.12,
     },
@@ -462,9 +463,9 @@ export function buildForestWaterfall(
   );
   const poolApronMesh = buildChurningPoolApronMesh(
     device,
-    wfX - dirX * 2.5,
+    wfX + dirX * 1.5,
     poolY,
-    wfZ - dirZ * 2.5,
+    wfZ + dirZ * 1.5,
   );
 
   const coreMat = materials.getToonMaterial({

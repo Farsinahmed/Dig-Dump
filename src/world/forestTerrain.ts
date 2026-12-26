@@ -361,17 +361,18 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   base = base * (1 - valleyMask * 0.85) + bankShoulder * (valleyMask * 0.85);
   base = base * (1 - riverCarve) + channelFloor * riverCarve;
 
-  // Towering Waterfall Cliff rising behind plunge pool (North-West of (-860, -880))
-  const cliffDx = x - (WATERFALL_POS.x - 18);
-  const cliffDz = z - (WATERFALL_POS.z - 22);
+  // Towering Waterfall Cliff rising strictly BEHIND plunge pool (-alongDir >= 11m) so plunge pool & falls sit completely unobstructed
+  const cliffDx = x - (WATERFALL_POS.x - 24);
+  const cliffDz = z - (WATERFALL_POS.z - 24);
   const cliffDist = Math.hypot(cliffDx, cliffDz);
   let waterfallBlocked = false;
-  if (cliffDist < 110 && (x < WATERFALL_POS.x + 28 || z < WATERFALL_POS.z + 28)) {
-    const behindWall = smoothstep(-6, 16, -(x - WATERFALL_POS.x) * 0.7 - (z - WATERFALL_POS.z) * 0.7);
-    const cliffPlateau = smoothstep(105, 32, cliffDist) * behindWall;
-    if (cliffPlateau > 0.05) {
+  if (cliffDist < 115 && (x < WATERFALL_POS.x + 28 || z < WATERFALL_POS.z + 28)) {
+    const alongBack = -(x - WATERFALL_POS.x) * 0.7071 - (z - WATERFALL_POS.z) * 0.7071;
+    const behindWall = smoothstep(11, 26, alongBack);
+    const cliffPlateau = smoothstep(108, 30, cliffDist) * behindWall;
+    if (cliffPlateau > 0.04) {
       base = Math.max(base, rv.surfaceY + cliffPlateau * (WATERFALL_POS.topY - rv.surfaceY));
-      waterfallBlocked = cliffPlateau > 0.35;
+      waterfallBlocked = cliffPlateau > 0.3;
     }
   }
 
