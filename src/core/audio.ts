@@ -755,9 +755,9 @@ export class ProceduralAudio {
           tele.vehiclePos.x - this.waterfallPos.x,
           tele.vehiclePos.z - this.waterfallPos.z,
         );
-        const proximity = Math.pow(clamp(1 - wfDist / 420, 0, 1), 1.45);
+        const proximity = Math.pow(clamp(1 - wfDist / 460, 0, 1), 1.65);
         const rainFlowGain = 1 + clamp(rainIntensity, 0, 1) * 0.45;
-        this.waterfallGain.gain.setTargetAtTime((0.12 + proximity * 0.92) * rainFlowGain, t, 0.25);
+        this.waterfallGain.gain.setTargetAtTime(proximity * 1.02 * rainFlowGain, t, 0.25);
       }
       if (this.riverGain) {
         const rainRiverBoost = 1 + clamp(rainIntensity, 0, 1) * 0.38;

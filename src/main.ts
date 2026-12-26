@@ -1264,6 +1264,7 @@ async function bootstrap(): Promise<void> {
       activeLightsOn,
     );
     latestNightBeamStrength = Math.max(atmoSample.nightFactor, atmoSample.morningFogFactor * 0.85);
+    env.setAtmosphereTint(atmoSample.nightFactor, atmoSample.fogColor);
     cheapBeamBatcher.beginFrame(latestNightBeamStrength);
 
     for (const v of vehicleManager.getAll()) {

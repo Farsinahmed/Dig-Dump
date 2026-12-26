@@ -65,7 +65,10 @@ export interface ForestEnvironment {
     playerZ: number,
     particles?: ParticlePool,
     rainIntensity?: number,
+    nightFactor?: number,
+    fogColor?: Color,
   ) => void;
+  setAtmosphereTint: (nightFactor: number, fogColor: Color) => void;
   setWaterLowQuality: (low: boolean) => void;
   getNearestRiverPoint: (x: number, z: number, out?: Vec3) => Vec3;
   destroy: () => void;
@@ -369,7 +372,12 @@ export function buildForestEnvironment(
   const deepCol = new Color().fromString('#15446B');
   const rapidCol = new Color().fromString('#BFE4EB');
 
-  const writeRibbon = (ribbon: readonly (typeof pts)[number][], baseVertex: number, rOff: number): number => {
+  const writeRibbon = (
+    ribbon: readonly (typeof pts)[number][],
+    baseVertex: number,
+    rOff: number,
+    isUpperRibbon = false,
+  ): number => {
     let distAccum = 0;
     for (let i = 0; i < ribbon.length; i++) {
       const p = ribbon[i];
@@ -378,7 +386,12 @@ export function buildForestEnvironment(
       }
       const rightX = -p.dirZ;
       const rightZ = p.dirX;
-      const hw = p.halfWidth + 2.3;
+      // Taper upper river end cleanly right into notched waterfall lip without overhanging wings
+      const lipTaper =
+        isUpperRibbon && i >= ribbon.length - 4
+          ? 1 - (i - (ribbon.length - 4)) / 3
+          : 1;
+      const hw = p.halfWidth + 0.8 + 1.5 * lipTaper;
       const coords: Array<[number, number]> = [
         [p.x - rightX * hw, p.z - rightZ * hw],
         [p.x, p.z],
@@ -434,8 +447,8 @@ export function buildForestEnvironment(
     return rOff;
   };
 
-  let rIi = writeRibbon(upPts, 0, 0);
-  rIi = writeRibbon(pts, upperRibbonVerts, rIi);
+  let rIi = writeRibbon(upPts, 0, 0, true);
+  rIi = writeRibbon(pts, upperRibbonVerts, rIi, false);
 
   // Add full circular Terminal Lake water disc at (LAKE_CENTER.x, LAKE_CENTER.z)
   const lakeCenterIdx = upperRibbonVerts + lowerRibbonVerts;
@@ -1619,6 +1632,8 @@ export function buildForestEnvironment(
 
   const riverNearOut = new Vec3();
   const fordPt = getClosestRiverPoint(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
+  let curNightFactor = 0;
+  const curFogColor = new Color(0.76, 0.87, 0.91);
 
   return {
     root,
@@ -1628,6 +1643,10 @@ export function buildForestEnvironment(
     bridgeCenter: new Vec3(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z),
     fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
     waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),
+    setAtmosphereTint(nightFactor: number, fogColor: Color) {
+      curNightFactor = nightFactor;
+      curFogColor.copy(fogColor);
+    },
     setWaterLowQuality(low: boolean) {
       lowWaterMode = low;
       waterMat.gloss = low ? 0.35 : 0.92;
@@ -1650,7 +1669,11 @@ export function buildForestEnvironment(
       playerZ: number,
       particles?: ParticlePool,
       rainIntensity = 0,
+      nightFactor?: number,
+      fogColor?: Color,
     ) {
+      if (typeof nightFactor === 'number') curNightFactor = nightFactor;
+      if (fogColor) curFogColor.copy(fogColor);
       const scrollMul = (lowWaterMode ? 0.55 : 1.0) * (1 + rainIntensity * 0.52);
       waterOffset.set(0, -timeSec * 0.24 * scrollMul);
       waterMat.diffuseMapOffset = waterOffset;
@@ -1663,7 +1686,16 @@ export function buildForestEnvironment(
       quarryWallsEntity.enabled = distQuarry < 260;
       bridgeEntity.enabled =
         Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;
-      waterfallSys.update(timeSec, dt, playerX, playerZ, particles, rainIntensity);
+      waterfallSys.update(
+        timeSec,
+        dt,
+        playerX,
+        playerZ,
+        particles,
+        rainIntensity,
+        curNightFactor,
+        curFogColor,
+      );
 
       const tx = clampTile(playerX);
       const tz = clampTile(playerZ);

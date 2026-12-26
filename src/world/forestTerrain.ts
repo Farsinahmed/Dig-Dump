@@ -266,9 +266,10 @@ function initUpperRiverTable(): void {
     // narrowing cleanly & accelerating toward the cliff edge!
     const steepTip = smoothstep(0.55, 1.0, t);
     const surfaceY = lerp(58.2, WATERFALL_LIP.surfaceY, t * 0.72 + steepTip * 0.28);
-    const halfWidth = lerp(12.8, 5.2, smoothstep(0.35, 1.0, t));
-    const bedDepth = lerp(1.65, 0.92, smoothstep(0.65, 1.0, t));
-    const flowSpeed = lerp(1.45, 5.65, steepTip * steepTip);
+    // Tapers smoothly right into the notched waterfall sill width (~4.3m half-width)
+    const halfWidth = lerp(12.2, 4.3, smoothstep(0.32, 1.0, t));
+    const bedDepth = lerp(1.65, 0.85, smoothstep(0.65, 1.0, t));
+    const flowSpeed = lerp(1.45, 5.85, steepTip * steepTip);
     UPPER_RIVER_TABLE.push({
       t,
       x,
@@ -837,11 +838,36 @@ export class ForestTerrain implements TerrainSurface {
     const depthFactor = clamp(depth / 1.15, 0.22, 1.35);
     const widthFactor = clamp(12.5 / Math.max(6.5, rv.halfWidth), 0.22, 1.55);
     const flowScale = depth > 0.02 ? clamp(depthFactor * widthFactor, 0.18, 1.65) : 0;
+
+    let flowX = rv.dirX;
+    let flowZ = rv.dirZ;
+    let flowSpeed = rv.flowSpeed * rainFlowBoost * flowScale;
+
+    // Inside waterfall plunge pool impact zone, push floating objects and vehicles outward from impact center
+    if (!isUpper && depth > 0.02) {
+      const impactX = WATERFALL_POS.x - Math.SQRT1_2 * 2.2;
+      const impactZ = WATERFALL_POS.z - Math.SQRT1_2 * 2.2;
+      const dxImp = worldX - impactX;
+      const dzImp = worldZ - impactZ;
+      const distImp = Math.hypot(dxImp, dzImp);
+      if (distImp < 23) {
+        const impW = (1 - smoothstep(4, 23, distImp)) * (depth > 0.12 ? 1 : 0.4);
+        const outX = distImp > 0.2 ? dxImp / distImp : Math.SQRT1_2;
+        const outZ = distImp > 0.2 ? dzImp / distImp : Math.SQRT1_2;
+        const bx = flowX * (1 - impW * 0.82) + outX * (impW * 0.82);
+        const bz = flowZ * (1 - impW * 0.82) + outZ * (impW * 0.82);
+        const bLen = Math.hypot(bx, bz) || 1;
+        flowX = bx / bLen;
+        flowZ = bz / bLen;
+        flowSpeed = Math.max(flowSpeed, (3.2 + impW * 2.8) * rainFlowBoost);
+      }
+    }
+
     return {
       depth,
-      flowX: rv.dirX,
-      flowZ: rv.dirZ,
-      flowSpeed: rv.flowSpeed * rainFlowBoost * flowScale,
+      flowX,
+      flowZ,
+      flowSpeed,
       surfaceY: effectiveSurfaceY,
       distToRiver: rv.dist,
       tNorm: rv.t,
