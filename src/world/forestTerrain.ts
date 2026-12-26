@@ -17,6 +17,7 @@ import type {
   TerrainSurface,
   WaterSample,
 } from './terrainTypes';
+import { EXCAVATION_CONFIG } from '../vehicles/excavationConfig';
 
 export const FOREST_WORLD_SIZE = 2400;
 export const FOREST_HALF_SIZE = 1200;
@@ -601,9 +602,9 @@ export class ForestTerrain implements TerrainSurface {
   readonly chunkCells = FOREST_CHUNK_CELLS;
   readonly vertsPerChunkSide = FOREST_CHUNK_CELLS + 1;
   readonly chunkCountPerSide = FOREST_CHUNKS_PER_SIDE;
-  readonly angleOfReposeSlope = 0.72;
-  readonly maxDigDepth = 5.0;
-  readonly maxPileHeight = 7.0;
+  readonly angleOfReposeSlope = EXCAVATION_CONFIG.terrain.angleOfReposeSlope;
+  readonly maxDigDepth = EXCAVATION_CONFIG.terrain.maxDigDepthM;
+  readonly maxPileHeight = EXCAVATION_CONFIG.terrain.maxPileHeightM;
 
   private readonly modifiedChunks = new Map<string, SparseChunkData>();
   private readonly chunkPool: PooledChunkMesh[] = [];
@@ -997,7 +998,7 @@ export class ForestTerrain implements TerrainSurface {
         if (avail <= 1e-6) continue;
 
         const t = Math.sqrt(dSq) / radius;
-        const weight = (1 - t * t) * (1 - t * t);
+        const weight = Math.pow(Math.max(0, 1 - t), EXCAVATION_CONFIG.terrain.coneWeightExponent);
         if (weight <= 1e-5) continue;
 
         cands.push({ gx, gz, weight, avail, base: v.base, loose: v.loose });
@@ -1038,7 +1039,14 @@ export class ForestTerrain implements TerrainSurface {
     }
 
     if (removedVol > 0) {
-      this.relaxLocalLoose(minIx - 3, maxIx + 3, minIz - 3, maxIz + 3, protectedFootprints, 3);
+      this.relaxLocalLoose(
+        minIx - 3,
+        maxIx + 3,
+        minIz - 3,
+        maxIz + 3,
+        protectedFootprints,
+        EXCAVATION_CONFIG.terrain.relaxPassesDig,
+      );
       this.flushDirtyPooledMeshes(false);
     }
     return removedVol;
@@ -1155,7 +1163,8 @@ export class ForestTerrain implements TerrainSurface {
         if (headroom <= 1e-6) continue;
 
         const t = Math.sqrt(dSq) / radius;
-        const weight = (1 - t * t) * (1 - t * t);
+        // Conical radial falloff so dumped dirt forms a sharp rising cone heap rather than spreading flat
+        const weight = Math.pow(Math.max(0, 1 - t), EXCAVATION_CONFIG.terrain.coneWeightExponent);
         if (weight <= 1e-5) continue;
 
         cands.push({ gx, gz, weight, headroom, base: v.base, loose: v.loose });
@@ -1193,7 +1202,14 @@ export class ForestTerrain implements TerrainSurface {
     }
 
     if (addedVol > 0) {
-      this.relaxLocalLoose(minIx - 3, maxIx + 3, minIz - 3, maxIz + 3, protectedFootprints, 4);
+      this.relaxLocalLoose(
+        minIx - 3,
+        maxIx + 3,
+        minIz - 3,
+        maxIz + 3,
+        protectedFootprints,
+        EXCAVATION_CONFIG.terrain.relaxPassesDump,
+      );
       this.flushDirtyPooledMeshes(false);
     }
     return addedVol;

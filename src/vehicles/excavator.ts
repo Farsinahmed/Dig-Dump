@@ -39,7 +39,9 @@ import {
   type VehicleLightingState,
 } from './vehicleLighting';
 
-export const EXCAVATOR_BUCKET_CAPACITY_M3 = 2.5;
+import { EXCAVATION_CONFIG } from './excavationConfig';
+
+export const EXCAVATOR_BUCKET_CAPACITY_M3 = EXCAVATION_CONFIG.excavator.bucketCapacityM3;
 export const EXCAVATOR_MIN_REACH = 2.6;
 export const EXCAVATOR_MAX_REACH = 9.8;
 
@@ -47,14 +49,14 @@ const BOOM_LEN = 3.6;
 const STICK_LEN = 3.2;
 const TRACK_DRIVE_SPEED = 6.0;
 const TRACK_TURN_SPEED = 84;
-const DIG_RATE_M3_PER_SEC = 2.6;
-const DUMP_RATE_M3_PER_SEC = 3.2;
+const DIG_RATE_M3_PER_SEC = EXCAVATION_CONFIG.excavator.digRateM3PerSec;
+const DUMP_RATE_M3_PER_SEC = EXCAVATION_CONFIG.excavator.dumpRateM3PerSec;
 
-// Hydraulic joint & slew rate limits
-const CAB_SLEW_DEG_PER_SEC = 95;
-const BOOM_RATE_DEG_PER_SEC = 68;
-const STICK_RATE_DEG_PER_SEC = 86;
-const BUCKET_RATE_DEG_PER_SEC = 145;
+// Hydraulic joint & slew rate limits (~35% faster smooth work cycle)
+const CAB_SLEW_DEG_PER_SEC = EXCAVATION_CONFIG.excavator.cabSlewDegPerSec;
+const BOOM_RATE_DEG_PER_SEC = EXCAVATION_CONFIG.excavator.boomRateDegPerSec;
+const STICK_RATE_DEG_PER_SEC = EXCAVATION_CONFIG.excavator.stickRateDegPerSec;
+const BUCKET_RATE_DEG_PER_SEC = EXCAVATION_CONFIG.excavator.bucketRateDegPerSec;
 
 // Local reference points on the hollow bucket (in bucketPivot space)
 const LOCAL_TEETH_TIP = new Vec3(0, -0.44, 0.63);
@@ -1478,7 +1480,7 @@ export class Excavator implements IVehicle {
       }
     } else if (this.jobState === 'reaching') {
       if (this.cycleMode === 'dig') {
-        if (this.cycleTimer >= 0.26) {
+        if (this.cycleTimer >= EXCAVATION_CONFIG.excavator.reachDurSec) {
           this.jobState = 'digging';
           this.cyclePhase = 'dig';
           this.cycleTimer = 0;
@@ -1502,7 +1504,12 @@ export class Excavator implements IVehicle {
         const bucketY = this.bucketPivot.getPosition().y;
         const aimYaw = (Math.atan2(this.lockedTargetWorld.x - this.pos.x, this.lockedTargetWorld.z - this.pos.z) * 180) / Math.PI;
         const err = Math.abs(normalizeAngleDeg(aimYaw - (this.yawDeg + this.cabLocalYawDeg)));
-        if ((this.cycleTimer >= 0.3 && bucketY >= minSafeY - 0.35 && err < 3.0) || this.cycleTimer >= 1.1) {
+        if (
+          (this.cycleTimer >= EXCAVATION_CONFIG.excavator.reachDurSec &&
+            bucketY >= minSafeY - 0.35 &&
+            err < 3.0) ||
+          this.cycleTimer >= EXCAVATION_CONFIG.excavator.liftMaxDurSec
+        ) {
           this.jobState = 'dumping';
           this.cyclePhase = 'tip';
           this.cycleTimer = 0;
@@ -1510,12 +1517,13 @@ export class Excavator implements IVehicle {
       }
     } else if (this.jobState === 'digging') {
       if (this.cyclePhase === 'dig') {
-        const pull = clamp(this.cycleTimer / 0.48, 0, 1);
+        const digDur = EXCAVATION_CONFIG.excavator.digDurSec;
+        const pull = clamp(this.cycleTimer / digDur, 0, 1);
         const dx = this.lockedTargetWorld.x - this.pos.x;
         const dz = this.lockedTargetWorld.z - this.pos.z;
         const dist = Math.hypot(dx, dz) || 1;
-        const cutX = this.lockedTargetWorld.x - (dx / dist) * (pull * 0.95);
-        const cutZ = this.lockedTargetWorld.z - (dz / dist) * (pull * 0.95);
+        const cutX = this.lockedTargetWorld.x - (dx / dist) * (pull * 1.15);
+        const cutZ = this.lockedTargetWorld.z - (dz / dist) * (pull * 1.15);
         const freeSpace = EXCAVATOR_BUCKET_CAPACITY_M3 - this.bucketM3;
 
         if (this.attachment === 'breaker') {
@@ -1524,7 +1532,13 @@ export class Excavator implements IVehicle {
           this.emitActionParticles(cutX, terrain.sampleHeight(cutX, cutZ) + 0.3, cutZ, dt, false);
         } else if (freeSpace > 0.01 && !this.teethBlockedSolid) {
           const want = Math.min(freeSpace, DIG_RATE_M3_PER_SEC * dt);
-          const dug = terrain.digBrush(cutX, cutZ, 2.2, want, protectedFootprints);
+          const dug = terrain.digBrush(
+            cutX,
+            cutZ,
+            EXCAVATION_CONFIG.excavator.digRadiusM,
+            want,
+            protectedFootprints,
+          );
           if (dug > 0) {
             this.bucketM3 += dug;
             this.scrapeActive = true;
@@ -1538,7 +1552,7 @@ export class Excavator implements IVehicle {
           this.digResistance = 0.9;
         }
 
-        if (this.cycleTimer >= 0.48 || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
+        if (this.cycleTimer >= digDur || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
           this.cyclePhase = 'curl';
           this.cycleTimer = 0;
           if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
@@ -1546,14 +1560,18 @@ export class Excavator implements IVehicle {
           }
         }
       } else if (this.cyclePhase === 'curl') {
-        if (this.cycleTimer >= 0.26) {
+        if (this.cycleTimer >= EXCAVATION_CONFIG.excavator.curlDurSec) {
           this.cyclePhase = 'liftHigh';
           this.cycleTimer = 0;
         }
       } else if (this.cyclePhase === 'liftHigh') {
         const minSafeY = this.computeMinClearY(truckInfo);
         const bucketY = this.bucketPivot.getPosition().y;
-        if ((this.cycleTimer >= 0.28 && bucketY >= minSafeY - 0.35) || this.cycleTimer >= 1.1) {
+        if (
+          (this.cycleTimer >= EXCAVATION_CONFIG.excavator.liftMinDurSec &&
+            bucketY >= minSafeY - 0.35) ||
+          this.cycleTimer >= EXCAVATION_CONFIG.excavator.liftMaxDurSec
+        ) {
           // Hold left click to repeat digging at the exact locked point until bucket is full
           const lockDist = Math.hypot(
             this.lockedTargetWorld.x - this.pos.x,
@@ -1605,7 +1623,9 @@ export class Excavator implements IVehicle {
           this.pourActive = true;
           this.emitActionParticles(bucketMouth.x, bucketMouth.y - 0.1, bucketMouth.z, dt, true);
         }
-        const timeout = this.dropHeldForFinish ? 2.4 : 1.25;
+        const timeout = this.dropHeldForFinish
+          ? EXCAVATION_CONFIG.excavator.dumpHoldTimeoutSec
+          : EXCAVATION_CONFIG.excavator.dumpTimeoutSec;
         if (this.bucketM3 <= 0.01 || this.transferHost.isTruckFull?.() || this.cycleTimer >= timeout) {
           this.cycleStatusMsg = this.transferHost.isTruckFull?.()
             ? 'Truck full'
@@ -1621,7 +1641,7 @@ export class Excavator implements IVehicle {
         const added = terrain.dumpBrush(
           this.lockedTargetWorld.x,
           this.lockedTargetWorld.z,
-          2.3,
+          EXCAVATION_CONFIG.excavator.dumpRadiusM,
           amount,
           protectedFootprints,
         );
@@ -1631,7 +1651,9 @@ export class Excavator implements IVehicle {
           this.transferHost?.onDirtMoved(added);
           this.emitActionParticles(bucketMouth.x, bucketMouth.y - 0.1, bucketMouth.z, dt, true);
         }
-        const timeout = this.dropHeldForFinish ? 2.4 : 1.25;
+        const timeout = this.dropHeldForFinish
+          ? EXCAVATION_CONFIG.excavator.dumpHoldTimeoutSec
+          : EXCAVATION_CONFIG.excavator.dumpTimeoutSec;
         if (this.bucketM3 <= 0.01 || added <= 0 || this.cycleTimer >= timeout) {
           this.jobState = 'returning';
           this.cyclePhase = 'return';
@@ -1639,7 +1661,7 @@ export class Excavator implements IVehicle {
         }
       }
     } else if (this.jobState === 'returning') {
-      if (this.cycleTimer >= 0.32) {
+      if (this.cycleTimer >= EXCAVATION_CONFIG.excavator.returnDurSec) {
         this.jobState = 'idle';
         this.cyclePhase = 'idleAim';
         this.cycleTimer = 0;
@@ -1932,11 +1954,11 @@ export class Excavator implements IVehicle {
       aimWorldX = this.lockedTargetWorld.x;
       aimWorldZ = this.lockedTargetWorld.z;
       if (this.cyclePhase === 'dig') {
-        const pull = clamp(this.cycleTimer / 0.48, 0, 1);
+        const pull = clamp(this.cycleTimer / EXCAVATION_CONFIG.excavator.digDurSec, 0, 1);
         const dx = this.lockedTargetWorld.x - this.pos.x;
         const dz = this.lockedTargetWorld.z - this.pos.z;
         const dist = Math.hypot(dx, dz) || 1;
-        const pullBack = pull * 0.95;
+        const pullBack = pull * 1.15;
         aimWorldX = this.lockedTargetWorld.x - (dx / dist) * pullBack;
         aimWorldZ = this.lockedTargetWorld.z - (dz / dist) * pullBack;
         const cutGround = terrain ? terrain.sampleHeight(aimWorldX, aimWorldZ) : this.lockedTargetWorld.y;

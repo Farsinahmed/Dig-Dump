@@ -44,7 +44,9 @@ import {
   type VehicleLightingState,
 } from './vehicleLighting';
 
-export const HAUL_TRUCK_CAPACITY_M3 = 40;
+import { EXCAVATION_CONFIG } from './excavationConfig';
+
+export const HAUL_TRUCK_CAPACITY_M3 = EXCAVATION_CONFIG.haulTruck.capacityM3;
 const WHEEL_RADIUS = 1.02;
 const FRONT_WHEEL_WIDTH = 0.66;
 const REAR_DUAL_WIDTH = 0.6;
@@ -1015,11 +1017,17 @@ export class MiningHaulTruck implements IVehicle {
     if (this.isDumping) {
       this.bedTiltDeg = moveToward(this.bedTiltDeg, -48, 28 * dt);
       if (this.bedTiltDeg <= -18 && this.loadM3 > 0.01) {
-        const dumpAmount = Math.min(this.loadM3, 6.2 * dt);
+        const dumpAmount = Math.min(this.loadM3, EXCAVATION_CONFIG.haulTruck.dumpRateM3PerSec * dt);
         const tailX = this.pos.x - afwdX * 4.4;
         const tailZ = this.pos.z - afwdZ * 4.4;
         const protectedFootprints = this.collectDumpProtection(otherVehicles);
-        const added = terrain.dumpBrush(tailX, tailZ, 3.2, dumpAmount, protectedFootprints);
+        const added = terrain.dumpBrush(
+          tailX,
+          tailZ,
+          EXCAVATION_CONFIG.haulTruck.dumpRadiusM,
+          dumpAmount,
+          protectedFootprints,
+        );
         if (added > 0) {
           this.activeDumping = true;
           this.loadM3 = Math.max(0, this.loadM3 - added);

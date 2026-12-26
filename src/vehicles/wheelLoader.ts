@@ -44,7 +44,9 @@ import {
   type VehicleLightingState,
 } from './vehicleLighting';
 
-export const LOADER_CAPACITY_M3 = 3.2;
+import { EXCAVATION_CONFIG } from './excavationConfig';
+
+export const LOADER_CAPACITY_M3 = EXCAVATION_CONFIG.loader.bucketCapacityM3;
 const WHEEL_RADIUS = 0.78;
 const WHEEL_WIDTH = 0.56;
 const LOADER_HULL_POINTS: HullClearanceSpec[] = [
@@ -1027,7 +1029,7 @@ export class WheelLoader implements IVehicle {
         if (shouldDump) {
           targetCurl = 62;
           this.hydAudioRate = Math.max(this.hydAudioRate, 0.72);
-          const pourStep = Math.min(this.bucketM3, 2.8 * dt);
+          const pourStep = Math.min(this.bucketM3, EXCAVATION_CONFIG.loader.dumpRateM3PerSec * dt);
           const truckLoaded =
             this.armHeightNorm >= 0.38 && this.transferHost
               ? this.transferHost.tryLoadDumpTruck(blade.x, blade.y, blade.z, pourStep)
@@ -1040,7 +1042,7 @@ export class WheelLoader implements IVehicle {
             const added = terrain.dumpBrush(
               blade.x + bladeDirX * 0.45,
               blade.z + bladeDirZ * 0.45,
-              2.0,
+              EXCAVATION_CONFIG.loader.dumpRadiusM,
               pourStep,
               protectedFootprints,
             );
@@ -1053,11 +1055,14 @@ export class WheelLoader implements IVehicle {
         } else if (this.bucketM3 < LOADER_CAPACITY_M3 - 0.02 && this.armHeightNorm <= 0.35) {
           targetCurl = -28;
           this.hydAudioRate = Math.max(this.hydAudioRate, 0.78);
-          const takeRoom = Math.min(LOADER_CAPACITY_M3 - this.bucketM3, 2.4 * dt);
+          const takeRoom = Math.min(
+            LOADER_CAPACITY_M3 - this.bucketM3,
+            EXCAVATION_CONFIG.loader.scoopRateM3PerSec * dt,
+          );
           const dug = terrain.digBrush(
             blade.x + bladeDirX * 0.35,
             blade.z + bladeDirZ * 0.35,
-            1.85,
+            EXCAVATION_CONFIG.loader.scoopRadiusM,
             takeRoom,
             protectedFootprints,
           );
