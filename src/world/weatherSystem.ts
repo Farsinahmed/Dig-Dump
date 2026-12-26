@@ -22,10 +22,7 @@ const MAX_RAIN_DROPS = 150;
 const MAX_SPLASH_RINGS = 60;
 const MAX_PUDDLES = 16;
 
-const WS_MIN_X = -27.0;
-const WS_MAX_X = -21.0;
-const WS_MIN_Z = -22.4;
-const WS_MAX_Z = -17.4;
+import { isPointInsideWorkshopRoof } from './workshopBay';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -45,7 +42,7 @@ function gradeToTargetIntensity(grade: RainGrade): number {
 }
 
 export function isInsideWorkstationRoof(x: number, z: number): boolean {
-  return x >= WS_MIN_X && x <= WS_MAX_X && z >= WS_MIN_Z && z <= WS_MAX_Z;
+  return isPointInsideWorkshopRoof(x, z);
 }
 
 interface DropParticle {

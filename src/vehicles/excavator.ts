@@ -18,6 +18,7 @@ import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import { createPaintableMesh, type PaintableMeshHandle } from '../core/paintSystem';
 import type { ParticlePool } from '../core/particlePool';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
@@ -365,6 +366,10 @@ export class Excavator implements IVehicle {
   private bucketM3 = 0;
   private isActive = false;
   private attachment: ExcavatorAttachment = 'bucket';
+  private paintColorHex: string | null = null;
+  private readonly paintHandles: PaintableMeshHandle[] = [];
+  private swapAnimTimer = 0;
+  private pendingSwapAttachment: ExcavatorAttachment | null = null;
 
   // Hover marker preview state (moving the mouse updates ONLY this preview, never the excavator)
   private hasHoverTarget = false;
@@ -585,8 +590,10 @@ export class Excavator implements IVehicle {
     ];
     const cabMeshEntity = new Entity('ExcavatorCabBody');
     if (device && vertexMat) {
+      const cabHandle = createPaintableMesh(device, cabParts, [PALETTE.excavatorTeal]);
+      this.paintHandles.push(cabHandle);
       cabMeshEntity.addComponent('render', {
-        meshInstances: [new MeshInstance(mergeGeometries(device, cabParts, true), vertexMat)],
+        meshInstances: [new MeshInstance(cabHandle.mesh, vertexMat)],
         castShadows: true,
         receiveShadows: true,
       });
@@ -710,8 +717,10 @@ export class Excavator implements IVehicle {
     ];
     const boomMeshEntity = new Entity('ExcavatorBoom');
     if (device && vertexMat) {
+      const boomHandle = createPaintableMesh(device, boomParts, [PALETTE.excavatorTeal]);
+      this.paintHandles.push(boomHandle);
       boomMeshEntity.addComponent('render', {
-        meshInstances: [new MeshInstance(mergeGeometries(device, boomParts, true), vertexMat)],
+        meshInstances: [new MeshInstance(boomHandle.mesh, vertexMat)],
         castShadows: true,
         receiveShadows: true,
       });
@@ -753,8 +762,10 @@ export class Excavator implements IVehicle {
     ];
     const stickMeshEntity = new Entity('ExcavatorStick');
     if (device && vertexMat) {
+      const stickHandle = createPaintableMesh(device, stickParts, [PALETTE.excavatorTeal]);
+      this.paintHandles.push(stickHandle);
       stickMeshEntity.addComponent('render', {
-        meshInstances: [new MeshInstance(mergeGeometries(device, stickParts, true), vertexMat)],
+        meshInstances: [new MeshInstance(stickHandle.mesh, vertexMat)],
         castShadows: false,
         receiveShadows: true,
       });
@@ -1034,6 +1045,25 @@ export class Excavator implements IVehicle {
     this.breakerMeshPivot.enabled = att === 'breaker';
     if (att === 'breaker') {
       this.bucketDirtEntity.enabled = false;
+    }
+  }
+
+  /** Plays a smooth 0.85s hydraulic wrist curl + lift swap animation before switching tools. */
+  startAttachmentSwap(att: ExcavatorAttachment): void {
+    if (this.attachment === att && !this.pendingSwapAttachment) return;
+    this.cancelActiveJob(true);
+    this.pendingSwapAttachment = att;
+    this.swapAnimTimer = 0.85;
+  }
+
+  getPaintColor(): string | null {
+    return this.paintColorHex;
+  }
+
+  setPaintColor(hex: string | null): void {
+    this.paintColorHex = hex;
+    for (const h of this.paintHandles) {
+      h.setPaintColor(hex);
     }
   }
 
@@ -2074,7 +2104,23 @@ export class Excavator implements IVehicle {
     let desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 10;
     let shouldTurnCabToLocked = false;
 
-    if (this.jobState === 'idle') {
+    if (this.swapAnimTimer > 0) {
+      const prevTimer = this.swapAnimTimer;
+      this.swapAnimTimer = Math.max(0, this.swapAnimTimer - dt);
+      if (this.pendingSwapAttachment && prevTimer > 0.42 && this.swapAnimTimer <= 0.42) {
+        this.setAttachment(this.pendingSwapAttachment);
+        this.pendingSwapAttachment = null;
+      } else if (this.pendingSwapAttachment && this.swapAnimTimer <= 0) {
+        this.setAttachment(this.pendingSwapAttachment);
+        this.pendingSwapAttachment = null;
+      }
+      const swingLift = Math.sin((this.swapAnimTimer / 0.85) * Math.PI);
+      aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
+      aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
+      aimWorldY = this.pos.y + 1.95 + swingLift * 1.45;
+      desiredBucketCurl = -35 + swingLift * 110;
+      this.hydAudioRate = Math.max(this.hydAudioRate, 0.78);
+    } else if (this.jobState === 'idle') {
       // Hovering never turns or moves the arm; keep steady carry posture facing cabLocalYawDeg
       aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
       aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
@@ -2389,6 +2435,7 @@ export class Excavator implements IVehicle {
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
         attachment: this.attachment,
+        ...(this.paintColorHex ? { paintColor: this.paintColorHex } : {}),
       },
     };
   }
@@ -2403,6 +2450,7 @@ export class Excavator implements IVehicle {
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     const att = data.extra?.attachment === 'breaker' ? 'breaker' : 'bucket';
     this.setAttachment(att);
+    this.setPaintColor(typeof data.extra?.paintColor === 'string' ? data.extra.paintColor : null);
     this.cyclePhase = 'idleAim';
     this.updateVisuals();
   }

@@ -13,6 +13,7 @@ import type { PhotoFilterId, PhotoSettings } from '../core/photoMode';
 import type { RainGrade } from '../world/weatherSystem';
 import type { LightMode } from '../vehicles/vehicleLighting';
 import type { VehicleId } from '../vehicles/types';
+import { WORKSHOP_PAINTS } from '../world/workshopBay';
 import { BUILD_VERSION } from '../version';
 import { renderWorldMapCanvas, type MapVehicleMarker } from './mapRenderer';
 
@@ -36,6 +37,10 @@ export interface HudCallbacks {
   onTogglePhotoMode: () => void;
   onPhotoSettingsChange: (partial: Partial<PhotoSettings>) => void;
   onPhotoCapturePng: () => void;
+  onWorkshopSelectAttachment?: (att: 'bucket' | 'breaker') => void;
+  onWorkshopPreviewPaint?: (hex: string | null) => void;
+  onWorkshopApplyPaint?: () => void;
+  onWorkshopCancelPaint?: () => void;
 }
 
 export type MinimapMarker = MapVehicleMarker;
@@ -77,6 +82,11 @@ export interface HudViewState {
   rainLensOpacity?: number;
   camLookYawDeg: number;
   markers: readonly MinimapMarker[];
+  inWorkshopBay?: boolean;
+  workshopVehicleLabel?: string;
+  workshopAttachment?: 'bucket' | 'breaker';
+  workshopPaintHex?: string | null;
+  workshopPaintDirty?: boolean;
 }
 
 /**
@@ -149,6 +159,15 @@ export class HudController {
   private readonly fullMapCanvas: HTMLCanvasElement;
   private readonly fullMapCtx: CanvasRenderingContext2D | null;
   private readonly fullMapZoomLabel: HTMLElement;
+  private readonly workshopPanelEl: HTMLElement;
+  private readonly workshopTitleEl: HTMLElement;
+  private readonly workshopAttachRowEl: HTMLElement;
+  private readonly workshopBtnBucket: HTMLButtonElement;
+  private readonly workshopBtnBreaker: HTMLButtonElement;
+  private readonly workshopPaintRowEl: HTMLElement;
+  private readonly workshopApplyBtn: HTMLButtonElement;
+  private readonly workshopCancelBtn: HTMLButtonElement;
+  private readonly workshopSwatchBtns: Array<{ btn: HTMLButtonElement; hex: string | null }> = [];
   private fullMapOpen = false;
   private settingsOpen = false;
   private listeningAction: KeyActionId | null = null;
@@ -315,6 +334,33 @@ export class HudController {
           </select>
         </label>
         <div class="photo-hint">WASD move &bull; E/Q or Space/Shift up/down &bull; Drag orbit &bull; Scroll FOV &bull; P/Esc exit</div>
+      </div>
+
+      <div class="workshop-panel" id="workshop-bay-panel" role="region" aria-label="Workshop Service Bay">
+        <div class="workshop-head">
+          <strong id="workshop-bay-title">Workshop Service Bay</strong>
+          <span class="workshop-sub">Parked Inside</span>
+        </div>
+        <div id="workshop-attach-section" style="display:none">
+          <div class="workshop-sub" style="margin-bottom:4px">Excavator Tool Attachment</div>
+          <div class="workshop-btn-row">
+            <button type="button" class="hud-btn" id="ws-btn-bucket">Digging Bucket</button>
+            <button type="button" class="hud-btn" id="ws-btn-breaker">Rock Breaker</button>
+          </div>
+        </div>
+        <div id="workshop-paint-section">
+          <div class="workshop-sub" style="margin-bottom:5px">Vehicle Paint (Live Preview)</div>
+          <div class="workshop-swatches" id="workshop-paint-swatches">
+            ${WORKSHOP_PAINTS.map(
+              (sw, idx) =>
+                `<button type="button" class="workshop-swatch" data-ws-paint-idx="${idx}" title="${sw.label}" style="background:${sw.previewHex}" aria-label="${sw.label}"></button>`,
+            ).join('')}
+          </div>
+          <div class="workshop-btn-row" style="margin-top:8px">
+            <button type="button" class="hud-btn active" id="ws-btn-paint-apply">Apply</button>
+            <button type="button" class="hud-btn" id="ws-btn-paint-cancel">Cancel</button>
+          </div>
+        </div>
       </div>
 
       <dialog id="hud-confirm-dialog" aria-labelledby="confirm-title">
@@ -590,6 +636,37 @@ export class HudController {
     this.photoDofElInput = document.getElementById('photo-dof') as HTMLInputElement;
     this.photoDofRowEl = document.getElementById('photo-dof-row')!;
     this.photoFilterEl = document.getElementById('photo-filter') as HTMLSelectElement;
+
+    this.workshopPanelEl = document.getElementById('workshop-bay-panel')!;
+    this.workshopTitleEl = document.getElementById('workshop-bay-title')!;
+    this.workshopAttachRowEl = document.getElementById('workshop-attach-section')!;
+    this.workshopBtnBucket = document.getElementById('ws-btn-bucket') as HTMLButtonElement;
+    this.workshopBtnBreaker = document.getElementById('ws-btn-breaker') as HTMLButtonElement;
+    this.workshopPaintRowEl = document.getElementById('workshop-paint-section')!;
+    this.workshopApplyBtn = document.getElementById('ws-btn-paint-apply') as HTMLButtonElement;
+    this.workshopCancelBtn = document.getElementById('ws-btn-paint-cancel') as HTMLButtonElement;
+
+    this.workshopBtnBucket.addEventListener('click', () => {
+      callbacks.onWorkshopSelectAttachment?.('bucket');
+    });
+    this.workshopBtnBreaker.addEventListener('click', () => {
+      callbacks.onWorkshopSelectAttachment?.('breaker');
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-ws-paint-idx]').forEach((btn) => {
+      const idx = Number(btn.dataset.wsPaintIdx);
+      const swatch = WORKSHOP_PAINTS[idx];
+      if (!swatch) return;
+      this.workshopSwatchBtns.push({ btn, hex: swatch.hex });
+      btn.addEventListener('click', () => {
+        callbacks.onWorkshopPreviewPaint?.(swatch.hex);
+      });
+    });
+    this.workshopApplyBtn.addEventListener('click', () => {
+      callbacks.onWorkshopApplyPaint?.();
+    });
+    this.workshopCancelBtn.addEventListener('click', () => {
+      callbacks.onWorkshopCancelPaint?.();
+    });
 
     document.getElementById('btn-photo')?.addEventListener('click', () => {
       this.setSettingsOpen(false);
@@ -911,6 +988,27 @@ export class HudController {
     this.tbtnAction.textContent = state.actionBtnLabel;
     this.tbtnDrop.style.display = state.showDropBtn ? 'inline-flex' : 'none';
     this.tbtnDrop.textContent = state.dropBtnLabel ?? 'Drop';
+
+    const showWs = Boolean(state.inWorkshopBay);
+    this.workshopPanelEl.classList.toggle('open', showWs);
+    if (showWs) {
+      this.workshopTitleEl.textContent = `Workshop: ${state.workshopVehicleLabel ?? 'Vehicle'}`;
+      const isExc = state.activeId === 'excavator';
+      this.workshopAttachRowEl.style.display = isExc ? 'block' : 'none';
+      if (isExc) {
+        const att = state.workshopAttachment ?? 'bucket';
+        this.workshopBtnBucket.classList.toggle('active', att === 'bucket');
+        this.workshopBtnBreaker.classList.toggle('active', att === 'breaker');
+      }
+      this.workshopPaintRowEl.style.display = 'block';
+      const curHex = state.workshopPaintHex ?? null;
+      for (const sw of this.workshopSwatchBtns) {
+        sw.btn.classList.toggle('selected', sw.hex === curHex);
+      }
+      const dirtyPaint = Boolean(state.workshopPaintDirty);
+      this.workshopApplyBtn.disabled = !dirtyPaint;
+      this.workshopCancelBtn.disabled = !dirtyPaint;
+    }
 
     this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers);
     if (this.fullMapOpen) {

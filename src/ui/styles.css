@@ -748,3 +748,71 @@ dialog p {
   font-size: 0.7rem;
   opacity: 0.82;
 }
+
+.workshop-panel {
+  position: fixed;
+  inset-block-start: 68px;
+  inset-inline-end: 14px;
+  z-index: 22;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: min(92vw, 316px);
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(20, 26, 32, 0.88);
+  border: 2px solid rgba(25, 200, 200, 0.62);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  pointer-events: auto;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.workshop-panel.open {
+  display: flex;
+}
+
+.workshop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: #8df5f5;
+}
+
+.workshop-sub {
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.workshop-swatches {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 5px;
+}
+
+.workshop-swatch {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.42);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.08s ease, border-color 0.08s ease;
+}
+
+.workshop-swatch.selected {
+  border: 3px solid #ffffff;
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px #19c8c8;
+}
+
+.workshop-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

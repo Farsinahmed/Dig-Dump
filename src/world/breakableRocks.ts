@@ -103,7 +103,7 @@ export const DEFAULT_BREAKABLE_QUARRY_BOULDERS: readonly BreakableRockPlacement[
   { id: 'qb-8', x: 20.8, z: -21.2, sx: 1.52, sy: 1.25, sz: 1.4, yaw: 68, kind: 'wideOutcrop', crack: 0.84, volumeM3: 4.9 },
   { id: 'qb-9', x: 18.2, z: -23.6, sx: 1.18, sy: 1.32, sz: 1.12, yaw: 160, kind: 'blockyBoulder', crack: 0.95, volumeM3: 4.2 },
   { id: 'qb-10', x: -17.0, z: -28.4, sx: 1.45, sy: 1.2, sz: 1.3, yaw: 245, kind: 'weatheredBoulder', crack: 0.88, volumeM3: 4.5 },
-  { id: 'qb-11', x: -29.2, z: -23.5, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95, volumeM3: 4.6 },
+  { id: 'qb-11', x: -32.2, z: -20.2, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95, volumeM3: 4.6 },
   { id: 'qb-12', x: -28.5, z: 11.2, sx: 1.32, sy: 1.18, sz: 1.22, yaw: 132, kind: 'blockyBoulder', crack: 0.92, volumeM3: 4.4 },
   { id: 'qb-13', x: 4.5, z: -27.6, sx: 1.45, sy: 1.1, sz: 1.28, yaw: 302, kind: 'flatSlab', crack: 0.88, volumeM3: 4.5 },
   // Conveniently reachable mineralized ore boulders near the excavator dig zone

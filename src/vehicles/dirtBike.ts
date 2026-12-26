@@ -95,8 +95,9 @@ export class DirtBike implements IVehicle {
   private configIndex = 0;
   private config: BikeConfig = BIKE_CONFIGS[0];
 
-  private readonly pos = new Vec3(-18, 0, -13.2);
+  private readonly pos = new Vec3(-15.5, 0, -13.2);
   private yawDeg = 90;
+  private paintColorHex: string | null = null;
   private speed = 0;
   private lastThrottle = 0;
   private lastSteer = 0;
@@ -376,7 +377,17 @@ export class DirtBike implements IVehicle {
     const idx = BIKE_CONFIGS.findIndex((b) => b.id === id);
     this.configIndex = idx >= 0 ? idx : 0;
     this.config = getBikeConfigById(BIKE_CONFIGS[this.configIndex].id);
-    this.frameMat.diffuse = hexColor(this.config.colorHex);
+    this.frameMat.diffuse = hexColor(this.paintColorHex ?? this.config.colorHex);
+    this.frameMat.update();
+  }
+
+  getPaintColor(): string | null {
+    return this.paintColorHex;
+  }
+
+  setPaintColor(hex: string | null): void {
+    this.paintColorHex = hex;
+    this.frameMat.diffuse = hexColor(hex ?? this.config.colorHex);
     this.frameMat.update();
   }
 
@@ -1128,6 +1139,7 @@ export class DirtBike implements IVehicle {
         variant: this.config.id,
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
+        ...(this.paintColorHex ? { paintColor: this.paintColorHex } : {}),
       },
     };
   }
@@ -1141,6 +1153,7 @@ export class DirtBike implements IVehicle {
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
     const lm = data.extra?.lightMode;
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
+    this.setPaintColor(typeof data.extra?.paintColor === 'string' ? data.extra.paintColor : null);
     this.stalledInWater = false;
     this.speed = 0;
     this.verticalVel = 0;

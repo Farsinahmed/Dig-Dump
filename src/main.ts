@@ -45,10 +45,12 @@ import {
   AtmosphereController,
   DEFAULT_TIME_OF_DAY,
   GAME_DAY_REAL_SECONDS,
+  formatTimeOfDay,
 } from './world/atmosphere';
 import { WeatherSystem, isInsideWorkstationRoof } from './world/weatherSystem';
 import { TrailBatcher } from './world/trailBatcher';
 import { VehicleManager } from './vehicles/vehicleManager';
+import { isVehicleInWorkshopBay } from './world/workshopBay';
 import { WorkerPlayer } from './vehicles/player';
 import { Excavator } from './vehicles/excavator';
 import { MiningHaulTruck } from './vehicles/miningHaulTruck';
@@ -352,6 +354,9 @@ async function bootstrap(): Promise<void> {
   vehicleManager.register(dirtBike, false);
   vehicleManager.register(player, true);
 
+  const committedVehiclePaints = new Map<VehicleId, string | null>();
+  let workshopPreviewColor: string | null | undefined = undefined;
+
   // Restore saved state from IndexedDB if present and valid
   const saved = await saveManager.load().catch(() => null);
   if (saved) {
@@ -365,7 +370,9 @@ async function bootstrap(): Promise<void> {
       for (const v of vehicleManager.getAll()) {
         const vData = saved.vehicles[v.id];
         if (vData) v.restore(vData);
+        committedVehiclePaints.set(v.id, v.getPaintColor?.() ?? null);
       }
+      env.setWorkshopRackAttachment(excavator.getAttachment());
       vehicleManager.switchImmediate(saved.activeVehicle);
       vehicleManager.updateVisuals(0, terrain);
       const startPos = vehicleManager.getActive().getTransform().position;
@@ -534,7 +541,7 @@ async function bootstrap(): Promise<void> {
               : a.id === 'jeep'
                 ? [8, -14]
                 : a.id === 'dirtBike'
-                  ? [-18, -13.2]
+                  ? [-15.5, -13.2]
                   : [-10, -14];
       const pos = a.getTransform().position;
       pos.set(home[0], terrain.sampleHeight(home[0], home[1]), home[1]);
@@ -598,6 +605,12 @@ async function bootstrap(): Promise<void> {
       terrain.reset();
       env.breakableRocks.reset();
       excavator.setAttachment('bucket');
+      for (const v of vehicleManager.getAll()) {
+        v.setPaintColor?.(null);
+        committedVehiclePaints.set(v.id, null);
+      }
+      workshopPreviewColor = undefined;
+      env.setWorkshopRackAttachment('bucket');
       trails.clear();
       collision.resetProps(terrain);
       player.resetUpright(terrain);
@@ -642,6 +655,36 @@ async function bootstrap(): Promise<void> {
       };
       // Capture immediately after PlayCanvas finishes the frame render pass
       app.once('postrender', runCapture);
+    },
+    onWorkshopSelectAttachment: (att) => {
+      excavator.startAttachmentSwap(att);
+      env.setWorkshopRackAttachment(att);
+      saveManager.markDirty();
+      hud.showToast(att === 'breaker' ? 'Swapped to Hydraulic Breaker' : 'Swapped to Digging Bucket');
+    },
+    onWorkshopPreviewPaint: (hex) => {
+      const active = vehicleManager.getActive();
+      if (active.id === 'player') return;
+      workshopPreviewColor = hex;
+      active.setPaintColor?.(hex);
+    },
+    onWorkshopApplyPaint: () => {
+      const active = vehicleManager.getActive();
+      if (active.id === 'player') return;
+      const chosen = workshopPreviewColor !== undefined ? workshopPreviewColor : (active.getPaintColor?.() ?? null);
+      committedVehiclePaints.set(active.id, chosen);
+      active.setPaintColor?.(chosen);
+      workshopPreviewColor = undefined;
+      saveManager.markDirty();
+      hud.showToast(`Applied paint to ${active.label}`);
+    },
+    onWorkshopCancelPaint: () => {
+      const active = vehicleManager.getActive();
+      if (active.id === 'player') return;
+      const prev = committedVehiclePaints.get(active.id) ?? null;
+      active.setPaintColor?.(prev);
+      workshopPreviewColor = undefined;
+      hud.showToast('Cancelled paint preview');
     },
   });
 
@@ -1504,6 +1547,16 @@ async function bootstrap(): Promise<void> {
       const showHornBtn = vehicleManager.isVehicleSeated() && active.id === 'haulTruck';
       const showBikeBtn = active.id === 'dirtBike' && dirtBike.isNearBikeStand();
       const brakeSupported = active.isParkingBrakeOn !== undefined;
+      const inWorkshopBay =
+        !photoMode.isActive() &&
+        vehicleManager.isVehicleSeated() &&
+        active.id !== 'player' &&
+        activeTf.speedKmh <= 4.5 &&
+        isVehicleInWorkshopBay(active.id, activeTf.position.x, activeTf.position.z);
+      if (!inWorkshopBay && workshopPreviewColor !== undefined) {
+        active.setPaintColor?.(committedVehiclePaints.get(active.id) ?? null);
+        workshopPreviewColor = undefined;
+      }
       const markers = vehicleManager.getAll().map((v) => {
         const t = v.getTransform();
         return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
@@ -1556,6 +1609,16 @@ async function bootstrap(): Promise<void> {
           !insideWorkstation && vehicleManager.isVehicleSeated() ? weatherNow.intensity * 0.72 : 0,
         camLookYawDeg: cameraCtrl.getYawDeg() + 180,
         markers,
+        inWorkshopBay,
+        workshopVehicleLabel: active.label,
+        workshopAttachment: excavator.getAttachment(),
+        workshopPaintHex:
+          workshopPreviewColor !== undefined
+            ? workshopPreviewColor
+            : (committedVehiclePaints.get(active.id) ?? active.getPaintColor?.() ?? null),
+        workshopPaintDirty:
+          workshopPreviewColor !== undefined &&
+          workshopPreviewColor !== (committedVehiclePaints.get(active.id) ?? null),
       });
       fpsAccum = 0;
       fpsFrames = 0;
@@ -1628,6 +1691,63 @@ async function bootstrap(): Promise<void> {
           particles.step(dtChunk, terrain);
           cameraComp.clearColor = aSample.skyHorizon;
         }
+        if (!opts.hideHud) {
+          telemetryTimer = 1.0;
+          const act = vehicleManager.getActive();
+          const actTf = act.getTransform();
+          const inWs =
+            vehicleManager.isVehicleSeated() &&
+            act.id !== 'player' &&
+            isVehicleInWorkshopBay(act.id, actTf.position.x, actTf.position.z);
+          const hudSt = act.getHudState();
+          hud.update({
+            fps: 60,
+            totalDc: app.stats.drawCalls.total,
+            forwardDc: app.stats.drawCalls.forward,
+            shadowDc: app.stats.drawCalls.shadow,
+            drawCallBudget: DRAW_CALL_BUDGET,
+            movedM3: dirtMovedM3,
+            activeId: hudSt.id,
+            speedKmh: 0,
+            loadPercent: hudSt.loadPercent,
+            loadLabel: hudSt.loadLabel,
+            hint: hudSt.hint,
+            showActionBtn: false,
+            actionBtnLabel: 'Dig',
+            showBrakeBtn: act.isParkingBrakeOn !== undefined,
+            showHornBtn: false,
+            showLightsBtn: false,
+            parkingBrakeOn: act.isParkingBrakeOn?.() ?? false,
+            showLoaderArmBtns: false,
+            showBikeTypeBtn: false,
+            underwater: false,
+            bikeName: dirtBike.getConfig().name,
+            quality,
+            muted,
+            showStats,
+            touchEnabled: activeTouchEnabled,
+            keyBindings,
+            volumes: audio.getVolumes(),
+            clockText: formatTimeOfDay(timeOfDay),
+            phaseIcon: 'Day',
+            weatherText: 'Clear',
+            camLookYawDeg: cameraCtrl.getYawDeg() + 180,
+            markers: vehicleManager.getAll().map((v) => {
+              const t = v.getTransform();
+              return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
+            }),
+            inWorkshopBay: inWs,
+            workshopVehicleLabel: act.label,
+            workshopAttachment: excavator.getAttachment(),
+            workshopPaintHex:
+              workshopPreviewColor !== undefined
+                ? workshopPreviewColor
+                : (committedVehiclePaints.get(act.id) ?? act.getPaintColor?.() ?? null),
+            workshopPaintDirty:
+              workshopPreviewColor !== undefined &&
+              workshopPreviewColor !== (committedVehiclePaints.get(act.id) ?? null),
+          });
+        }
         cameraEntity.setPosition(px, py, pz);
         if (opts.lookAt) {
           cameraEntity.lookAt(opts.lookAt[0], opts.lookAt[1], opts.lookAt[2]);
@@ -1649,7 +1769,19 @@ async function bootstrap(): Promise<void> {
       },
       setExcavatorAttachment(att: 'bucket' | 'breaker') {
         excavator.setAttachment(att);
+        env.setWorkshopRackAttachment(att);
         excavator.updateVisuals();
+      },
+      moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0) {
+        for (const v of vehicleManager.getAll()) {
+          if (v.id === id) {
+            vehicleManager.switchImmediate(id);
+            const tf = v.getTransform();
+            tf.position.set(x, terrain.sampleHeight(x, z), z);
+            v.restore({ x, y: tf.position.y, z, yaw: yawDeg, extra: { ...(v.serialize().extra ?? {}) } });
+            break;
+          }
+        }
       },
       getStats() {
         const dc = app.stats.drawCalls;

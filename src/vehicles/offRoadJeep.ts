@@ -11,6 +11,7 @@ import {
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import { createPaintableMesh, type PaintableMeshHandle } from '../core/paintSystem';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
@@ -119,6 +120,8 @@ export class OffRoadJeep implements IVehicle {
   private lightMode: LightMode = 'off';
   private waterDepth = 0;
   private dustTimer = 0;
+  private paintColorHex: string | null = null;
+  private paintHandle: PaintableMeshHandle | null = null;
   private readonly lampRig: VehicleLampRig;
 
   private readonly camTarget = new Vec3();
@@ -353,9 +356,10 @@ export class OffRoadJeep implements IVehicle {
         gloss: 0.85,
         keyTag: 'jeep-glass',
       });
+      this.paintHandle = createPaintableMesh(device, parts, [JEEP_GREEN]);
       this.chassisPivot.addComponent('render', {
         meshInstances: [
-          new MeshInstance(mergeGeometries(device, parts, true), metalMat),
+          new MeshInstance(this.paintHandle.mesh, metalMat),
           new MeshInstance(
             mergeGeometries(
               device,
@@ -879,6 +883,15 @@ export class OffRoadJeep implements IVehicle {
     };
   }
 
+  getPaintColor(): string | null {
+    return this.paintColorHex;
+  }
+
+  setPaintColor(hex: string | null): void {
+    this.paintColorHex = hex;
+    this.paintHandle?.setPaintColor(hex);
+  }
+
   serialize(): VehicleSaveData {
     return {
       x: this.pos.x,
@@ -888,6 +901,7 @@ export class OffRoadJeep implements IVehicle {
       extra: {
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
+        ...(this.paintColorHex ? { paintColor: this.paintColorHex } : {}),
       },
     };
   }
@@ -898,6 +912,7 @@ export class OffRoadJeep implements IVehicle {
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
     const lm = data.extra?.lightMode;
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
+    this.setPaintColor(typeof data.extra?.paintColor === 'string' ? data.extra.paintColor : null);
     this.speed = 0;
     this.updateVisuals();
   }

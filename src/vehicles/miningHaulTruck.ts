@@ -13,6 +13,7 @@ import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import { createPaintableMesh, type PaintableMeshHandle } from '../core/paintSystem';
 import { ParticlePool } from '../core/particlePool';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
@@ -138,6 +139,8 @@ export class MiningHaulTruck implements IVehicle {
   private activeDumping = false;
   private isBraking = false;
   private lightMode: LightMode = 'off';
+  private paintColorHex: string | null = null;
+  private readonly paintHandles: PaintableMeshHandle[] = [];
   private dumpParticleTimer = 0;
   private dustTimer = 0;
   private readonly lampRig: VehicleLampRig | null = null;
@@ -379,9 +382,11 @@ export class MiningHaulTruck implements IVehicle {
         keyTag: 'haul-glass',
       });
       const chassisMeshEntity = new Entity('HaulTruckChassisMesh');
+      const chassisHandle = createPaintableMesh(device, chassisParts, [HAUL_YELLOW, HAUL_YELLOW_DEEP]);
+      this.paintHandles.push(chassisHandle);
       chassisMeshEntity.addComponent('render', {
         meshInstances: [
-          new MeshInstance(mergeGeometries(device, chassisParts, true), metalMat),
+          new MeshInstance(chassisHandle.mesh, metalMat),
           new MeshInstance(
             mergeGeometries(
               device,
@@ -548,8 +553,10 @@ export class MiningHaulTruck implements IVehicle {
         keyTag: textures ? 'veh-atlas-metal' : 'notex',
       });
       const bedEntity = new Entity('HaulTruckBedMesh');
+      const bedHandle = createPaintableMesh(device, bedParts, [HAUL_YELLOW, HAUL_YELLOW_DEEP]);
+      this.paintHandles.push(bedHandle);
       bedEntity.addComponent('render', {
-        meshInstances: [new MeshInstance(mergeGeometries(device, bedParts, true), metalMat)],
+        meshInstances: [new MeshInstance(bedHandle.mesh, metalMat)],
         castShadows: true,
         receiveShadows: true,
       });
@@ -1222,6 +1229,17 @@ export class MiningHaulTruck implements IVehicle {
     };
   }
 
+  getPaintColor(): string | null {
+    return this.paintColorHex;
+  }
+
+  setPaintColor(hex: string | null): void {
+    this.paintColorHex = hex;
+    for (const h of this.paintHandles) {
+      h.setPaintColor(hex);
+    }
+  }
+
   serialize(): VehicleSaveData {
     return {
       x: this.pos.x,
@@ -1232,6 +1250,7 @@ export class MiningHaulTruck implements IVehicle {
         loadM3: this.loadM3,
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
+        ...(this.paintColorHex ? { paintColor: this.paintColorHex } : {}),
       },
     };
   }
@@ -1245,6 +1264,7 @@ export class MiningHaulTruck implements IVehicle {
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
     const lm = data.extra?.lightMode;
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
+    this.setPaintColor(typeof data.extra?.paintColor === 'string' ? data.extra.paintColor : null);
     this.speed = 0;
     this.updateVisuals();
   }

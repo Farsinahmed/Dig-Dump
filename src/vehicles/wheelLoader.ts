@@ -12,6 +12,7 @@ import {
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import { createPaintableMesh, type PaintableMeshHandle } from '../core/paintSystem';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
@@ -114,6 +115,8 @@ export class WheelLoader implements IVehicle {
   private isBraking = false;
   private lightMode: LightMode = 'off';
   private waterDepth = 0;
+  private paintColorHex: string | null = null;
+  private readonly paintHandles: PaintableMeshHandle[] = [];
   private readonly frontLampRig: VehicleLampRig;
   private readonly rearLampRig: VehicleLampRig;
 
@@ -317,9 +320,11 @@ export class WheelLoader implements IVehicle {
         gloss: 0.3,
         keyTag: textures ? 'veh-atlas-metal' : 'notex',
       });
+      const rearHandle = createPaintableMesh(device, rearParts, [LOADER_YELLOW]);
+      this.paintHandles.push(rearHandle);
       this.rearPivot.addComponent('render', {
         meshInstances: [
-          new MeshInstance(mergeGeometries(device, rearParts, true), metalMat),
+          new MeshInstance(rearHandle.mesh, metalMat),
           new MeshInstance(
             mergeGeometries(
               device,
@@ -384,8 +389,10 @@ export class WheelLoader implements IVehicle {
         gloss: 0.3,
         keyTag: textures ? 'veh-atlas-metal' : 'notex',
       });
+      const frontHandle = createPaintableMesh(device, frontParts, [LOADER_YELLOW]);
+      this.paintHandles.push(frontHandle);
       this.frontFramePivot.addComponent('render', {
-        meshInstances: [new MeshInstance(mergeGeometries(device, frontParts, true), metalMat)],
+        meshInstances: [new MeshInstance(frontHandle.mesh, metalMat)],
         castShadows: false,
         receiveShadows: true,
       });
@@ -1294,6 +1301,17 @@ export class WheelLoader implements IVehicle {
     };
   }
 
+  getPaintColor(): string | null {
+    return this.paintColorHex;
+  }
+
+  setPaintColor(hex: string | null): void {
+    this.paintColorHex = hex;
+    for (const h of this.paintHandles) {
+      h.setPaintColor(hex);
+    }
+  }
+
   serialize(): VehicleSaveData {
     return {
       x: this.pos.x,
@@ -1305,6 +1323,7 @@ export class WheelLoader implements IVehicle {
         armHeightNorm: this.armHeightNorm,
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
+        ...(this.paintColorHex ? { paintColor: this.paintColorHex } : {}),
       },
     };
   }
@@ -1319,6 +1338,7 @@ export class WheelLoader implements IVehicle {
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
     const lm = data.extra?.lightMode;
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
+    this.setPaintColor(typeof data.extra?.paintColor === 'string' ? data.extra.paintColor : null);
     this.speed = 0;
     this.updateVisuals();
   }

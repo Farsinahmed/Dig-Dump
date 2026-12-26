@@ -337,12 +337,12 @@ export class AtmosphereController {
     this.wsLampEntity = new Entity('WorkstationOverheadLamp');
     this.wsLampEntity.addComponent('light', {
       type: 'point',
-      color: hexColor('#FFE39B'),
+      color: hexColor('#FFE8AC'),
       intensity: 0,
-      range: 16,
+      range: 26,
       castShadows: false,
     });
-    this.wsLampEntity.setPosition(-24, 2.75, -19.2);
+    this.wsLampEntity.setPosition(-23.0, 5.2, -20.5);
     this.root.addChild(this.wsLampEntity);
 
     // Soft radial-faded mist sheets drifting low over river valley & flat ground (1 draw call, 0 shadows)
@@ -519,8 +519,8 @@ export class AtmosphereController {
     }
 
     if (this.wsLampEntity.light) {
-      const distWs = Math.hypot(playerX + 24, playerZ + 19.2);
-      const wsActive = distWs < 65 && sample.nightFactor > 0.02;
+      const distWs = Math.hypot(playerX + 23.0, playerZ + 20.5);
+      const wsActive = distWs < 75 && sample.nightFactor > 0.02;
       this.wsLampEntity.light.enabled = wsActive;
       if (wsActive) {
         this.wsLampEntity.light.intensity = 0.4 + sample.nightFactor * 2.6;

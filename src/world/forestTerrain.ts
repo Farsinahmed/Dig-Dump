@@ -492,7 +492,7 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   }
 
   // Construction yard quarry floor leveling + subtle uneven fractured stone undulations
-  const isWorkstationPad = Math.hypot(x + 24, z + 20) < 6.4;
+  const isWorkstationPad = x >= -31.5 && x <= -14.5 && z >= -28.0 && z <= -5.5;
   const isVehicleBayApron = x >= -20 && x <= 12 && z >= -26 && z <= 4;
   const quarryMicro =
     clearingFactor > 0.2 && !isWorkstationPad && !isVehicleBayApron
@@ -503,7 +503,7 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   base = base * (1 - clearingFactor) + (0.25 + quarryMicro) * clearingFactor;
 
   const isEastBridgeRoad = x > 14 && Math.abs(z) < 10.5;
-  const nearWorkstation = Math.hypot(x + 24, z + 20) < 6.2;
+  const nearWorkstation = x >= -31.0 && x <= -14.5 && z >= -28.0 && z <= -6.0;
   const onQuarryArc = (x < 16 || Math.abs(z) > 13) && !isEastBridgeRoad && !nearWorkstation;
   if (onQuarryArc && baseDist > 24 && baseDist < 48) {
     // Irregular broken quarry bench ledges (varied heights with natural rock shelves)
@@ -514,6 +514,14 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
       const bench2 = smoothstep(32.5, 36.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
       base = Math.max(base, 0.25 + (bench1 * 1.9 + bench2 * 2.15) * shelfWave);
     }
+  }
+
+  // Guarantee completely flat quarry slab floor under the enlarged Vehicle Workshop & Outdoor Haul Paint Bay
+  const wsPadBlend =
+    (1 - smoothstep(7.2, 11.4, Math.abs(x + 23.0))) *
+    (1 - smoothstep(10.8, 14.5, Math.abs(z + 16.5)));
+  if (wsPadBlend > 0.001) {
+    base = lerp(base, 0.25, wsPadBlend);
   }
 
   // Timber bridge East & West approach ramps at z = 0 (flush abutment into bridge deck ends, gentle side taper)

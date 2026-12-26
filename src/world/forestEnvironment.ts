@@ -31,6 +31,7 @@ import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryB
 import type { ParticlePool } from '../core/particlePool';
 import { CollisionWorld, type StaticObstacle } from './collisionWorld';
 import { BreakableRockSystem } from './breakableRocks';
+import { OUTDOOR_HAUL_PAINT_BAY, WORKSHOP_BOUNDS } from './workshopBay';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
@@ -60,6 +61,7 @@ export interface ForestEnvironment {
   fordCenter: Vec3;
   waterfallPos: Vec3;
   breakableRocks: BreakableRockSystem;
+  setWorkshopRackAttachment: (activeAttachment: 'bucket' | 'breaker') => void;
   update: (
     timeSec: number,
     dt: number,
@@ -635,11 +637,11 @@ export function buildForestEnvironment(
     [17, -18, 1.15, 'rubbleCluster', 65],
     [22.5, -17, 1.25, 'flatSlab', 155],
     [-13, -27.5, 1.1, 'rubbleCluster', 250],
-    [-28.5, -15, 0.95, 'sharpChunk', 310],
+    [-31.2, -14.5, 0.95, 'sharpChunk', 310],
     [-21, 9, 0.95, 'rubbleCluster', 75],
     [-24.5, -2.5, 1.35, 'flatSlab', 105],
     [-26.2, 6.2, 1.2, 'flatSlab', 240],
-    [-22.5, -10.0, 0.9, 'rubbleCluster', 35],
+    [-13.5, -18.5, 0.9, 'rubbleCluster', 35],
     [-16.5, 22.8, 1.15, 'flatSlab', 62],
     [-5.0, 23.5, 1.2, 'rubbleCluster', 148],
     [4.2, 22.0, 1.3, 'flatSlab', 185],
@@ -647,7 +649,7 @@ export function buildForestEnvironment(
     [24.5, -10.2, 1.25, 'flatSlab', 330],
     [12.0, -25.8, 1.1, 'rubbleCluster', 92],
     [-4.5, -26.2, 1.15, 'flatSlab', 12],
-    [-29.0, -20.5, 1.0, 'rubbleCluster', 202],
+    [-31.8, -24.5, 1.0, 'rubbleCluster', 202],
   ];
   for (let i = 0; i < quarryRubbleSpots.length; i++) {
     const [rx, rz, rs, rKind, rYaw] = quarryRubbleSpots[i];
@@ -714,9 +716,9 @@ export function buildForestEnvironment(
     const rad = 18.5 + hash2d(i, 23, 2) * 19.5;
     const wx = Math.cos(ang) * rad;
     const wz = Math.sin(ang) * rad;
-    // Keep vehicle parking bays, workstation doorway, east bridge road, SE ramp, and dig stockpiles clear
+    // Keep vehicle parking bays, enlarged workshop, haul paint bay, east bridge road, SE ramp, and dig stockpiles clear
     if (wx >= -21 && wx <= 13 && wz >= -27 && wz <= 5) continue;
-    if (Math.hypot(wx + 24, wz + 19.5) < 7.2) continue;
+    if (wx >= -30.5 && wx <= -15.5 && wz >= -28.0 && wz <= -5.5) continue;
     if (wx > 10 && Math.abs(wz) < 10.2) continue;
     if (wx > 3 && wz > 9.5 && wz < 27) continue;
     if (Math.hypot(wx + 14, wz - 14) < 9.2 || Math.hypot(wx - 14, wz - 18) < 8.8 || Math.hypot(wx - 12, wz + 24) < 8.2) continue;
@@ -776,114 +778,189 @@ export function buildForestEnvironment(
   });
   root.addChild(quarryRubbleEntity);
 
-  // 6c. Enterable Quarry Workstation Shed at (-24, -20) with Workbench, Tools, Fuel Drums & Lights
-  const wsX = -24;
-  const wsZ = -20;
-  const wsFloorY = 0.34;
+  // 6c. Enlarged Drive-In Vehicle Service Workshop at (-23, -21) + Outdoor Haul Paint Apron Bay
+  const wsX = WORKSHOP_BOUNDS.centerX;
+  const wsZ = WORKSHOP_BOUNDS.centerZ;
+  const wsHW = WORKSHOP_BOUNDS.halfWidth;
+  const wsHD = WORKSHOP_BOUNDS.halfDepth;
+  const wsFloorY = WORKSHOP_BOUNDS.floorY;
+  const wallH = WORKSHOP_BOUNDS.roofHeight;
+  const doorHW = WORKSHOP_BOUNDS.doorHalfWidth;
+  const pierW = (wsHW - doorHW) * 0.5;
+  const pierCX = doorHW + pierW;
+  const doorH = WORKSHOP_BOUNDS.doorHeight;
+
+  const apronCX = (OUTDOOR_HAUL_PAINT_BAY.minX + OUTDOOR_HAUL_PAINT_BAY.maxX) * 0.5;
+  const apronCZ = (OUTDOOR_HAUL_PAINT_BAY.minZ + OUTDOOR_HAUL_PAINT_BAY.maxZ) * 0.5;
+  const apronHW = (OUTDOOR_HAUL_PAINT_BAY.maxX - OUTDOOR_HAUL_PAINT_BAY.minX) * 0.5;
+  const apronHD = (OUTDOOR_HAUL_PAINT_BAY.maxZ - OUTDOOR_HAUL_PAINT_BAY.minZ) * 0.5;
+
   const wsParts: GeometryPart[] = [
-    // Concrete pad
+    // Reinforced concrete interior slab + striped outdoor Haul Truck Paint Bay apron
     {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(2.8, 0.14, 2.3) }),
+      geometry: new BoxGeometry({ halfExtents: new Vec3(wsHW + 0.25, 0.14, wsHD + 0.25) }),
       transform: trsMatrix(wsX, 0.25, wsZ),
-      colorHex: '#94989E',
-    },
-    // Back wall (-Z)
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(2.75, 1.4, 0.14) }),
-      transform: trsMatrix(wsX, wsFloorY + 1.4, wsZ - 2.16),
-      colorHex: '#D8CFC2',
-    },
-    // Left wall (-X) & Right wall (+X)
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 1.4, 2.2) }),
-      transform: trsMatrix(wsX - 2.66, wsFloorY + 1.4, wsZ),
-      colorHex: '#D8CFC2',
+      colorHex: '#92989F',
     },
     {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 1.4, 2.2) }),
-      transform: trsMatrix(wsX + 2.66, wsFloorY + 1.4, wsZ),
-      colorHex: '#D8CFC2',
+      geometry: new BoxGeometry({ halfExtents: new Vec3(apronHW, 0.08, apronHD) }),
+      transform: trsMatrix(apronCX, 0.22, apronCZ),
+      colorHex: '#7A8087',
     },
-    // Front door piers (wide 2.4m walk-in doorway centered at wsX)
+    // Yellow safety border stripes on Outdoor Paint Bay & Interior Service Bay
     {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 1.4, 0.14) }),
-      transform: trsMatrix(wsX - 1.98, wsFloorY + 1.4, wsZ + 2.16),
-      colorHex: '#19C8C8',
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 1.4, 0.14) }),
-      transform: trsMatrix(wsX + 1.98, wsFloorY + 1.4, wsZ + 2.16),
-      colorHex: '#19C8C8',
-    },
-    // Door header beam + sloped corrugated metal roof & front awning
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(1.25, 0.28, 0.15) }),
-      transform: trsMatrix(wsX, wsFloorY + 2.55, wsZ + 2.16),
-      colorHex: '#E8323C',
-    },
-    {
-      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(3.15, 0.1, 2.85), radius: 0.04 }),
-      transform: trsMatrix(wsX, wsFloorY + 2.95, wsZ + 0.15, 6, 0, 0),
-      colorHex: '#3D4852',
-    },
-    // Interior Workbench along back wall
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(1.35, 0.08, 0.42) }),
-      transform: trsMatrix(wsX + 0.3, wsFloorY + 0.88, wsZ - 1.6),
-      colorHex: '#8C5B35',
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.1, 0.42, 0.36) }),
-      transform: trsMatrix(wsX - 0.85, wsFloorY + 0.44, wsZ - 1.6),
-      colorHex: '#383E46',
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.1, 0.42, 0.36) }),
-      transform: trsMatrix(wsX + 1.45, wsFloorY + 0.44, wsZ - 1.6),
-      colorHex: '#383E46',
-    },
-    // Red Toolbox + Bench Vice + Wall Tools Rack (shovel, pickaxe, wrench silhouettes)
-    {
-      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.32, 0.16, 0.18), radius: 0.03 }),
-      transform: trsMatrix(wsX - 0.25, wsFloorY + 1.1, wsZ - 1.62),
-      colorHex: PALETTE.truckRed,
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.12, 0.12) }),
-      transform: trsMatrix(wsX + 0.95, wsFloorY + 1.06, wsZ - 1.42),
-      colorHex: '#4E5763',
-    },
-    // Pegboard & hung tools on back/right wall
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(1.15, 0.42, 0.04) }),
-      transform: trsMatrix(wsX + 0.3, wsFloorY + 1.55, wsZ - 1.98),
-      colorHex: '#4B525B',
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.05, 0.48, 0.05) }),
-      transform: trsMatrix(wsX + 2.38, wsFloorY + 0.9, wsZ - 0.4, 0, 0, 8),
-      colorHex: '#8A5A32',
-    },
-    {
-      geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.22, 0.04) }),
-      transform: trsMatrix(wsX + 2.36, wsFloorY + 0.34, wsZ - 0.4),
-      colorHex: '#A7B1BC',
-    },
-    // Fuel Drums inside back-left & beside entrance
-    {
-      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
-      transform: trsMatrix(wsX - 1.85, wsFloorY + 0.48, wsZ - 1.45),
-      colorHex: PALETTE.truckRed,
-    },
-    {
-      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
-      transform: trsMatrix(wsX - 1.85, wsFloorY + 0.48, wsZ - 0.55),
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, apronHD - 0.3) }),
+      transform: trsMatrix(OUTDOOR_HAUL_PAINT_BAY.minX + 0.24, 0.225, apronCZ),
       colorHex: '#F2A91A',
     },
     {
-      geometry: new CylinderGeometry({ radius: 0.34, height: 0.96, capSegments: 12 }),
-      transform: trsMatrix(wsX + 3.2, wsFloorY + 0.48, wsZ + 1.3),
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, apronHD - 0.3) }),
+      transform: trsMatrix(OUTDOOR_HAUL_PAINT_BAY.maxX - 0.24, 0.225, apronCZ),
+      colorHex: '#F2A91A',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(apronHW - 0.4, 0.09, 0.18) }),
+      transform: trsMatrix(apronCX, 0.225, OUTDOOR_HAUL_PAINT_BAY.maxZ - 0.24),
+      colorHex: '#F2A91A',
+    },
+    // Tall Back wall (-Z) & Side Walls (-X / +X) with steel trim
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(wsHW, wallH * 0.5, 0.18) }),
+      transform: trsMatrix(wsX, wsFloorY + wallH * 0.5, wsZ - wsHD),
+      colorHex: '#D8CFC2',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, wallH * 0.5, wsHD) }),
+      transform: trsMatrix(wsX - wsHW, wsFloorY + wallH * 0.5, wsZ),
+      colorHex: '#D8CFC2',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, wallH * 0.5, wsHD) }),
+      transform: trsMatrix(wsX + wsHW, wsFloorY + wallH * 0.5, wsZ),
+      colorHex: '#D8CFC2',
+    },
+    // Front teal steel door piers (leaving huge 7.4m wide x 5.2m high clear drive-in bay!)
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(pierW, wallH * 0.5, 0.22) }),
+      transform: trsMatrix(wsX - pierCX, wsFloorY + wallH * 0.5, wsZ + wsHD),
+      colorHex: '#19C8C8',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(pierW, wallH * 0.5, 0.22) }),
+      transform: trsMatrix(wsX + pierCX, wsFloorY + wallH * 0.5, wsZ + wsHD),
+      colorHex: '#19C8C8',
+    },
+    // Red steel header lintel above 5.2m high bay door + Heavy Roof + Front Awning
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(doorHW + 0.15, (wallH - doorH) * 0.5 + 0.12, 0.24) }),
+      transform: trsMatrix(wsX, wsFloorY + doorH + (wallH - doorH) * 0.5, wsZ + wsHD),
+      colorHex: '#E8323C',
+    },
+    {
+      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(wsHW + 0.7, 0.14, wsHD + 0.9), radius: 0.05 }),
+      transform: trsMatrix(wsX, wsFloorY + wallH + 0.15, wsZ + 0.35, 3.5, 0, 0),
+      colorHex: '#37424C',
+    },
+    // Interior corner & mid structural I-beam pillars
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, wallH * 0.5, 0.18) }),
+      transform: trsMatrix(wsX - wsHW + 0.22, wsFloorY + wallH * 0.5, wsZ),
+      colorHex: '#2C333B',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, wallH * 0.5, 0.18) }),
+      transform: trsMatrix(wsX + wsHW - 0.22, wsFloorY + wallH * 0.5, wsZ),
+      colorHex: '#2C333B',
+    },
+    // Workbench + Red Toolbox + Bench Vice along Back-Left wall
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(1.85, 0.09, 0.5) }),
+      transform: trsMatrix(wsX - 3.35, wsFloorY + 0.94, wsZ - wsHD + 0.68),
+      colorHex: '#8C5B35',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.46, 0.44) }),
+      transform: trsMatrix(wsX - 4.95, wsFloorY + 0.46, wsZ - wsHD + 0.68),
+      colorHex: '#383E46',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.46, 0.44) }),
+      transform: trsMatrix(wsX - 1.75, wsFloorY + 0.46, wsZ - wsHD + 0.68),
+      colorHex: '#383E46',
+    },
+    {
+      geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.42, 0.2, 0.22), radius: 0.03 }),
+      transform: trsMatrix(wsX - 3.9, wsFloorY + 1.2, wsZ - wsHD + 0.68),
       colorHex: PALETTE.truckRed,
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.14, 0.14) }),
+      transform: trsMatrix(wsX - 2.35, wsFloorY + 1.15, wsZ - wsHD + 0.85),
+      colorHex: '#4E5763',
+    },
+    // Tool Wall Pegboard + Shovel, Wrench & Crowbar Silhouettes on Back-Left Wall
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(1.65, 0.68, 0.05) }),
+      transform: trsMatrix(wsX - 3.35, wsFloorY + 1.92, wsZ - wsHD + 0.22),
+      colorHex: '#474E57',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.06, 0.56, 0.05) }),
+      transform: trsMatrix(wsX - 4.15, wsFloorY + 1.92, wsZ - wsHD + 0.28, 0, 0, 12),
+      colorHex: '#B6C0CA',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.05, 0.64, 0.05) }),
+      transform: trsMatrix(wsX - 2.95, wsFloorY + 1.92, wsZ - wsHD + 0.28, 0, 0, -6),
+      colorHex: '#F2A91A',
+    },
+    // Heavy Steel Attachment Rack A-Frame along Back-Right Wall (holds Bucket & Breaker slots)
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(2.15, 0.12, 0.55) }),
+      transform: trsMatrix(wsX + 3.1, wsFloorY + 0.28, wsZ - wsHD + 0.85),
+      colorHex: '#F2A91A',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 1.35, 0.12) }),
+      transform: trsMatrix(wsX + 1.15, wsFloorY + 1.35, wsZ - wsHD + 0.85),
+      colorHex: '#F2A91A',
+    },
+    {
+      geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 1.35, 0.12) }),
+      transform: trsMatrix(wsX + 5.05, wsFloorY + 1.35, wsZ - wsHD + 0.85),
+      colorHex: '#F2A91A',
+    },
+    // Paint Area along Left Interior Wall: Twin Compressor Tanks + Spray Cans + Paint Cart
+    {
+      geometry: new CylinderGeometry({ radius: 0.36, height: 1.45, capSegments: 12 }),
+      transform: trsMatrix(wsX - wsHW + 0.65, wsFloorY + 0.72, wsZ - 1.5),
+      colorHex: '#2B6CE6',
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.34, height: 1.12, capSegments: 12 }),
+      transform: trsMatrix(wsX - wsHW + 0.65, wsFloorY + 0.56, wsZ - 0.55),
+      colorHex: '#E8323C',
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.32, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX - wsHW + 0.65, wsFloorY + 0.48, wsZ + 0.45),
+      colorHex: '#F2A91A',
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.28, height: 0.88, capSegments: 12 }),
+      transform: trsMatrix(wsX - wsHW + 0.65, wsFloorY + 0.44, wsZ + 1.35),
+      colorHex: '#19C8C8',
+    },
+    // Safety barrier bollards guarding right interior rack/side & front corners
+    {
+      geometry: new CylinderGeometry({ radius: 0.32, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX + wsHW - 0.65, wsFloorY + 0.48, wsZ + 1.6),
+      colorHex: PALETTE.truckRed,
+    },
+    {
+      geometry: new CylinderGeometry({ radius: 0.32, height: 0.96, capSegments: 12 }),
+      transform: trsMatrix(wsX + wsHW - 0.65, wsFloorY + 0.48, wsZ + 2.6),
+      colorHex: '#F2A91A',
     },
   ];
   const wsMat = materials.getToonMaterial({
@@ -895,15 +972,20 @@ export function buildForestEnvironment(
   const wsLightsMesh = mergeGeometries(
     device,
     [
-      // Ceiling work light tube + exterior porch lamp above door
+      // Twin interior overhead LED shop light bars + bright exterior bay doorway floodlamp
       {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.95, 0.06, 0.14) }),
-        transform: trsMatrix(wsX, wsFloorY + 2.66, wsZ - 0.2),
+        geometry: new BoxGeometry({ halfExtents: new Vec3(2.2, 0.08, 0.18) }),
+        transform: trsMatrix(wsX - 1.8, wsFloorY + wallH - 0.14, wsZ - 0.5),
         colorHex: '#FFF6CA',
       },
       {
-        geometry: new SphereGeometry({ radius: 0.14, latitudeBands: 6, longitudeBands: 8 }),
-        transform: trsMatrix(wsX, wsFloorY + 2.48, wsZ + 2.42),
+        geometry: new BoxGeometry({ halfExtents: new Vec3(2.2, 0.08, 0.18) }),
+        transform: trsMatrix(wsX + 1.8, wsFloorY + wallH - 0.14, wsZ - 0.5),
+        colorHex: '#FFF6CA',
+      },
+      {
+        geometry: new SphereGeometry({ radius: 0.2, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(wsX, wsFloorY + doorH + 0.28, wsZ + wsHD + 0.32),
         colorHex: '#FFE27A',
       },
     ],
@@ -913,88 +995,157 @@ export function buildForestEnvironment(
   workstationEntity.addComponent('render', {
     meshInstances: [
       new MeshInstance(mergeGeometries(device, wsParts, true), wsMat),
-      new MeshInstance(wsLightsMesh, materials.getGlowingLightMaterial('#FFF4B8', 1.5)),
+      new MeshInstance(wsLightsMesh, materials.getGlowingLightMaterial('#FFF4B8', 1.55)),
     ],
     castShadows: true,
     receiveShadows: true,
   });
   root.addChild(workstationEntity);
 
-  // Wall & furniture colliders (leaving the 2.4m front doorway & center floor completely walkable!)
+  // Separate toggleable Spare Bucket & Spare Hydraulic Breaker mounted on the Attachment Rack!
+  const wsRackBucketEntity = new Entity('WorkshopRackSpareBucket');
+  const rackBucketMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.55, 0.38, 0.44), radius: 0.06 }),
+        transform: trsMatrix(wsX + 2.15, wsFloorY + 0.78, wsZ - wsHD + 0.85),
+        colorHex: '#3A4149',
+      },
+      {
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.54, 0.08, 0.12) }),
+        transform: trsMatrix(wsX + 2.15, wsFloorY + 0.46, wsZ - wsHD + 1.24),
+        colorHex: '#D8DFE6',
+      },
+    ],
+    true,
+  );
+  wsRackBucketEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(rackBucketMesh, wsMat)],
+    castShadows: false,
+    receiveShadows: true,
+  });
+  // Starts in 'bucket' mode -> Bucket is equipped on excavator, so Rack Bucket is spare slot hidden while Breaker sits on rack
+  wsRackBucketEntity.enabled = false;
+  workstationEntity.addChild(wsRackBucketEntity);
+
+  const wsRackBreakerEntity = new Entity('WorkshopRackSpareBreaker');
+  const rackBreakerMesh = mergeGeometries(
+    device,
+    [
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.24, 0.56, 0.24), radius: 0.04 }),
+        transform: trsMatrix(wsX + 4.1, wsFloorY + 1.18, wsZ - wsHD + 0.85),
+        colorHex: PALETTE.excavatorTeal,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.07, height: 0.65, capSegments: 8 }),
+        transform: trsMatrix(wsX + 4.1, wsFloorY + 0.48, wsZ - wsHD + 0.85),
+        colorHex: '#DDE4EC',
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.1, height: 0.34, capSegments: 8 }),
+        transform: trsMatrix(wsX + 4.32, wsFloorY + 1.24, wsZ - wsHD + 0.85),
+        colorHex: '#E8323C',
+      },
+    ],
+    true,
+  );
+  wsRackBreakerEntity.addComponent('render', {
+    meshInstances: [new MeshInstance(rackBreakerMesh, wsMat)],
+    castShadows: false,
+    receiveShadows: true,
+  });
+  workstationEntity.addChild(wsRackBreakerEntity);
+
+  // Enlarged Workshop Wall & Bench/Rack Colliders (wide 7.4m x 5.2m front entrance + 10m interior drive bay clear!)
   collision.addStaticObstacle({
     id: 'ws-wall-back',
     kind: 'obb',
     x: wsX,
-    z: wsZ - 2.16,
-    halfWidth: 2.8,
+    z: wsZ - wsHD,
+    halfWidth: wsHW + 0.15,
     halfLength: 0.35,
     yawRad: 0,
     minY: 0,
-    maxY: 3.6,
+    maxY: 6.4,
   });
   collision.addStaticObstacle({
     id: 'ws-wall-left',
     kind: 'obb',
-    x: wsX - 2.66,
+    x: wsX - wsHW,
     z: wsZ,
     halfWidth: 0.32,
-    halfLength: 2.25,
+    halfLength: wsHD + 0.1,
     yawRad: 0,
     minY: 0,
-    maxY: 3.6,
+    maxY: 6.4,
   });
   collision.addStaticObstacle({
     id: 'ws-wall-right',
     kind: 'obb',
-    x: wsX + 2.66,
+    x: wsX + wsHW,
     z: wsZ,
     halfWidth: 0.32,
-    halfLength: 2.25,
+    halfLength: wsHD + 0.1,
     yawRad: 0,
     minY: 0,
-    maxY: 3.6,
+    maxY: 6.4,
   });
   collision.addStaticObstacle({
     id: 'ws-pier-fl',
     kind: 'obb',
-    x: wsX - 1.98,
-    z: wsZ + 2.16,
-    halfWidth: 0.8,
-    halfLength: 0.3,
+    x: wsX - pierCX,
+    z: wsZ + wsHD,
+    halfWidth: pierW + 0.08,
+    halfLength: 0.32,
     yawRad: 0,
     minY: 0,
-    maxY: 3.6,
+    maxY: 6.4,
   });
   collision.addStaticObstacle({
     id: 'ws-pier-fr',
     kind: 'obb',
-    x: wsX + 1.98,
-    z: wsZ + 2.16,
-    halfWidth: 0.8,
-    halfLength: 0.3,
+    x: wsX + pierCX,
+    z: wsZ + wsHD,
+    halfWidth: pierW + 0.08,
+    halfLength: 0.32,
     yawRad: 0,
     minY: 0,
-    maxY: 3.6,
+    maxY: 6.4,
   });
   collision.addStaticObstacle({
     id: 'ws-workbench',
     kind: 'obb',
-    x: wsX + 0.3,
-    z: wsZ - 1.6,
-    halfWidth: 1.38,
-    halfLength: 0.45,
+    x: wsX - 3.35,
+    z: wsZ - wsHD + 0.68,
+    halfWidth: 1.9,
+    halfLength: 0.55,
     yawRad: 0,
     minY: 0,
-    maxY: 1.6,
+    maxY: 1.8,
   });
   collision.addStaticObstacle({
-    id: 'ws-drum-out',
-    kind: 'circle',
-    x: wsX + 3.2,
-    z: wsZ + 1.3,
-    radius: 0.42,
+    id: 'ws-rack',
+    kind: 'obb',
+    x: wsX + 3.1,
+    z: wsZ - wsHD + 0.85,
+    halfWidth: 2.15,
+    halfLength: 0.6,
+    yawRad: 0,
     minY: 0,
-    maxY: 1.5,
+    maxY: 2.8,
+  });
+  collision.addStaticObstacle({
+    id: 'ws-paint-station',
+    kind: 'obb',
+    x: wsX - wsHW + 0.68,
+    z: wsZ + 0.1,
+    halfWidth: 0.45,
+    halfLength: 1.95,
+    yawRad: 0,
+    minY: 0,
+    maxY: 2.0,
   });
 
   // 7. Varied Instanced Forest Vegetation, Reeds, Rocks & Fallen Logs (streamed per 48m chunk)
@@ -1537,6 +1688,10 @@ export function buildForestEnvironment(
     fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
     waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),
     breakableRocks,
+    setWorkshopRackAttachment(activeAttachment: 'bucket' | 'breaker') {
+      wsRackBucketEntity.enabled = activeAttachment === 'breaker';
+      wsRackBreakerEntity.enabled = activeAttachment === 'bucket';
+    },
     setAtmosphereTint(nightFactor: number, fogColor: Color) {
       curNightFactor = nightFactor;
       curFogColor.copy(fogColor);

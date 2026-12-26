@@ -166,6 +166,9 @@ export interface IVehicle {
   toggleParkingBrake?(): boolean;
   /** World-space wheel / track contact points for debug visualization & ground tests. */
   getGroundContacts?(): readonly GroundContactDebugPoint[];
+  /** Per-vehicle custom paint override (`null` = factory paint). */
+  getPaintColor?(): string | null;
+  setPaintColor?(hex: string | null): void;
   /** Per-vehicle headlight mode ('off' | 'dim' | 'bright'). */
   getLightMode?(): LightMode;
   setLightMode?(mode: LightMode): void;
