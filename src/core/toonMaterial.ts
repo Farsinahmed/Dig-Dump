@@ -53,6 +53,7 @@ float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
  */
 export class ToonMaterialFactory {
   private readonly cache = new Map<string, StandardMaterial>();
+  private lastLampBrightnessMult = -1;
 
   getToonMaterial(options: ToonMaterialOptions = {}): StandardMaterial {
     const colorHex = options.color ?? '#FFFFFF';
@@ -180,8 +181,12 @@ export class ToonMaterialFactory {
     });
   }
 
-  /** Adjusts emissive intensity on all cached glowing lamps (headlights, workstation bulbs, tail lights). */
+  /** Adjusts emissive intensity on all cached glowing lamps ONLY when multiplier shifts noticeably. */
   setLampBrightnessMultiplier(mult: number): void {
+    if (Math.abs(mult - this.lastLampBrightnessMult) < 0.04) {
+      return;
+    }
+    this.lastLampBrightnessMult = mult;
     for (const [k, mat] of this.cache.entries()) {
       if (k.includes('glow-')) {
         mat.emissiveIntensity = 1.15 * mult;

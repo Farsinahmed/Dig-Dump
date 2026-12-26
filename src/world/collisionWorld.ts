@@ -114,15 +114,31 @@ function overlapsY(
   return true;
 }
 
+interface GridObstacleEntry {
+  obs: StaticObstacle;
+  stamp: number;
+}
+
+const OBSTACLE_GRID_CELL = 16;
+
+function obstacleExtentXZ(obs: StaticObstacle): number {
+  return obs.kind === 'circle' ? obs.radius : Math.hypot(obs.halfWidth, obs.halfLength);
+}
+
 /**
- * Custom zero-WASM collision world using height-bounded circles, OBBs, and swept
- * substeps to prevent high-speed tunneling against walls, obstacles, vehicles,
- * animated excavator arm segments, tilting truck beds, and knock-over props.
+ * Custom zero-WASM collision world using spatial-hashed height-bounded circles,
+ * OBBs, and swept substeps to prevent high-speed tunneling against walls, obstacles,
+ * vehicles, animated excavator arm segments, tilting truck beds, and knock-over props.
  */
 export class CollisionWorld {
   readonly basinLimit: number;
   private readonly staticObstacles: StaticObstacle[] = [];
   private streamedObstacles: readonly StaticObstacle[] = [];
+  private readonly staticGrid = new Map<number, GridObstacleEntry[]>();
+  private readonly streamedGrid = new Map<number, GridObstacleEntry[]>();
+  private readonly globalEntries: GridObstacleEntry[] = [];
+  private readonly candScratch: StaticObstacle[] = [];
+  private queryStamp = 0;
   private readonly knockProps: KnockOverProp[] = [];
   private readonly cones: KnockOverProp[] = [];
   private readonly barrels: KnockOverProp[] = [];
@@ -167,10 +183,94 @@ export class CollisionWorld {
 
   addStaticObstacle(obstacle: StaticObstacle): void {
     this.staticObstacles.push(obstacle);
+    this.insertIntoGrid(this.staticGrid, obstacle, true);
   }
 
   setStreamedObstacles(obstacles: readonly StaticObstacle[]): void {
     this.streamedObstacles = obstacles;
+    for (const bucket of this.streamedGrid.values()) {
+      bucket.length = 0;
+    }
+    for (let i = 0; i < obstacles.length; i++) {
+      this.insertIntoGrid(this.streamedGrid, obstacles[i], false);
+    }
+  }
+
+  private gridKey(cx: number, cz: number): number {
+    return ((cx + 512) << 12) | ((cz + 512) & 0xfff);
+  }
+
+  private insertIntoGrid(
+    grid: Map<number, GridObstacleEntry[]>,
+    obs: StaticObstacle,
+    allowGlobal: boolean,
+  ): void {
+    const ext = obstacleExtentXZ(obs) + 0.35;
+    const entry: GridObstacleEntry = { obs, stamp: 0 };
+    if (allowGlobal && ext > OBSTACLE_GRID_CELL * 1.4) {
+      this.globalEntries.push(entry);
+      return;
+    }
+    const minCx = Math.floor((obs.x - ext) / OBSTACLE_GRID_CELL);
+    const maxCx = Math.floor((obs.x + ext) / OBSTACLE_GRID_CELL);
+    const minCz = Math.floor((obs.z - ext) / OBSTACLE_GRID_CELL);
+    const maxCz = Math.floor((obs.z + ext) / OBSTACLE_GRID_CELL);
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = this.gridKey(cx, cz);
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(entry);
+      }
+    }
+  }
+
+  private queryNearbyObstacles(x: number, z: number, pad: number): StaticObstacle[] {
+    const out = this.candScratch;
+    out.length = 0;
+    const stamp = ++this.queryStamp;
+
+    const minCx = Math.floor((x - pad) / OBSTACLE_GRID_CELL);
+    const maxCx = Math.floor((x + pad) / OBSTACLE_GRID_CELL);
+    const minCz = Math.floor((z - pad) / OBSTACLE_GRID_CELL);
+    const maxCz = Math.floor((z + pad) / OBSTACLE_GRID_CELL);
+
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = this.gridKey(cx, cz);
+        const sBucket = this.staticGrid.get(key);
+        if (sBucket) {
+          for (let i = 0; i < sBucket.length; i++) {
+            const e = sBucket[i];
+            if (e.stamp !== stamp) {
+              e.stamp = stamp;
+              out.push(e.obs);
+            }
+          }
+        }
+        const dBucket = this.streamedGrid.get(key);
+        if (dBucket) {
+          for (let i = 0; i < dBucket.length; i++) {
+            const e = dBucket[i];
+            if (e.stamp !== stamp) {
+              e.stamp = stamp;
+              out.push(e.obs);
+            }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < this.globalEntries.length; i++) {
+      const e = this.globalEntries[i];
+      if (e.stamp !== stamp) {
+        e.stamp = stamp;
+        out.push(e.obs);
+      }
+    }
+    return out;
   }
 
   getDebugStaticObstacles(): readonly StaticObstacle[] {
@@ -382,13 +482,12 @@ export class CollisionWorld {
     if (x < -maxCoord || x > maxCoord || z < -maxCoord || z > maxCoord) {
       return false;
     }
-    for (const list of [this.staticObstacles, this.streamedObstacles]) {
-      for (let i = 0; i < list.length; i++) {
-        const obs = list[i];
-        if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
-        if (this.pushOutFromFootprint(x, z, radius, obs).hit) {
-          return false;
-        }
+    const nearby = this.queryNearbyObstacles(x, z, radius + 1.0);
+    for (let i = 0; i < nearby.length; i++) {
+      const obs = nearby[i];
+      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+      if (this.pushOutFromFootprint(x, z, radius, obs).hit) {
+        return false;
       }
     }
     for (let i = 0; i < dynamicColliders.length; i++) {
@@ -536,65 +635,64 @@ export class CollisionWorld {
     let hitKind: 'terrain' | 'bridge' | 'rock' =
       Math.abs(x - 76) <= 16.4 && Math.abs(z) <= 5.05 ? 'bridge' : 'terrain';
 
-    for (const list of [this.staticObstacles, this.streamedObstacles]) {
-      for (let i = 0; i < list.length; i++) {
-        const obs = list[i];
-        if (obs.rockSurface) {
-          const boundR =
-            obs.kind === 'circle'
-              ? obs.radius + 0.2
-              : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
-          if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
-          const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
-          if (ry <= bestY) continue;
-          if (obs.climbable || ry - curRefY <= maxStepM + 0.3) {
-            bestY = ry;
-            bestRock = obs.rockSurface;
-            hitKind = 'rock';
-          }
-          continue;
+    const nearby = this.queryNearbyObstacles(x, z, 0.8);
+    for (let i = 0; i < nearby.length; i++) {
+      const obs = nearby[i];
+      if (obs.rockSurface) {
+        const boundR =
+          obs.kind === 'circle'
+            ? obs.radius + 0.2
+            : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
+        if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
+        const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
+        if (ry <= bestY) continue;
+        if (obs.climbable || ry - curRefY <= maxStepM + 0.3) {
+          bestY = ry;
+          bestRock = obs.rockSurface;
+          hitKind = 'rock';
         }
+        continue;
+      }
 
-        if (!obs.climbable) continue;
-        const baseObsY = obs.minY ?? baseY;
-        const topY = obs.topY ?? obs.maxY ?? baseY;
-        if (topY - curRefY > maxStepM + 0.25) continue;
+      if (!obs.climbable) continue;
+      const baseObsY = obs.minY ?? baseY;
+      const topY = obs.topY ?? obs.maxY ?? baseY;
+      if (topY - curRefY > maxStepM + 0.25) continue;
 
-        if (obs.kind === 'circle') {
-          const dx = x - obs.x;
-          const dz = z - obs.z;
-          const r2 = obs.radius * obs.radius;
-          const d2 = dx * dx + dz * dz;
-          if (d2 >= r2) continue;
-          const t = Math.sqrt(d2) / obs.radius;
-          const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
-          const surfY = Math.max(baseY, baseObsY + Math.max(0, topY - baseObsY) * dome);
-          if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
-            bestY = surfY;
-            bestRock = null;
-            hitKind = 'rock';
-            const slopeMag = (0.72 * (topY - baseObsY)) / Math.max(0.25, obs.radius * dome);
-            const inv = 1 / Math.hypot(dx * slopeMag, obs.radius, dz * slopeMag);
-            outNormal.set(dx * slopeMag * inv, obs.radius * inv, dz * slopeMag * inv).normalize();
-          }
-        } else {
-          const dx = x - obs.x;
-          const dz = z - obs.z;
-          const cos = Math.cos(obs.yawRad);
-          const sin = Math.sin(obs.yawRad);
-          const lx = Math.abs(dx * cos - dz * sin);
-          const lz = Math.abs(dx * sin + dz * cos);
-          if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
-          const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
-          const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
-          const ramp = Math.min(edgeX, edgeZ);
-          const surfY = Math.max(baseY, baseY + Math.max(0, topY - baseY) * ramp);
-          if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
-            bestY = surfY;
-            bestRock = null;
-            hitKind = 'rock';
-            outNormal.set(0, 1, 0);
-          }
+      if (obs.kind === 'circle') {
+        const dx = x - obs.x;
+        const dz = z - obs.z;
+        const r2 = obs.radius * obs.radius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= r2) continue;
+        const t = Math.sqrt(d2) / obs.radius;
+        const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
+        const surfY = Math.max(baseY, baseObsY + Math.max(0, topY - baseObsY) * dome);
+        if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
+          bestY = surfY;
+          bestRock = null;
+          hitKind = 'rock';
+          const slopeMag = (0.72 * (topY - baseObsY)) / Math.max(0.25, obs.radius * dome);
+          const inv = 1 / Math.hypot(dx * slopeMag, obs.radius, dz * slopeMag);
+          outNormal.set(dx * slopeMag * inv, obs.radius * inv, dz * slopeMag * inv).normalize();
+        }
+      } else {
+        const dx = x - obs.x;
+        const dz = z - obs.z;
+        const cos = Math.cos(obs.yawRad);
+        const sin = Math.sin(obs.yawRad);
+        const lx = Math.abs(dx * cos - dz * sin);
+        const lz = Math.abs(dx * sin + dz * cos);
+        if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
+        const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
+        const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
+        const ramp = Math.min(edgeX, edgeZ);
+        const surfY = Math.max(baseY, baseY + Math.max(0, topY - baseY) * ramp);
+        if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
+          bestY = surfY;
+          bestRock = null;
+          hitKind = 'rock';
+          outNormal.set(0, 1, 0);
         }
       }
     }
@@ -627,53 +725,52 @@ export class CollisionWorld {
     maxStepM = 1.25,
   ): number {
     let bestY = baseGroundY;
-    for (const list of [this.staticObstacles, this.streamedObstacles]) {
-      for (let i = 0; i < list.length; i++) {
-        const obs = list[i];
-        if (obs.rockSurface) {
-          const boundR =
-            obs.kind === 'circle'
-              ? obs.radius + 0.2
-              : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
-          if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
-          const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
-          if (ry > bestY && (obs.climbable || ry - vehicleY <= maxStepM + 0.3)) {
-            bestY = ry;
-          }
-          continue;
+    const nearby = this.queryNearbyObstacles(x, z, 0.8);
+    for (let i = 0; i < nearby.length; i++) {
+      const obs = nearby[i];
+      if (obs.rockSurface) {
+        const boundR =
+          obs.kind === 'circle'
+            ? obs.radius + 0.2
+            : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
+        if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
+        const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
+        if (ry > bestY && (obs.climbable || ry - vehicleY <= maxStepM + 0.3)) {
+          bestY = ry;
         }
-        if (!obs.climbable) continue;
-        const baseY = obs.minY ?? baseGroundY;
-        const topY = obs.topY ?? obs.maxY ?? baseGroundY;
-        if (topY - vehicleY > maxStepM + 0.25) continue;
+        continue;
+      }
+      if (!obs.climbable) continue;
+      const baseY = obs.minY ?? baseGroundY;
+      const topY = obs.topY ?? obs.maxY ?? baseGroundY;
+      if (topY - vehicleY > maxStepM + 0.25) continue;
 
-        if (obs.kind === 'circle') {
-          const dx = x - obs.x;
-          const dz = z - obs.z;
-          const r2 = obs.radius * obs.radius;
-          const d2 = dx * dx + dz * dz;
-          if (d2 >= r2) continue;
-          const t = Math.sqrt(d2) / obs.radius;
-          const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
-          const surfY = Math.max(baseGroundY, baseY + Math.max(0, topY - baseY) * dome);
-          if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
-            bestY = surfY;
-          }
-        } else {
-          const dx = x - obs.x;
-          const dz = z - obs.z;
-          const cos = Math.cos(obs.yawRad);
-          const sin = Math.sin(obs.yawRad);
-          const lx = Math.abs(dx * cos - dz * sin);
-          const lz = Math.abs(dx * sin + dz * cos);
-          if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
-          const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
-          const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
-          const ramp = Math.min(edgeX, edgeZ);
-          const surfY = Math.max(baseGroundY, baseGroundY + Math.max(0, topY - baseGroundY) * ramp);
-          if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
-            bestY = surfY;
-          }
+      if (obs.kind === 'circle') {
+        const dx = x - obs.x;
+        const dz = z - obs.z;
+        const r2 = obs.radius * obs.radius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= r2) continue;
+        const t = Math.sqrt(d2) / obs.radius;
+        const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
+        const surfY = Math.max(baseGroundY, baseY + Math.max(0, topY - baseY) * dome);
+        if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
+          bestY = surfY;
+        }
+      } else {
+        const dx = x - obs.x;
+        const dz = z - obs.z;
+        const cos = Math.cos(obs.yawRad);
+        const sin = Math.sin(obs.yawRad);
+        const lx = Math.abs(dx * cos - dz * sin);
+        const lz = Math.abs(dx * sin + dz * cos);
+        if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
+        const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
+        const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
+        const ramp = Math.min(edgeX, edgeZ);
+        const surfY = Math.max(baseGroundY, baseGroundY + Math.max(0, topY - baseGroundY) * ramp);
+        if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
+          bestY = surfY;
         }
       }
     }
@@ -726,48 +823,47 @@ export class CollisionWorld {
       hitTag = 'wall';
     }
 
-    for (const list of [this.staticObstacles, this.streamedObstacles]) {
-      for (let i = 0; i < list.length; i++) {
-        const obs = list[i];
-        if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
-        if (climbAllowance && obs.climbable && !obs.rockSurface) {
-          const rockTop = obs.topY ?? obs.maxY ?? (climbAllowance.vehicleY + 1);
-          if (rockTop - climbAllowance.vehicleY <= climbAllowance.maxStepM) {
+    const nearby = this.queryNearbyObstacles(rx, rz, radius + 1.0);
+    for (let i = 0; i < nearby.length; i++) {
+      const obs = nearby[i];
+      if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+      if (climbAllowance && obs.climbable && !obs.rockSurface) {
+        const rockTop = obs.topY ?? obs.maxY ?? (climbAllowance.vehicleY + 1);
+        if (rockTop - climbAllowance.vehicleY <= climbAllowance.maxStepM) {
+          continue;
+        }
+      }
+      const res = this.pushOutFromFootprint(rx, rz, radius, obs);
+      if (res.hit) {
+        if (obs.rockSurface) {
+          // Sample displaced rock surface right at the vehicle contact side instead of empty corners
+          const probeX = rx - res.nx * radius * 0.65;
+          const probeZ = rz - res.nz * radius * 0.65;
+          let rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, probeX, probeZ);
+          if (rockSurfY <= -1e6) {
+            rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.35, rz - res.nz * radius * 0.35);
+          }
+          if (rockSurfY <= -1e6) {
+            // Empty pocket outside irregular displaced rock contour -> do not phantom-block
             continue;
           }
-        }
-        const res = this.pushOutFromFootprint(rx, rz, radius, obs);
-        if (res.hit) {
-          if (obs.rockSurface) {
-            // Sample displaced rock surface right at the vehicle contact side instead of empty corners
-            const probeX = rx - res.nx * radius * 0.65;
-            const probeZ = rz - res.nz * radius * 0.65;
-            let rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, probeX, probeZ);
-            if (rockSurfY <= -1e6) {
-              rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.35, rz - res.nz * radius * 0.35);
-            }
-            if (rockSurfY <= -1e6) {
-              // Empty pocket outside irregular displaced rock contour -> do not phantom-block
+          if (climbAllowance) {
+            const localBaseY = Math.max(climbAllowance.vehicleY, obs.rockSurface.originY);
+            if (
+              (obs.climbable && rockSurfY - localBaseY <= climbAllowance.maxStepM) ||
+              (rockSurfY - climbAllowance.vehicleY <= climbAllowance.maxStepM &&
+                rockSurfY <= minY + climbAllowance.maxStepM + 0.25)
+            ) {
               continue;
             }
-            if (climbAllowance) {
-              const localBaseY = Math.max(climbAllowance.vehicleY, obs.rockSurface.originY);
-              if (
-                (obs.climbable && rockSurfY - localBaseY <= climbAllowance.maxStepM) ||
-                (rockSurfY - climbAllowance.vehicleY <= climbAllowance.maxStepM &&
-                  rockSurfY <= minY + climbAllowance.maxStepM + 0.25)
-              ) {
-                continue;
-              }
-            }
           }
-          rx = res.x;
-          rz = res.z;
-          collided = true;
-          nxOut = res.nx;
-          nzOut = res.nz;
-          hitTag = obs.id;
         }
+        rx = res.x;
+        rz = res.z;
+        collided = true;
+        nxOut = res.nx;
+        nzOut = res.nz;
+        hitTag = obs.id;
       }
     }
 
@@ -962,27 +1058,26 @@ export class CollisionWorld {
     let hitVehicle = false;
     let hitTag: string | undefined;
 
-    for (const list of [this.staticObstacles, this.streamedObstacles]) {
-      for (let i = 0; i < list.length; i++) {
-        const obs = list[i];
-        const minY = obs.minY ?? -10;
-        const maxY = obs.topY ?? obs.maxY ?? 20;
-        if (teethY > maxY + 0.14 || teethY < minY - 0.6) continue;
-        const res = this.pushOutFromFootprint(x, z, radius, obs);
-        if (res.hit) {
-          blocked = true;
-          hitTag = obs.id;
-          if (
-            obs.id.includes('rock') ||
-            obs.id.includes('quarry') ||
-            obs.id.includes('cliff') ||
-            obs.id.includes('boulder')
-          ) {
-            hitRock = true;
-          }
-          if (maxY + 0.04 > minClearY) {
-            minClearY = maxY + 0.04;
-          }
+    const nearby = this.queryNearbyObstacles(x, z, radius + 1.0);
+    for (let i = 0; i < nearby.length; i++) {
+      const obs = nearby[i];
+      const minY = obs.minY ?? -10;
+      const maxY = obs.topY ?? obs.maxY ?? 20;
+      if (teethY > maxY + 0.14 || teethY < minY - 0.6) continue;
+      const res = this.pushOutFromFootprint(x, z, radius, obs);
+      if (res.hit) {
+        blocked = true;
+        hitTag = obs.id;
+        if (
+          obs.id.includes('rock') ||
+          obs.id.includes('quarry') ||
+          obs.id.includes('cliff') ||
+          obs.id.includes('boulder')
+        ) {
+          hitRock = true;
+        }
+        if (maxY + 0.04 > minClearY) {
+          minClearY = maxY + 0.04;
         }
       }
     }
@@ -1285,21 +1380,20 @@ export class CollisionWorld {
 
       // Static & streamed obstacles (bridge rails, trees, boulders, logs)
       let hit = false;
-      for (const list of [this.staticObstacles, this.streamedObstacles]) {
-        for (const obs of list) {
-          const minY = obs.minY ?? -2;
-          const maxY =
-            obs.maxY ??
-            (terrain.sampleHeight(obs.x, obs.z) +
-              (obs.kind === 'circle' ? Math.max(2.0, obs.radius * 2.5) : 1.4));
-          if (py + 0.3 < minY || py - 0.3 > maxY) continue;
+      const nearby = this.queryNearbyObstacles(px, pz, camRadius + 1.0);
+      for (let j = 0; j < nearby.length; j++) {
+        const obs = nearby[j];
+        const minY = obs.minY ?? -2;
+        const maxY =
+          obs.maxY ??
+          (terrain.sampleHeight(obs.x, obs.z) +
+            (obs.kind === 'circle' ? Math.max(2.0, obs.radius * 2.5) : 1.4));
+        if (py + 0.3 < minY || py - 0.3 > maxY) continue;
 
-          if (this.pushOutFromFootprint(px, pz, camRadius, obs).hit) {
-            hit = true;
-            break;
-          }
+        if (this.pushOutFromFootprint(px, pz, camRadius, obs).hit) {
+          hit = true;
+          break;
         }
-        if (hit) break;
       }
 
       // Other vehicles (plus excavator boom/stick/bucket & truck bed)

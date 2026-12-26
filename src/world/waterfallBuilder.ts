@@ -1013,34 +1013,35 @@ export function buildForestWaterfall(
       particles?: ParticlePool,
       rainIntensity = 0,
     ) {
+      // Distance-cull entire waterfall cliff & water meshes when completely beyond far clip (~520m)
+      const dist = Math.hypot(playerX - wfX, playerZ - wfZ);
+      const inRange = dist <= 520;
+      cliffEntity.enabled = inRange;
+      waterEntity.enabled = inRange;
+      if (!inRange) return;
+
       const mul = (lowQuality ? 0.65 : 1.0) * (1 + rainIntensity * 0.6);
       coreUv.set(0, -timeSec * 0.84 * mul);
       coreOpUv.set(0, -timeSec * 0.55 * mul);
       coreMat.diffuseMapOffset = coreUv;
       coreMat.opacityMapOffset = coreOpUv;
       coreMat.opacity = clamp(0.84 + rainIntensity * 0.08, 0.78, 0.94);
-      coreMat.update();
 
       foamUv.set(Math.sin(timeSec * 0.35) * 0.04, -timeSec * 1.48 * mul);
       foamOpUv.set(0, -timeSec * 1.12 * mul);
       foamMat.diffuseMapOffset = foamUv;
       foamMat.opacityMapOffset = foamOpUv;
       foamMat.opacity = clamp(0.76 + rainIntensity * 0.14, 0.7, 0.92);
-      foamMat.update();
 
       apronUv.set(Math.cos(timeSec * 0.48) * 0.14, Math.sin(timeSec * 0.52) * 0.14);
       apronMat.diffuseMapOffset = apronUv;
-      apronMat.update();
 
       const ripPhase = (timeSec * (0.3 + rainIntensity * 0.14)) % 1;
       const ripRadius = 8.5 + ripPhase * 16.5;
       rippleEntity.setLocalScale(ripRadius, 1, ripRadius);
       rippleMat.opacity = (1 - ripPhase) * (0.44 + rainIntensity * 0.15);
-      rippleMat.update();
 
-      if (!particles) return;
-      const dist = Math.hypot(playerX - wfX, playerZ - wfZ);
-      if (dist > 340) return;
+      if (!particles || dist > 340) return;
 
       sprayTimer += dt;
       const interval = (lowQuality ? 0.24 : 0.085) / (1 + rainIntensity * 0.55);

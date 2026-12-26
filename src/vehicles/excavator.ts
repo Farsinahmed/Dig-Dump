@@ -383,6 +383,12 @@ export class Excavator implements IVehicle {
   private readonly truckTargetScratch = new Vec3();
   private readonly mountEntryScratch = new Vec3();
   private readonly mountSeatScratch = new Vec3();
+  private readonly slopeNormalScratch = new Vec3(0, 1, 0);
+  private readonly trackHeightsScratch = new Float64Array(6);
+  private readonly trackPlanePtsScratch: Array<{ lx: number; lz: number; gy: number }> = Array.from(
+    { length: 6 },
+    () => ({ lx: 0, lz: 0, gy: 0 }),
+  );
 
   constructor(
     device: GraphicsDevice | null,
@@ -1205,9 +1211,9 @@ export class Excavator implements IVehicle {
     if (water) {
       this.waterDepth = water.depth;
     }
-    const slopeNormal = new Vec3(0, 1, 0);
-    collision.queryGroundSurface(terrain, this.pos.x, this.pos.z, this.pos.y, 0.72, slopeNormal);
-    const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
+    this.slopeNormalScratch.set(0, 1, 0);
+    collision.queryGroundSurface(terrain, this.pos.x, this.pos.z, this.pos.y, 0.72, this.slopeNormalScratch);
+    const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
 
     // Tracked cleats hold gentle slopes (<= 18 deg) firmly; slide only on very steep slopes
     const pitchSlopeFactor = clamp(1 - Math.abs(this.pitchDeg) / 72, 0.55, 1.0);
@@ -1772,22 +1778,19 @@ export class Excavator implements IVehicle {
         ? collision.queryGroundSurface(terrain, wx, wz, this.pos.y, 0.72).height
         : terrain.sampleHeight(wx, wz);
 
-    // Sample 6 grouser points along left & right tracks + center carbody belly
-    const trackLocal: readonly [number, number][] = [
-      [-hx, hz],
-      [hx, hz],
-      [-hx, 0],
-      [hx, 0],
-      [-hx, -hz],
-      [hx, -hz],
-    ];
-    const heights: number[] = [];
-    for (let i = 0; i < trackLocal.length; i++) {
-      const [lx, lz] = trackLocal[i];
+    // Sample 6 grouser points along left & right tracks + center carbody belly (zero per-step allocations)
+    const heights = this.trackHeightsScratch;
+    for (let i = 0; i < 6; i++) {
+      const lx = i % 2 === 0 ? -hx : hx;
+      const lz = i < 2 ? hz : i < 4 ? 0 : -hz;
       const wx = this.pos.x + fwdX * lz + rightX * lx;
       const wz = this.pos.z + fwdZ * lz + rightZ * lx;
       const hy = sampleTrack(wx, wz);
-      heights.push(hy);
+      heights[i] = hy;
+      const tp = this.trackPlanePtsScratch[i];
+      tp.lx = lx;
+      tp.lz = lz;
+      tp.gy = hy;
       if (!this.trackContacts[i]) {
         this.trackContacts[i] = { x: wx, y: hy, z: wz, radius: 0.22, grounded: true };
       } else {
@@ -1798,8 +1801,7 @@ export class Excavator implements IVehicle {
 
     const centerH = sampleTrack(this.pos.x, this.pos.z);
 
-    const trackPlanePts = trackLocal.map(([lx, lz], idx) => ({ lx, lz, gy: heights[idx] }));
-    const fit = fitPitchRollFromContacts(trackPlanePts, hz * 2);
+    const fit = fitPitchRollFromContacts(this.trackPlanePtsScratch, hz * 2);
 
     // A full bucket pulls the suspension slightly forward/side toward the cab direction
     const fill = clamp(this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3, 0, 1);
@@ -1833,8 +1835,9 @@ export class Excavator implements IVehicle {
     setSlopeRotationQuat(this.trackQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
     let minBaseY = centerH - 0.14;
     let avgTrackH = 0;
-    for (let i = 0; i < trackLocal.length; i++) {
-      const [lx, lz] = trackLocal[i];
+    for (let i = 0; i < 6; i++) {
+      const lx = i % 2 === 0 ? -hx : hx;
+      const lz = i < 2 ? hz : i < 4 ? 0 : -hz;
       this.trackOffsetScratch.set(lx, 0, lz);
       this.trackQuatScratch.transformVector(this.trackOffsetScratch, this.trackRotScratch);
       const wx = this.pos.x + this.trackRotScratch.x;
@@ -1847,7 +1850,7 @@ export class Excavator implements IVehicle {
       const req = hy - this.trackRotScratch.y;
       if (req > minBaseY) minBaseY = req;
     }
-    avgTrackH /= trackLocal.length;
+    avgTrackH /= 6;
     const rearPivotLiftY = Math.sin((this.pushUpLiftDeg * Math.PI) / 180) * 1.55;
     const avgY = Math.max(avgTrackH, centerH - 0.14, minBaseY) + rearPivotLiftY;
     this.pos.y += (avgY - this.pos.y) * Math.max(alpha, 0.45);
@@ -1855,8 +1858,9 @@ export class Excavator implements IVehicle {
       this.pos.y = minBaseY + rearPivotLiftY;
     }
 
-    for (let i = 0; i < trackLocal.length; i++) {
-      const [lx, lz] = trackLocal[i];
+    for (let i = 0; i < 6; i++) {
+      const lx = i % 2 === 0 ? -hx : hx;
+      const lz = i < 2 ? hz : i < 4 ? 0 : -hz;
       this.trackOffsetScratch.set(lx, 0, lz);
       this.trackQuatScratch.transformVector(this.trackOffsetScratch, this.trackRotScratch);
       const botY = this.pos.y + this.trackRotScratch.y;

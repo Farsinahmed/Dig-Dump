@@ -15,7 +15,8 @@ import {
   PRIMITIVE_TRIANGLES,
   Quat,
   RoundedBoxGeometry,
-  SHADOW_PCF3_32F,
+  SHADOW_PCF1_16F,
+  SHADOW_PCF3_16F,
   ShaderMaterial,
   SphereGeometry,
   Vec2,
@@ -183,16 +184,16 @@ export function buildForestEnvironment(
   scene.fog.start = 85;
   scene.fog.end = 275;
 
-  // 2. Single shadow-casting directional sun
+  // 2. Single shadow-casting directional sun (16-bit PCF depth buffer cuts GPU shadow bandwidth in half)
   const sunLightEntity = new Entity('DirectionalSun');
   sunLightEntity.addComponent('light', {
     type: 'directional',
     color: hexColor(PALETTE.sunLight),
     intensity: 1.55,
     castShadows: true,
-    shadowResolution: 2048,
-    shadowDistance: 74,
-    shadowType: SHADOW_PCF3_32F,
+    shadowResolution: 1536,
+    shadowDistance: 58,
+    shadowType: SHADOW_PCF3_16F,
     shadowBias: 0.25,
     normalOffsetBias: 0.05,
   });
@@ -785,6 +786,7 @@ export function buildForestEnvironment(
     scaleZ: 0.68,
     mossAmount: 0,
     crackAmount: 0.94,
+    detailLevel: 'low',
   });
   const quarryScatterMesh = mergeGeometries(device, [{ geometry: quarryScatterBase.geometry }], true);
   const MAX_QUARRY_SCATTER = 72;
@@ -1631,6 +1633,10 @@ export function buildForestEnvironment(
       waterMat.gloss = low ? 0.35 : 0.92;
       waterMat.opacity = low ? 0.9 : 0.84;
       waterMat.update();
+      if (sunLightEntity.light) {
+        sunLightEntity.light.shadowType = low ? SHADOW_PCF1_16F : SHADOW_PCF3_16F;
+        sunLightEntity.light.shadowDistance = low ? 42 : 58;
+      }
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
       waterfallSys.setLowQuality(low);
       if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
@@ -1648,7 +1654,6 @@ export function buildForestEnvironment(
       const scrollMul = (lowWaterMode ? 0.55 : 1.0) * (1 + rainIntensity * 0.52);
       waterOffset.set(0, -timeSec * 0.24 * scrollMul);
       waterMat.diffuseMapOffset = waterOffset;
-      waterMat.update();
 
       fractalTrees.updateWind(timeSec, rainIntensity);
       const distQuarry = Math.hypot(playerX, playerZ);

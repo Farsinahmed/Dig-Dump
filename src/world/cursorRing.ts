@@ -160,6 +160,7 @@ export class CursorRing {
   private readonly rot = new Quat();
   private readonly axis = new Vec3();
   private currentTone: CursorMarkerTone | null = null;
+  private currentLockedTone: 'dig' | 'drop' | 'truck' | null = null;
   private currentRadius = 2.2;
 
   constructor(device: GraphicsDevice, minReach = 2.6, maxReach = 9.8) {
@@ -326,9 +327,12 @@ export class CursorRing {
     this.lockedEntity.enabled = visible;
     if (!visible) return;
     this.lockedEntity.setPosition(x, y, z);
-    const hex = tone === 'dig' ? '#2EE66B' : tone === 'truck' ? '#38B6FF' : '#FFB038';
-    this.lockedMat.emissive = new Color().fromString(hex);
-    this.lockedMat.update();
+    if (this.currentLockedTone !== tone) {
+      this.currentLockedTone = tone;
+      const hex = tone === 'dig' ? '#2EE66B' : tone === 'truck' ? '#38B6FF' : '#FFB038';
+      this.lockedMat.emissive = new Color().fromString(hex);
+      this.lockedMat.update();
+    }
   }
 
   private alignToNormal(target: Entity, normal: Vec3): void {

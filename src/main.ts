@@ -229,14 +229,14 @@ async function bootstrap(): Promise<void> {
 
   const applyQualityPreset = (preset: QualityPreset) => {
     quality = preset;
-    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     textures.setQuality(preset);
     particles.setEcoMode(preset === 'eco');
     env.setWaterLowQuality(preset === 'eco');
     weather.setLowQuality(preset === 'eco');
     atmosphere.setLowQuality(preset === 'eco');
     if (env.sunLightEntity.light) {
-      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 2048;
+      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 1536;
     }
     app.resizeCanvas();
   };
@@ -590,7 +590,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('keydown', unlockFirstGesture, { passive: true });
 
   window.addEventListener('resize', () => {
-    device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 2);
+    device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     app.resizeCanvas();
   });
 
@@ -794,9 +794,9 @@ async function bootstrap(): Promise<void> {
               rayDir,
               haulTf.position,
               haulTf.yaw,
-              220,
+              64,
             );
-            terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
+            terrain.raycast(rayOrigin, rayDir, 56, cursorHit);
             const terrainDist = cursorHit.hit
               ? Math.hypot(
                   cursorHit.x - rayOrigin.x,
@@ -822,7 +822,7 @@ async function bootstrap(): Promise<void> {
               rayDir,
               haulTf.position,
               haulTf.yaw,
-              220,
+              64,
             );
             if (truckHit.hit) {
               hoverTruckDetected = true;
@@ -1081,27 +1081,30 @@ async function bootstrap(): Promise<void> {
 
     const active = vehicleManager.getActive();
     const activeTf = active.getTransform();
+    terrain.flushPendingMeshesIfDue(false);
     vehicleManager.updateVisuals(rawDt, terrain);
     wheelBatcher.flush();
-    colliderDebug.update(
-      collision,
-      terrain,
-      [
-        ...player.getDynamicColliders(),
-        ...excavator.getDynamicColliders(),
-        ...haulTruck.getDynamicColliders(),
-        ...wheelLoader.getDynamicColliders(),
-        ...jeep.getDynamicColliders(),
-        ...dirtBike.getDynamicColliders(),
-      ],
-      [
-        ...excavator.getGroundContacts(),
-        ...haulTruck.getGroundContacts(),
-        ...wheelLoader.getGroundContacts(),
-        ...jeep.getGroundContacts(),
-        ...dirtBike.getGroundContacts(),
-      ],
-    );
+    if (colliderDebug.isVisible()) {
+      colliderDebug.update(
+        collision,
+        terrain,
+        [
+          ...player.getDynamicColliders(),
+          ...excavator.getDynamicColliders(),
+          ...haulTruck.getDynamicColliders(),
+          ...wheelLoader.getDynamicColliders(),
+          ...jeep.getDynamicColliders(),
+          ...dirtBike.getDynamicColliders(),
+        ],
+        [
+          ...excavator.getGroundContacts(),
+          ...haulTruck.getGroundContacts(),
+          ...wheelLoader.getGroundContacts(),
+          ...jeep.getGroundContacts(),
+          ...dirtBike.getGroundContacts(),
+        ],
+      );
+    }
     cameraCtrl.update(
       rawDt,
       active.getCameraConfig(),

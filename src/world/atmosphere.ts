@@ -304,6 +304,8 @@ export class AtmosphereController {
   private readonly scratchScl = new Vec3();
   private readonly identityQuat = new Quat();
   private lowQuality = false;
+  private lastMistOpacity = -1;
+  private lastMistNight = -1;
 
   constructor(
     device: GraphicsDevice,
@@ -474,7 +476,6 @@ export class AtmosphereController {
     this.skyMaterial.setParameter('uMoonDir', [sample.moonDir.x, sample.moonDir.y, sample.moonDir.z]);
     this.skyMaterial.setParameter('uStarIntensity', sample.starIntensity);
     this.skyMaterial.setParameter('uRainDarkness', clamp(rainIntensity, 0, 1));
-    this.skyMaterial.update();
 
     const beamStrength = Math.max(sample.nightFactor, sample.morningFogFactor * 0.85);
     this.materials.setLampBrightnessMultiplier(0.35 + beamStrength * 1.9);
@@ -497,10 +498,18 @@ export class AtmosphereController {
       }
       this.mistMi.instancingCount = count;
       if (count > 0) {
-        this.mistMat.diffuse.lerp(hexColor('#D8ECFA'), hexColor('#FFE0B5'), 1 - sample.nightFactor);
-        this.mistMat.emissive.lerp(hexColor('#3E536E'), hexColor('#FFD8A6'), 1 - sample.nightFactor);
-        this.mistMat.opacity = clamp(mistStrength * 0.42, 0, 0.45);
-        this.mistMat.update();
+        const targetOp = clamp(mistStrength * 0.42, 0, 0.45);
+        if (
+          Math.abs(targetOp - this.lastMistOpacity) > 0.02 ||
+          Math.abs(sample.nightFactor - this.lastMistNight) > 0.04
+        ) {
+          this.mistMat.diffuse.lerp(hexColor('#D8ECFA'), hexColor('#FFE0B5'), 1 - sample.nightFactor);
+          this.mistMat.emissive.lerp(hexColor('#3E536E'), hexColor('#FFD8A6'), 1 - sample.nightFactor);
+          this.mistMat.opacity = targetOp;
+          this.mistMat.update();
+          this.lastMistOpacity = targetOp;
+          this.lastMistNight = sample.nightFactor;
+        }
         const locked = this.mistVb.lock() as ArrayBuffer;
         new Float32Array(locked).set(this.mistMatrices.subarray(0, count * 16));
         this.mistVb.unlock();
@@ -510,10 +519,16 @@ export class AtmosphereController {
     }
 
     if (this.wsLampEntity.light) {
-      this.wsLampEntity.light.intensity = 0.4 + sample.nightFactor * 2.6;
+      const distWs = Math.hypot(playerX + 24, playerZ + 19.2);
+      const wsActive = distWs < 65 && sample.nightFactor > 0.02;
+      this.wsLampEntity.light.enabled = wsActive;
+      if (wsActive) {
+        this.wsLampEntity.light.intensity = 0.4 + sample.nightFactor * 2.6;
+      }
     }
     if (this.headLightEntity.light) {
       if (isVehicleSeated && headlightsOn && activeLightPose) {
+        this.headLightEntity.light.enabled = true;
         aimSpotLightEntity(this.headLightEntity, activeLightPose.origin, activeLightPose.forward);
         const bp = activeLightPose.beamProfile;
         if (bp) {
@@ -524,6 +539,7 @@ export class AtmosphereController {
         const mult = bp?.intensityMult ?? 1.0;
         this.headLightEntity.light.intensity = (2.2 + beamStrength * 3.2) * mult;
       } else if (isVehicleSeated && headlightsOn) {
+        this.headLightEntity.light.enabled = true;
         const yr = (playerYawDeg * Math.PI) / 180;
         const fx = Math.sin(yr);
         const fz = Math.cos(yr);
@@ -536,6 +552,7 @@ export class AtmosphereController {
         );
         this.headLightEntity.light.intensity = 2.6 + beamStrength * 3.4;
       } else {
+        this.headLightEntity.light.enabled = false;
         this.headLightEntity.light.intensity = 0;
       }
     }

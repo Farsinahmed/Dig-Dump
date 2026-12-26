@@ -600,6 +600,8 @@ export class ForestTerrain implements TerrainSurface {
   private wetnessFactor = 0;
   private lastRebuildMs = 0;
   private lastDirtyChunks = 0;
+  private lastMeshFlushMs = 0;
+  private hasPendingMeshFlush = false;
 
   private readonly normalScratch = new Vec3();
   private readonly relaxExcesses = new Float64Array(8);
@@ -991,7 +993,7 @@ export class ForestTerrain implements TerrainSurface {
 
     if (removedVol > 0) {
       this.relaxLocalLoose(minIx - 3, maxIx + 3, minIz - 3, maxIz + 3, protectedFootprints, 3);
-      this.flushDirtyPooledMeshes();
+      this.flushDirtyPooledMeshes(false);
     }
     return removedVol;
   }
@@ -1066,7 +1068,7 @@ export class ForestTerrain implements TerrainSurface {
     }
 
     if (removedVol > 0) {
-      this.flushDirtyPooledMeshes();
+      this.flushDirtyPooledMeshes(false);
     }
     return removedVol;
   }
@@ -1146,7 +1148,7 @@ export class ForestTerrain implements TerrainSurface {
 
     if (addedVol > 0) {
       this.relaxLocalLoose(minIx - 3, maxIx + 3, minIz - 3, maxIz + 3, protectedFootprints, 4);
-      this.flushDirtyPooledMeshes();
+      this.flushDirtyPooledMeshes(false);
     }
     return addedVol;
   }
@@ -1568,10 +1570,26 @@ export class ForestTerrain implements TerrainSurface {
     this.lastDirtyChunks = rebuilt;
   }
 
-  private flushDirtyPooledMeshes(): void {
+  flushPendingMeshesIfDue(force = false): void {
+    if (!this.hasPendingMeshFlush || !this.device) return;
+    this.flushDirtyPooledMeshes(force);
+  }
+
+  private flushDirtyPooledMeshes(force = true): void {
     if (!this.device) return;
-    const t0 = performance.now();
+    const now = performance.now();
+    if (!force && now - this.lastMeshFlushMs < 36) {
+      this.hasPendingMeshFlush = true;
+      return;
+    }
+    this.lastMeshFlushMs = now;
+    this.hasPendingMeshFlush = false;
+    const minCx = this.streamCenterCx - FOREST_STREAM_RADIUS;
+    const maxCx = this.streamCenterCx + FOREST_STREAM_RADIUS;
+    const minCz = this.streamCenterCz - FOREST_STREAM_RADIUS;
+    const maxCz = this.streamCenterCz + FOREST_STREAM_RADIUS;
     let rebuilt = 0;
+    let touchedPerimeter = false;
     for (const slot of this.chunkPool) {
       if (!slot.assignedKey) continue;
       const sparse = this.modifiedChunks.get(slot.assignedKey);
@@ -1579,10 +1597,15 @@ export class ForestTerrain implements TerrainSurface {
         this.populatePooledChunk(slot, slot.cx, slot.cz);
         sparse.dirtyMesh = false;
         rebuilt++;
+        if (slot.cx === minCx || slot.cx === maxCx || slot.cz === minCz || slot.cz === maxCz) {
+          touchedPerimeter = true;
+        }
       }
     }
-    this.updateHorizonSkirtGeometry();
-    this.lastRebuildMs = performance.now() - t0;
+    if (touchedPerimeter) {
+      this.updateHorizonSkirtGeometry();
+    }
+    this.lastRebuildMs = performance.now() - now;
     this.lastDirtyChunks = rebuilt;
   }
 

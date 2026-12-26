@@ -67,6 +67,9 @@ const qHeadingScratch = new Quat();
 const qTiltScratch = new Quat();
 const vLocal = new Vec3();
 const vRot = new Vec3();
+const planePtsScratch: Array<{ lx: number; lz: number; gy: number }> = [];
+const planeNormOut = new Vec3();
+const planeFitOut = { pitchDeg: 0, rollDeg: 0, normalLocal: planeNormOut };
 
 /**
  * Composes world vehicle orientation cleanly in `Heading (World Y) * LocalTilt (Pitch X, Roll Z)`
@@ -146,11 +149,10 @@ export function fitPitchRollFromContacts(
   // Match `Rx(pitch) * Rz(roll) * (0,1,0) = (-sin(roll)*cos(pitch), cos(roll)*cos(pitch), sin(pitch))` to `(nx, ny, nz)`
   const pitchRad = Math.asin(clamp(nz, -0.98, 0.98));
   const rollRad = Math.atan2(-nx, ny);
-  return {
-    pitchDeg: (pitchRad * 180) / Math.PI,
-    rollDeg: (rollRad * 180) / Math.PI,
-    normalLocal: new Vec3(nx, ny, nz),
-  };
+  planeFitOut.pitchDeg = (pitchRad * 180) / Math.PI;
+  planeFitOut.rollDeg = (rollRad * 180) / Math.PI;
+  planeNormOut.set(nx, ny, nz);
+  return planeFitOut;
 }
 
 /**
@@ -181,6 +183,9 @@ export function solveGroundSuspensionStep(
   while (state.wheelContacts.length < n) {
     state.wheelContacts.push({ x: posX, y: state.posY, z: posZ, radius: 0.5, grounded: true });
   }
+  while (planePtsScratch.length < n) {
+    planePtsScratch.push({ lx: 0, lz: 0, gy: 0 });
+  }
 
   const yawRad = (yawDeg * Math.PI) / 180;
   const fwdX = Math.sin(yawRad);
@@ -189,8 +194,8 @@ export function solveGroundSuspensionStep(
   const rightZ = -Math.sin(yawRad);
   const sag = clamp(cfg.cargoSagM, 0, cfg.maxCompressionM * 0.72);
 
-  // 1. Query ground height directly underneath every wheel and fit plane normal
-  const localPlanePts: Array<{ lx: number; lz: number; gy: number }> = [];
+  // 1. Query ground height directly underneath every wheel and fit plane normal (zero allocation)
+  planePtsScratch.length = n;
   let wheelAvgY = 0;
 
   for (let i = 0; i < n; i++) {
@@ -206,17 +211,18 @@ export function solveGroundSuspensionStep(
     c.z = wz;
     c.radius = w.radius;
 
-    const lx = w.worldX !== undefined && w.worldZ !== undefined
+    const pt = planePtsScratch[i];
+    pt.lx = w.worldX !== undefined && w.worldZ !== undefined
       ? rightX * (wx - posX) + rightZ * (wz - posZ)
       : w.localX;
-    const lz = w.worldX !== undefined && w.worldZ !== undefined
+    pt.lz = w.worldX !== undefined && w.worldZ !== undefined
       ? fwdX * (wx - posX) + fwdZ * (wz - posZ)
       : w.localZ;
-    localPlanePts.push({ lx, lz, gy });
+    pt.gy = gy;
   }
   wheelAvgY /= Math.max(1, n);
 
-  const fit = fitPitchRollFromContacts(localPlanePts, cfg.wheelbaseM);
+  const fit = fitPitchRollFromContacts(planePtsScratch, cfg.wheelbaseM);
   const targetPitch = clamp(fit.pitchDeg, -cfg.pitchClampDeg, cfg.pitchClampDeg);
   const targetRoll = clamp(
     fit.rollDeg * (cfg.rollScale ?? 1),
