@@ -3,6 +3,7 @@ import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { QualityPreset } from '../ui/hud';
+import { sanitizeKeyBindings, type KeyBindingsMap } from '../input/keyBindings';
 
 export const SAVE_DB_NAME = 'desert-excavation-sandbox';
 export const SAVE_DB_VERSION = 1;
@@ -29,6 +30,9 @@ export interface SaveStateV1 {
     muted: boolean;
     volumes?: AudioVolumeSettings;
     bloodEffects?: boolean;
+    showStats?: boolean;
+    touchEnabled?: boolean;
+    keyBindings?: KeyBindingsMap;
   };
 }
 
@@ -140,6 +144,11 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
   const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : false;
   const bloodEffects =
     typeof settingsRaw.bloodEffects === 'boolean' ? settingsRaw.bloodEffects : true;
+  const showStats =
+    typeof settingsRaw.showStats === 'boolean' ? settingsRaw.showStats : false;
+  const touchEnabled =
+    typeof settingsRaw.touchEnabled === 'boolean' ? settingsRaw.touchEnabled : undefined;
+  const keyBindings = sanitizeKeyBindings(settingsRaw.keyBindings);
   const volRaw = settingsRaw.volumes as Record<string, unknown> | undefined;
   const clampVol = (n: unknown, def: number): number =>
     typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : def;
@@ -168,6 +177,9 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
       muted,
       volumes,
       bloodEffects,
+      showStats,
+      ...(touchEnabled !== undefined ? { touchEnabled } : {}),
+      keyBindings,
     },
   };
 }

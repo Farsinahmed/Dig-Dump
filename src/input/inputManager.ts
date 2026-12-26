@@ -1,4 +1,5 @@
 import type { ControlInput, VehicleId } from '../vehicles/types';
+import { createDefaultKeyBindings, type KeyBindingsMap } from './keyBindings';
 
 export interface TouchControlsDom {
   root: HTMLElement;
@@ -34,6 +35,8 @@ const JOYSTICK_DEADZONE = 0.12;
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
   private readonly keys = new Set<string>();
+  private keyBindings: KeyBindingsMap = createDefaultKeyBindings();
+  private customKeyActionsPaused = false;
 
   private pointerX = 0;
   private pointerY = 0;
@@ -114,6 +117,18 @@ export class InputManager {
 
   setAllowLeftDragOrbit(allow: boolean): void {
     this.allowLeftDragOrbit = allow;
+  }
+
+  setKeyBindings(bindings: KeyBindingsMap): void {
+    this.keyBindings = { ...bindings };
+  }
+
+  getKeyBindings(): KeyBindingsMap {
+    return { ...this.keyBindings };
+  }
+
+  setKeyActionsPaused(paused: boolean): void {
+    this.customKeyActionsPaused = paused;
   }
 
   isKeyHeld(code: string): boolean {
@@ -283,17 +298,30 @@ export class InputManager {
 
   private bindDesktopEvents(): void {
     window.addEventListener('keydown', (e) => {
-      // Do not hijack keys while a native modal dialog or full-map overlay is open
-      if (document.querySelector('dialog[open], .full-map-overlay.open')) return;
+      // Do not hijack keys while native modal dialog, full-map overlay, or settings rebind listener is open
+      if (
+        this.customKeyActionsPaused ||
+        document.querySelector('dialog[open], .full-map-overlay.open, .settings-overlay.open')
+      ) {
+        return;
+      }
 
       if (e.code === 'Tab') {
         e.preventDefault();
         if (!e.repeat) this.cycleVehicleQueued = true;
         return;
       }
-      if (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown') {
-        e.preventDefault();
-        if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
+      const b = this.keyBindings;
+      if (
+        e.code === b.jump ||
+        e.code === 'Space' ||
+        e.code === 'PageUp' ||
+        e.code === 'PageDown'
+      ) {
+        if (e.code === b.jump || e.code === 'PageUp' || e.code === 'PageDown') {
+          e.preventDefault();
+        }
+        if (e.code === b.jump && !e.repeat) this.jumpQueued = true;
       }
       if (!e.repeat) {
         if (e.code === 'KeyE') {
@@ -301,13 +329,13 @@ export class InputManager {
           this.digQueued = true;
         }
         if (e.code === 'Escape') this.cancelJobQueued = true;
-        if (e.code === 'KeyF') this.enterExitQueued = true;
-        if (e.code === 'KeyR') this.resetQueued = true;
-        if (e.code === 'KeyC') this.resetCameraQueued = true;
+        if (e.code === b.enterExit) this.enterExitQueued = true;
+        if (e.code === b.resetVehicle) this.resetQueued = true;
+        if (e.code === b.camReset) this.resetCameraQueued = true;
         if (e.code === 'KeyV') this.debugCollidersQueued = true;
-        if (e.code === 'KeyB') this.parkingBrakeQueued = true;
-        if (e.code === 'KeyH') this.hornQueued = true;
-        if (e.code === 'KeyL') this.headlightsQueued = true;
+        if (e.code === b.brake) this.parkingBrakeQueued = true;
+        if (e.code === b.horn) this.hornQueued = true;
+        if (e.code === b.lights) this.headlightsQueued = true;
         if (e.code === 'KeyQ') this.bikeVariantQueued = true;
         if (e.code === 'Digit1') this.selectVehicleId = 'excavator';
         if (e.code === 'Digit2') this.selectVehicleId = 'haulTruck';
@@ -559,10 +587,11 @@ export class InputManager {
   consumeStepInput(cameraYawRad: number): ControlInput {
     let kx = 0;
     let kz = 0;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) kx += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) kx -= 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) kz += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) kz -= 1;
+    const b = this.keyBindings;
+    if (this.keys.has(b.moveRight) || this.keys.has('ArrowRight')) kx += 1;
+    if (this.keys.has(b.moveLeft) || this.keys.has('ArrowLeft')) kx -= 1;
+    if (this.keys.has(b.moveForward) || this.keys.has('ArrowUp')) kz += 1;
+    if (this.keys.has(b.moveBack) || this.keys.has('ArrowDown')) kz -= 1;
 
     if (kx !== 0 && kz !== 0) {
       const inv = 1 / Math.SQRT2;
@@ -611,7 +640,7 @@ export class InputManager {
     const snapshot: ControlInput = {
       moveX,
       moveZ,
-      jumpHeld: this.keys.has('Space') || this.touchJumpHeld,
+      jumpHeld: this.keys.has(b.jump) || this.touchJumpHeld,
       jumpJustPressed: this.jumpQueued,
       actionHeld: this.keys.has('KeyE') || this.mouseLeftHeld || this.touchActionHeld,
       actionJustPressed: this.actionQueued,

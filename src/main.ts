@@ -29,6 +29,11 @@ import { ParticlePool } from './core/particlePool';
 import { ProceduralAudio } from './core/audio';
 import { AnimalManager, type AnimalThreatEntity } from './world/animalManager';
 import { InputManager } from './input/inputManager';
+import {
+  createDefaultKeyBindings,
+  sanitizeKeyBindings,
+  type KeyBindingsMap,
+} from './input/keyBindings';
 import { DEFAULT_CELL_SIZE } from './world/terrain';
 import { ForestTerrain } from './world/forestTerrain';
 import type { RaycastHit } from './world/terrainTypes';
@@ -223,6 +228,9 @@ async function bootstrap(): Promise<void> {
   let timeOfDay = DEFAULT_TIME_OF_DAY;
   let muted = false;
   let bloodEffects = true;
+  let showStats = false;
+  let touchEnabled: boolean | null = null;
+  let keyBindings: KeyBindingsMap = createDefaultKeyBindings();
   let latestNightBeamStrength = 0;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
@@ -343,6 +351,13 @@ async function bootstrap(): Promise<void> {
       quality = saved.settings.quality;
       muted = saved.settings.muted;
       bloodEffects = saved.settings.bloodEffects ?? true;
+      showStats = saved.settings.showStats ?? false;
+      if (typeof saved.settings.touchEnabled === 'boolean') {
+        touchEnabled = saved.settings.touchEnabled;
+      }
+      if (saved.settings.keyBindings) {
+        keyBindings = sanitizeKeyBindings(saved.settings.keyBindings);
+      }
       animals.setBloodEffects(bloodEffects);
       if (saved.settings.volumes) {
         audio.setVolumes(saved.settings.volumes);
@@ -353,6 +368,9 @@ async function bootstrap(): Promise<void> {
   }
 
   const input = new InputManager(canvas);
+  const resolvedTouchEnabled = touchEnabled ?? input.isTouchCapable;
+  let activeTouchEnabled = resolvedTouchEnabled;
+  input.setKeyBindings(keyBindings);
   const cameraCtrl = new CameraController(cameraEntity);
   const photoMode = new PhotoModeController();
   let morningFogOverride: number | null = null;
@@ -404,8 +422,9 @@ async function bootstrap(): Promise<void> {
   };
 
   window.addEventListener('keydown', (e) => {
-    if (document.querySelector('dialog[open], .full-map-overlay.open')) return;
-    if (e.code === 'KeyP' && !e.repeat) {
+    if (document.querySelector('dialog[open], .full-map-overlay.open, .settings-overlay.open')) return;
+    if (hud.isListeningForRebind()) return;
+    if (e.code === keyBindings.photo && !e.repeat) {
       e.preventDefault();
       togglePhotoMode();
     } else if (e.code === 'Escape' && photoMode.isActive()) {
@@ -436,6 +455,9 @@ async function bootstrap(): Promise<void> {
         quality,
         muted,
         bloodEffects,
+        showStats,
+        touchEnabled: activeTouchEnabled,
+        keyBindings: { ...keyBindings },
         volumes: audio.getVolumes(),
       },
     };
@@ -451,7 +473,7 @@ async function bootstrap(): Promise<void> {
     hud.showToast(`${activeV.label} Lights (L): ${label}`);
   };
 
-  const hud = new HudController(hudRoot, input.isTouchCapable, {
+  const hud = new HudController(hudRoot, activeTouchEnabled, {
     onSelectVehicle: (id) => {
       if (vehicleManager.switchTo(id, terrain, collision)) saveManager.markDirty();
     },
@@ -506,6 +528,27 @@ async function bootstrap(): Promise<void> {
       audio.unlock();
       audio.setVolume(bus, val);
       saveManager.markDirty();
+    },
+    onToggleTouch: (enabled) => {
+      activeTouchEnabled = enabled;
+      saveManager.markDirty();
+    },
+    onToggleShowStats: (enabled) => {
+      showStats = enabled;
+      saveManager.markDirty();
+    },
+    onKeyBindingsChange: (next) => {
+      keyBindings = { ...next };
+      input.setKeyBindings(keyBindings);
+      hud.setKeyBindings(keyBindings);
+      saveManager.markDirty();
+      hud.showToast('Updated key bindings');
+    },
+    onSettingsOpenChange: (open) => {
+      input.setKeyActionsPaused(open);
+      if (!open) {
+        flushSaveIfDirty();
+      }
     },
     onConfirmResetTerrain: () => {
       terrain.reset();
@@ -571,6 +614,8 @@ async function bootstrap(): Promise<void> {
   });
 
   hud.setMuteSupported(true);
+  hud.setKeyBindings(keyBindings);
+  hud.setTouchEnabled(activeTouchEnabled);
   audio.setMuted(muted);
   input.attachTouchControls(hud.touchDom);
   applyQualityPreset(quality);
@@ -688,6 +733,72 @@ async function bootstrap(): Promise<void> {
       );
       cameraComp.clearColor = pAtmo.skyHorizon;
       hud.tickToast(rawDt);
+      return;
+    }
+
+    if (hud.isSettingsOpen()) {
+      accumulator = 0;
+      hud.tickToast(rawDt);
+      const active = vehicleManager.getActive();
+      const activeTf = active.getTransform();
+      const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
+      const atmoSample = atmosphere.update(
+        timeOfDay,
+        weather.getState().intensity,
+        morningFogOverride,
+        activeTf.position.x,
+        activeTf.position.y,
+        activeTf.position.z,
+        cameraCtrl.getYawDeg() + 180,
+        vehicleManager.isVehicleSeated(),
+        activeWater.distToRiver,
+        Math.max(8, 12),
+        cameraEntity.getPosition().x,
+        cameraEntity.getPosition().y,
+        cameraEntity.getPosition().z,
+      );
+      const dc = app.stats.drawCalls;
+      const hudState = active.getHudState();
+      const markers = vehicleManager.getAll().map((v) => {
+        const t = v.getTransform();
+        return { id: v.id, x: t.position.x, z: t.position.z, yawDeg: t.yaw };
+      });
+      hud.update({
+        fps: 0,
+        totalDc: dc.total,
+        forwardDc: dc.forward,
+        shadowDc: dc.shadow,
+        drawCallBudget: DRAW_CALL_BUDGET,
+        movedM3: dirtMovedM3,
+        activeId: hudState.id,
+        speedKmh: 0,
+        loadPercent: hudState.loadPercent,
+        loadLabel: hudState.loadLabel,
+        hint: hudState.hint,
+        showActionBtn: false,
+        actionBtnLabel: 'Dig',
+        showBrakeBtn: active.isParkingBrakeOn !== undefined,
+        showHornBtn: vehicleManager.isVehicleSeated() && active.id === 'haulTruck',
+        showLightsBtn: vehicleManager.isVehicleSeated() && active.getHeadlightPose !== undefined,
+        lightMode: vehicleManager.isVehicleSeated() ? (active.getLightMode?.() ?? 'off') : 'off',
+        parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
+        showLoaderArmBtns: false,
+        showBikeTypeBtn: false,
+        underwater: false,
+        bikeName: dirtBike.getConfig().name,
+        quality,
+        muted,
+        showStats,
+        touchEnabled: activeTouchEnabled,
+        keyBindings,
+        volumes: audio.getVolumes(),
+        clockText: atmoSample.clockText,
+        phaseIcon: atmoSample.phaseIcon,
+        weatherText: weather.getState().label,
+        rainLensOpacity: 0,
+        camLookYawDeg: cameraCtrl.getYawDeg() + 180,
+        markers,
+      });
       return;
     }
 
@@ -1359,6 +1470,9 @@ async function bootstrap(): Promise<void> {
         bikeName: dirtBike.getConfig().name,
         quality,
         muted,
+        showStats,
+        touchEnabled: activeTouchEnabled,
+        keyBindings,
         volumes: audio.getVolumes(),
         clockText: atmoSample.clockText,
         phaseIcon: atmoSample.phaseIcon,
