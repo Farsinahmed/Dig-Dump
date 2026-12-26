@@ -673,6 +673,69 @@ export class CollisionWorld {
     };
   }
 
+  /**
+   * Samples the highest solid barrier (rocks, quarry walls, other vehicles, or buildings)
+   * overlapping the excavator bucket teeth so teeth ride surfaces and never clip through.
+   */
+  sampleArmTeethBarrier(
+    x: number,
+    z: number,
+    radius: number,
+    teethY: number,
+    otherColliders: readonly DynamicVehicleCollider[] = [],
+    selfId = '',
+  ): { minClearY: number; blocked: boolean; hitRock: boolean; hitVehicle: boolean; hitTag?: string } {
+    let minClearY = -Infinity;
+    let blocked = false;
+    let hitRock = false;
+    let hitVehicle = false;
+    let hitTag: string | undefined;
+
+    for (const list of [this.staticObstacles, this.streamedObstacles]) {
+      for (let i = 0; i < list.length; i++) {
+        const obs = list[i];
+        const minY = obs.minY ?? -10;
+        const maxY = obs.topY ?? obs.maxY ?? 20;
+        if (teethY > maxY + 0.14 || teethY < minY - 0.6) continue;
+        const res = this.pushOutFromFootprint(x, z, radius, obs);
+        if (res.hit) {
+          blocked = true;
+          hitTag = obs.id;
+          if (
+            obs.id.includes('rock') ||
+            obs.id.includes('quarry') ||
+            obs.id.includes('cliff') ||
+            obs.id.includes('boulder')
+          ) {
+            hitRock = true;
+          }
+          if (maxY + 0.04 > minClearY) {
+            minClearY = maxY + 0.04;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < otherColliders.length; i++) {
+      const other = otherColliders[i];
+      if (other.id === selfId) continue;
+      const minY = other.minY ?? -10;
+      const maxY = other.maxY ?? 20;
+      if (teethY > maxY + 0.12 || teethY < minY - 0.5) continue;
+      const res = this.pushOutFromFootprint(x, z, radius, other.footprint);
+      if (res.hit) {
+        blocked = true;
+        hitVehicle = true;
+        hitTag = other.tag ?? other.id;
+        if (maxY + 0.05 > minClearY) {
+          minClearY = maxY + 0.05;
+        }
+      }
+    }
+
+    return { minClearY, blocked, hitRock, hitVehicle, hitTag };
+  }
+
   impulseKnockProps(
     x: number,
     z: number,

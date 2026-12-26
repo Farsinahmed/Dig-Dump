@@ -1179,7 +1179,7 @@ async function bootstrap(): Promise<void> {
         showBrakeBtn: brakeSupported,
         showHornBtn,
         parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
-        showLoaderArmBtns: seatedLoader,
+        showLoaderArmBtns: seatedLoader || seatedExcavator,
         showBikeTypeBtn: showBikeBtn,
         underwater,
         bikeName: dirtBike.getConfig().name,
