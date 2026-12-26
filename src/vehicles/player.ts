@@ -513,8 +513,15 @@ export class WorkerPlayer implements IVehicle {
 
     const nextX = this.pos.x + this.vel.x * dt;
     const nextZ = this.pos.z + this.vel.z * dt;
-    terrain.sampleNormal(nextX, nextZ, this.normalScratch);
-    const nextGroundY = terrain.sampleHeight(nextX, nextZ);
+    const nextQuery = collision.queryGroundSurface(
+      terrain,
+      nextX,
+      nextZ,
+      this.pos.y,
+      0.52,
+      this.normalScratch,
+    );
+    const nextGroundY = nextQuery.height;
     if (this.grounded && this.normalScratch.y < MIN_CLIMB_NORMAL_Y && nextGroundY > this.pos.y + 0.15) {
       const nx2d = this.normalScratch.x;
       const nz2d = this.normalScratch.z;
@@ -565,7 +572,7 @@ export class WorkerPlayer implements IVehicle {
       this.id,
       this.pos.y,
       this.pos.y + PLAYER_HEIGHT,
-      { vehicleY: this.pos.y, maxStepM: 0.48 },
+      { vehicleY: this.pos.y, maxStepM: 0.52 },
     );
     this.pos.x = res.x;
     this.pos.z = res.z;
@@ -579,13 +586,13 @@ export class WorkerPlayer implements IVehicle {
     }
 
     this.pos.y += this.vel.y * dt;
-    const groundY = collision.sampleDriveSurfaceHeight(
+    const groundY = collision.queryGroundSurface(
+      terrain,
       this.pos.x,
       this.pos.z,
-      terrain.sampleHeight(this.pos.x, this.pos.z),
       this.pos.y,
-      0.48,
-    );
+      0.52,
+    ).height;
     if (this.isSwimming && water) {
       if (this.pos.y <= groundY) {
         this.pos.y = groundY;

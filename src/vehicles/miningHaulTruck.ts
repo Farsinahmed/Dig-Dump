@@ -811,7 +811,14 @@ export class MiningHaulTruck implements IVehicle {
     const fwdZ = Math.cos(yawRad);
 
     const slopeNormal = new Vec3(0, 1, 0);
-    terrain.sampleNormal(this.pos.x, this.pos.z, slopeNormal);
+    collision.queryGroundSurface(
+      terrain,
+      this.pos.x,
+      this.pos.z,
+      this.pos.y,
+      0.85,
+      slopeNormal,
+    );
     const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
     const slopePull = downhillFwd * (10.5 + loadFrac * 7.5);
 
@@ -869,7 +876,7 @@ export class MiningHaulTruck implements IVehicle {
 
     const cargoSag = loadFrac * 0.16;
     const sampleGround = (wx: number, wz: number, refY: number) =>
-      collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), refY, climbStepM);
+      collision.queryGroundSurface(terrain, wx, wz, refY, climbStepM).height;
 
     for (let s = 0; s < substeps; s++) {
       if (Math.hypot(vx, vz) > 0.03 || Math.abs(steerInput) > 0.04) {

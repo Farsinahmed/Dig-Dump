@@ -46,12 +46,24 @@ export interface RockBuildOptions {
   detailLevel?: 'high' | 'low';
 }
 
+export interface RockColliderProfile {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  maxY: number;
+  gridRes: number;
+  /** Displaced top height at each `(iz * gridRes + ix)` cell in object local space (-Infinity outside silhouette). */
+  heightGrid: Float32Array;
+}
+
 export interface FracturedRockResult {
   geometry: Geometry;
   faceCount: number;
   distinctNormalCount: number;
   radius: number;
   height: number;
+  profile: RockColliderProfile;
 }
 
 function makeRng(seed: number): () => number {
@@ -588,13 +600,26 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
     );
   }
 
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
   let maxRadSq = 0;
   let maxY = 0;
   for (let i = 0; i < outPos.length; i += 3) {
-    const d2 = outPos[i] * outPos[i] + outPos[i + 2] * outPos[i + 2];
+    const px = outPos[i];
+    const py = outPos[i + 1];
+    const pz = outPos[i + 2];
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+    const d2 = px * px + pz * pz;
     if (d2 > maxRadSq) maxRadSq = d2;
-    if (outPos[i + 1] > maxY) maxY = outPos[i + 1];
+    if (py > maxY) maxY = py;
   }
+
+  const profile = extractRockColliderProfile(outPos, outIdx, minX, maxX, minZ, maxZ, maxY);
 
   const geometry = new Geometry();
   geometry.positions = outPos;
@@ -609,5 +634,100 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
     distinctNormalCount: distinctNormals.size,
     radius: Math.sqrt(maxRadSq),
     height: maxY,
+    profile,
   };
+}
+
+function pointInTriHeightXZ(
+  px: number,
+  pz: number,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): number {
+  const v0x = cx - ax;
+  const v0z = cz - az;
+  const v1x = bx - ax;
+  const v1z = bz - az;
+  const v2x = px - ax;
+  const v2z = pz - az;
+
+  const dot00 = v0x * v0x + v0z * v0z;
+  const dot01 = v0x * v1x + v0z * v1z;
+  const dot02 = v0x * v2x + v0z * v2z;
+  const dot11 = v1x * v1x + v1z * v1z;
+  const dot12 = v1x * v2x + v1z * v2z;
+
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-8) return -Infinity;
+  const inv = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * inv;
+  const v = (dot00 * dot12 - dot01 * dot02) * inv;
+  const tol = -0.025;
+  if (u < tol || v < tol || u + v > 1 - tol) return -Infinity;
+  const uc = clamp(u, 0, 1);
+  const vc = clamp(v, 0, 1);
+  const wc = Math.max(0, 1 - uc - vc);
+  const sum = uc + vc + wc || 1;
+  return (ay * wc + by * vc + cy * uc) / sum;
+}
+
+function extractRockColliderProfile(
+  pos: readonly number[],
+  idx: readonly number[],
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  maxY: number,
+  gridRes = 14,
+): RockColliderProfile {
+  const heightGrid = new Float32Array(gridRes * gridRes);
+  heightGrid.fill(-Infinity);
+  const spanX = Math.max(0.05, maxX - minX);
+  const spanZ = Math.max(0.05, maxZ - minZ);
+
+  for (let t = 0; t < idx.length; t += 3) {
+    const i0 = idx[t] * 3;
+    const i1 = idx[t + 1] * 3;
+    const i2 = idx[t + 2] * 3;
+    const ax = pos[i0];
+    const ay = pos[i0 + 1];
+    const az = pos[i0 + 2];
+    const bx = pos[i1];
+    const by = pos[i1 + 1];
+    const bz = pos[i1 + 2];
+    const cx = pos[i2];
+    const cy = pos[i2 + 1];
+    const cz = pos[i2 + 2];
+
+    const minTx = Math.min(ax, bx, cx);
+    const maxTx = Math.max(ax, bx, cx);
+    const minTz = Math.min(az, bz, cz);
+    const maxTz = Math.max(az, bz, cz);
+
+    const gMinX = Math.max(0, Math.floor(((minTx - minX) / spanX) * (gridRes - 1)));
+    const gMaxX = Math.min(gridRes - 1, Math.ceil(((maxTx - minX) / spanX) * (gridRes - 1)));
+    const gMinZ = Math.max(0, Math.floor(((minTz - minZ) / spanZ) * (gridRes - 1)));
+    const gMaxZ = Math.min(gridRes - 1, Math.ceil(((maxTz - minZ) / spanZ) * (gridRes - 1)));
+
+    for (let iz = gMinZ; iz <= gMaxZ; iz++) {
+      const pz = minZ + (iz / (gridRes - 1)) * spanZ;
+      for (let ix = gMinX; ix <= gMaxX; ix++) {
+        const px = minX + (ix / (gridRes - 1)) * spanX;
+        const h = pointInTriHeightXZ(px, pz, ax, ay, az, bx, by, bz, cx, cy, cz);
+        if (h > heightGrid[iz * gridRes + ix]) {
+          heightGrid[iz * gridRes + ix] = h;
+        }
+      }
+    }
+  }
+
+  return { minX, maxX, minZ, maxZ, maxY, gridRes, heightGrid };
 }

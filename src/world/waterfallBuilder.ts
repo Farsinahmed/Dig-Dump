@@ -13,7 +13,7 @@ import type { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
-import type { CollisionWorld } from './collisionWorld';
+import { CollisionWorld } from './collisionWorld';
 import { WATERFALL_POS, type ForestTerrain } from './forestTerrain';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 
@@ -289,15 +289,23 @@ export function buildForestWaterfall(
       transform: trsMatrix(wx, yBase, wz, 0, yaw, 0),
     });
     if (addCollider) {
-      collision.addStaticObstacle({
-        id: `wf-rock-${seed}`,
-        kind: 'circle',
-        x: wx,
-        z: wz,
-        radius: Math.max(1.2, hi.radius * collScale),
-        minY: yBase - 2,
-        maxY: yBase + hi.height + 0.4,
-      });
+      void collScale;
+      collision.addStaticObstacle(
+        CollisionWorld.createRockObbObstacle(
+          `wf-rock-${seed}`,
+          wx,
+          yBase,
+          wz,
+          yaw,
+          0,
+          0,
+          1,
+          1,
+          1,
+          hi.profile,
+          false,
+        ),
+      );
     }
   };
 

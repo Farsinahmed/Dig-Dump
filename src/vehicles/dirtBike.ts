@@ -641,7 +641,14 @@ export class DirtBike implements IVehicle {
 
     if (this.grounded) {
       const yawRadG = (this.yawDeg * Math.PI) / 180;
-      terrain.sampleNormal(this.pos.x, this.pos.z, this.normalScratch);
+      collision.queryGroundSurface(
+        terrain,
+        this.pos.x,
+        this.pos.z,
+        this.pos.y,
+        BIKE_FALL_CONFIG.maxMediumClimbStepM,
+        this.normalScratch,
+      );
       const downhillFwd =
         this.normalScratch.x * Math.sin(yawRadG) + this.normalScratch.z * Math.cos(yawRadG);
       const slopeGravity = downhillFwd * 12.0;
@@ -709,8 +716,15 @@ export class DirtBike implements IVehicle {
     // Steep cliff climb clamp
     const nextX = this.pos.x + vx * dt;
     const nextZ = this.pos.z + vz * dt;
-    terrain.sampleNormal(nextX, nextZ, this.normalScratch);
-    const nextY = terrain.sampleHeight(nextX, nextZ);
+    const nextGround = collision.queryGroundSurface(
+      terrain,
+      nextX,
+      nextZ,
+      this.pos.y,
+      BIKE_FALL_CONFIG.maxMediumClimbStepM,
+      this.normalScratch,
+    );
+    const nextY = nextGround.height;
 
     if (
       this.grounded &&
@@ -733,7 +747,7 @@ export class DirtBike implements IVehicle {
     const subDt = dt / substeps;
 
     const sampleBikeGround = (wx: number, wz: number, refY: number) =>
-      collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), refY, climbLimitM);
+      collision.queryGroundSurface(terrain, wx, wz, refY, climbLimitM).height;
 
     this.suspState.posY = this.pos.y;
     this.suspState.verticalVel = this.verticalVel;

@@ -1078,7 +1078,7 @@ export class Excavator implements IVehicle {
       this.waterDepth = water.depth;
     }
     const slopeNormal = new Vec3(0, 1, 0);
-    terrain.sampleNormal(this.pos.x, this.pos.z, slopeNormal);
+    collision.queryGroundSurface(terrain, this.pos.x, this.pos.z, this.pos.y, 0.72, slopeNormal);
     const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
 
     // Tracked cleats hold gentle slopes (<= 18 deg) firmly; slide only on very steep slopes
@@ -1447,7 +1447,7 @@ export class Excavator implements IVehicle {
 
     const sampleTrack = (wx: number, wz: number) =>
       collision
-        ? collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), this.pos.y, 0.72)
+        ? collision.queryGroundSurface(terrain, wx, wz, this.pos.y, 0.72).height
         : terrain.sampleHeight(wx, wz);
 
     // Sample 6 grouser points along left & right tracks + center carbody belly

@@ -582,7 +582,14 @@ export class OffRoadJeep implements IVehicle {
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
 
-    terrain.sampleNormal(this.pos.x, this.pos.z, this.slopeNormalScratch);
+    collision.queryGroundSurface(
+      terrain,
+      this.pos.x,
+      this.pos.z,
+      this.pos.y,
+      JEEP_CLIMB_CONFIG.maxMediumClimbStepM,
+      this.slopeNormalScratch,
+    );
     const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
     const slopePull = downhillFwd * 10.8;
 
@@ -641,13 +648,7 @@ export class OffRoadJeep implements IVehicle {
     this.suspState.rollVel = this.rollVel;
 
     const sampleCorner = (wx: number, wz: number, refY: number) =>
-      collision.sampleDriveSurfaceHeight(
-        wx,
-        wz,
-        terrain.sampleHeight(wx, wz),
-        refY,
-        climbStepM,
-      );
+      collision.queryGroundSurface(terrain, wx, wz, refY, climbStepM).height;
 
     for (let s = 0; s < substeps; s++) {
       if (Math.hypot(vx, vz) > 0.03) {

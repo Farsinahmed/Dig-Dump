@@ -156,7 +156,7 @@ export class ColliderDebugVisualizer {
       [hw, -hl],
       [hw, hl],
       [-hw, hl],
-    ].map(([lx, lz]) => [cx + lx * c - lz * s, cz + lx * s + lz * c]);
+    ].map(([lx, lz]) => [cx + lx * c + lz * s, cz - lx * s + lz * c]);
 
     for (let i = 0; i < 4; i++) {
       const [ax, az] = corners[i];

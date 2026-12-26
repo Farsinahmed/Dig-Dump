@@ -16,6 +16,26 @@ import {
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrainTypes';
+import type { RockColliderProfile } from './rockGenerator';
+
+export interface RockInstanceSurface {
+  originX: number;
+  originY: number;
+  originZ: number;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  profile: RockColliderProfile;
+}
+
+export interface GroundQueryHit {
+  height: number;
+  normal: Vec3;
+  kind: 'terrain' | 'bridge' | 'rock';
+}
 
 export interface StaticCircleObstacle extends CircleFootprint {
   id: string;
@@ -23,6 +43,7 @@ export interface StaticCircleObstacle extends CircleFootprint {
   maxY?: number;
   climbable?: boolean;
   topY?: number;
+  rockSurface?: RockInstanceSurface;
 }
 
 export interface StaticObbObstacle extends ObbFootprint {
@@ -31,6 +52,7 @@ export interface StaticObbObstacle extends ObbFootprint {
   maxY?: number;
   climbable?: boolean;
   topY?: number;
+  rockSurface?: RockInstanceSurface;
 }
 
 export type StaticObstacle = StaticCircleObstacle | StaticObbObstacle;
@@ -380,6 +402,220 @@ export class CollisionWorld {
   }
 
   /**
+   * Builds an exact rotated OBB + displaced-mesh height collider from a `RockColliderProfile`
+   * (matches final displaced, scaled, and rotated rock silhouette within ~8 cm).
+   */
+  static createRockObbObstacle(
+    id: string,
+    originX: number,
+    originY: number,
+    originZ: number,
+    yawDeg: number,
+    pitchDeg: number,
+    rollDeg: number,
+    scaleX: number,
+    scaleY: number,
+    scaleZ: number,
+    profile: RockColliderProfile,
+    climbableOverride?: boolean,
+  ): StaticObbObstacle {
+    const yawRad = (yawDeg * Math.PI) / 180;
+    const c = Math.cos(yawRad);
+    const s = Math.sin(yawRad);
+    const cxLocal = (profile.minX + profile.maxX) * 0.5 * scaleX;
+    const czLocal = (profile.minZ + profile.maxZ) * 0.5 * scaleZ;
+    const worldX = originX + cxLocal * c + czLocal * s;
+    const worldZ = originZ - cxLocal * s + czLocal * c;
+    const maxHeightM = profile.maxY * scaleY;
+    const climbable = climbableOverride ?? maxHeightM <= 1.38;
+
+    return {
+      id,
+      kind: 'obb',
+      x: worldX,
+      z: worldZ,
+      halfWidth: Math.max(0.18, (profile.maxX - profile.minX) * 0.5 * scaleX),
+      halfLength: Math.max(0.18, (profile.maxZ - profile.minZ) * 0.5 * scaleZ),
+      yawRad,
+      minY: originY - 0.15,
+      maxY: originY + maxHeightM + 0.08,
+      climbable,
+      topY: originY + maxHeightM,
+      rockSurface: {
+        originX,
+        originY,
+        originZ,
+        yawDeg,
+        pitchDeg,
+        rollDeg,
+        scaleX,
+        scaleY,
+        scaleZ,
+        profile,
+      },
+    };
+  }
+
+  sampleRockSurfaceAt(surf: RockInstanceSurface, worldX: number, worldZ: number): number {
+    const p = surf.profile;
+    const yawRad = (surf.yawDeg * Math.PI) / 180;
+    const cosY = Math.cos(yawRad);
+    const sinY = Math.sin(yawRad);
+    const dx = worldX - surf.originX;
+    const dz = worldZ - surf.originZ;
+    const lxWorld = dx * cosY - dz * sinY;
+    const lzWorld = dx * sinY + dz * cosY;
+    const sx = Math.max(0.05, surf.scaleX);
+    const sy = Math.max(0.05, surf.scaleY);
+    const sz = Math.max(0.05, surf.scaleZ);
+    const lx = lxWorld / sx;
+    const lz = lzWorld / sz;
+
+    if (lx < p.minX - 0.04 || lx > p.maxX + 0.04 || lz < p.minZ - 0.04 || lz > p.maxZ + 0.04) {
+      return -Infinity;
+    }
+
+    const spanX = Math.max(0.05, p.maxX - p.minX);
+    const spanZ = Math.max(0.05, p.maxZ - p.minZ);
+    const gx = clamp(((lx - p.minX) / spanX) * (p.gridRes - 1), 0, p.gridRes - 1);
+    const gz = clamp(((lz - p.minZ) / spanZ) * (p.gridRes - 1), 0, p.gridRes - 1);
+
+    const ix0 = Math.floor(gx);
+    const iz0 = Math.floor(gz);
+    const ix1 = Math.min(p.gridRes - 1, ix0 + 1);
+    const iz1 = Math.min(p.gridRes - 1, iz0 + 1);
+    const fx = gx - ix0;
+    const fz = gz - iz0;
+
+    const g = p.heightGrid;
+    const n = p.gridRes;
+    const h00 = g[iz0 * n + ix0];
+    const h10 = g[iz0 * n + ix1];
+    const h01 = g[iz1 * n + ix0];
+    const h11 = g[iz1 * n + ix1];
+    const w00 = h00 > -1e6 ? (1 - fx) * (1 - fz) : 0;
+    const w10 = h10 > -1e6 ? fx * (1 - fz) : 0;
+    const w01 = h01 > -1e6 ? (1 - fx) * fz : 0;
+    const w11 = h11 > -1e6 ? fx * fz : 0;
+    const wSum = w00 + w10 + w01 + w11;
+    if (wSum <= 0.05) return -Infinity;
+
+    const localY =
+      ((w00 > 0 ? h00 * w00 : 0) +
+        (w10 > 0 ? h10 * w10 : 0) +
+        (w01 > 0 ? h01 * w01 : 0) +
+        (w11 > 0 ? h11 * w11 : 0)) /
+      wSum;
+
+    const pitchRad = (surf.pitchDeg * Math.PI) / 180;
+    const rollRad = (surf.rollDeg * Math.PI) / 180;
+    const relY =
+      localY * sy * Math.cos(pitchRad) * Math.cos(rollRad) -
+      lzWorld * Math.sin(pitchRad) +
+      lxWorld * Math.sin(rollRad);
+    return surf.originY + relY;
+  }
+
+  /**
+   * Unified single ground surface query across terrain, climbable rocks, ledges, and bridges.
+   * Returns world surface elevation AND exact surface normal for all vehicles, bike, and player.
+   */
+  queryGroundSurface(
+    terrain: TerrainSurface,
+    x: number,
+    z: number,
+    refY?: number,
+    maxStepM = 1.25,
+    outNormal = new Vec3(0, 1, 0),
+  ): GroundQueryHit {
+    const baseY = terrain.sampleHeight(x, z);
+    terrain.sampleNormal(x, z, outNormal);
+    const curRefY = refY ?? baseY;
+    let bestY = baseY;
+    let bestRock: RockInstanceSurface | null = null;
+    let hitKind: 'terrain' | 'bridge' | 'rock' =
+      Math.abs(x - 76) <= 16.4 && Math.abs(z) <= 5.05 ? 'bridge' : 'terrain';
+
+    for (const list of [this.staticObstacles, this.streamedObstacles]) {
+      for (let i = 0; i < list.length; i++) {
+        const obs = list[i];
+        if (obs.rockSurface) {
+          const boundR =
+            obs.kind === 'circle'
+              ? obs.radius + 0.2
+              : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
+          if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
+          const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
+          if (ry <= bestY) continue;
+          if (obs.climbable || ry - curRefY <= maxStepM + 0.3) {
+            bestY = ry;
+            bestRock = obs.rockSurface;
+            hitKind = 'rock';
+          }
+          continue;
+        }
+
+        if (!obs.climbable) continue;
+        const baseObsY = obs.minY ?? baseY;
+        const topY = obs.topY ?? obs.maxY ?? baseY;
+        if (topY - curRefY > maxStepM + 0.25) continue;
+
+        if (obs.kind === 'circle') {
+          const dx = x - obs.x;
+          const dz = z - obs.z;
+          const r2 = obs.radius * obs.radius;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= r2) continue;
+          const t = Math.sqrt(d2) / obs.radius;
+          const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
+          const surfY = Math.max(baseY, baseObsY + Math.max(0, topY - baseObsY) * dome);
+          if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
+            bestY = surfY;
+            bestRock = null;
+            hitKind = 'rock';
+            const slopeMag = (0.72 * (topY - baseObsY)) / Math.max(0.25, obs.radius * dome);
+            const inv = 1 / Math.hypot(dx * slopeMag, obs.radius, dz * slopeMag);
+            outNormal.set(dx * slopeMag * inv, obs.radius * inv, dz * slopeMag * inv).normalize();
+          }
+        } else {
+          const dx = x - obs.x;
+          const dz = z - obs.z;
+          const cos = Math.cos(obs.yawRad);
+          const sin = Math.sin(obs.yawRad);
+          const lx = Math.abs(dx * cos - dz * sin);
+          const lz = Math.abs(dx * sin + dz * cos);
+          if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
+          const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
+          const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
+          const ramp = Math.min(edgeX, edgeZ);
+          const surfY = Math.max(baseY, baseY + Math.max(0, topY - baseY) * ramp);
+          if (surfY > bestY && surfY - curRefY <= maxStepM + 0.25) {
+            bestY = surfY;
+            bestRock = null;
+            hitKind = 'rock';
+            outNormal.set(0, 1, 0);
+          }
+        }
+      }
+    }
+
+    if (bestRock) {
+      const eps = 0.2;
+      const hL = this.sampleRockSurfaceAt(bestRock, x - eps, z);
+      const hR = this.sampleRockSurfaceAt(bestRock, x + eps, z);
+      const hD = this.sampleRockSurfaceAt(bestRock, x, z - eps);
+      const hU = this.sampleRockSurfaceAt(bestRock, x, z + eps);
+      const sL = hL > -1e6 ? hL : bestY;
+      const sR = hR > -1e6 ? hR : bestY;
+      const sD = hD > -1e6 ? hD : bestY;
+      const sU = hU > -1e6 ? hU : bestY;
+      outNormal.set(sL - sR, eps * 2, sD - sU).normalize();
+    }
+
+    return { height: bestY, normal: outNormal, kind: hitKind };
+  }
+
+  /**
    * Samples driveable ground elevation including small & medium climbable rocks/ledges
    * so individual vehicle wheels follow stone contours and trigger suspension compression.
    */
@@ -394,6 +630,18 @@ export class CollisionWorld {
     for (const list of [this.staticObstacles, this.streamedObstacles]) {
       for (let i = 0; i < list.length; i++) {
         const obs = list[i];
+        if (obs.rockSurface) {
+          const boundR =
+            obs.kind === 'circle'
+              ? obs.radius + 0.2
+              : Math.hypot(obs.halfWidth, obs.halfLength) + 0.25;
+          if (Math.abs(x - obs.x) > boundR || Math.abs(z - obs.z) > boundR) continue;
+          const ry = this.sampleRockSurfaceAt(obs.rockSurface, x, z);
+          if (ry > bestY && (obs.climbable || ry - vehicleY <= maxStepM + 0.3)) {
+            bestY = ry;
+          }
+          continue;
+        }
         if (!obs.climbable) continue;
         const baseY = obs.minY ?? baseGroundY;
         const topY = obs.topY ?? obs.maxY ?? baseGroundY;
@@ -414,8 +662,8 @@ export class CollisionWorld {
         } else {
           const dx = x - obs.x;
           const dz = z - obs.z;
-          const cos = Math.cos(-obs.yawRad);
-          const sin = Math.sin(-obs.yawRad);
+          const cos = Math.cos(obs.yawRad);
+          const sin = Math.sin(obs.yawRad);
           const lx = Math.abs(dx * cos - dz * sin);
           const lz = Math.abs(dx * sin + dz * cos);
           if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
@@ -482,7 +730,7 @@ export class CollisionWorld {
       for (let i = 0; i < list.length; i++) {
         const obs = list[i];
         if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
-        if (climbAllowance && obs.climbable) {
+        if (climbAllowance && obs.climbable && !obs.rockSurface) {
           const rockTop = obs.topY ?? obs.maxY ?? (climbAllowance.vehicleY + 1);
           if (rockTop - climbAllowance.vehicleY <= climbAllowance.maxStepM) {
             continue;
@@ -490,6 +738,29 @@ export class CollisionWorld {
         }
         const res = this.pushOutFromFootprint(rx, rz, radius, obs);
         if (res.hit) {
+          if (obs.rockSurface) {
+            // Sample displaced rock surface right at the vehicle contact side instead of empty corners
+            const probeX = rx - res.nx * radius * 0.65;
+            const probeZ = rz - res.nz * radius * 0.65;
+            let rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, probeX, probeZ);
+            if (rockSurfY <= -1e6) {
+              rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.35, rz - res.nz * radius * 0.35);
+            }
+            if (rockSurfY <= -1e6) {
+              // Empty pocket outside irregular displaced rock contour -> do not phantom-block
+              continue;
+            }
+            if (climbAllowance) {
+              const localBaseY = Math.max(climbAllowance.vehicleY, obs.rockSurface.originY);
+              if (
+                (obs.climbable && rockSurfY - localBaseY <= climbAllowance.maxStepM) ||
+                (rockSurfY - climbAllowance.vehicleY <= climbAllowance.maxStepM &&
+                  rockSurfY <= minY + climbAllowance.maxStepM + 0.25)
+              ) {
+                continue;
+              }
+            }
+          }
           rx = res.x;
           rz = res.z;
           collided = true;
@@ -924,8 +1195,8 @@ export class CollisionWorld {
 
     const dx = cx - fp.x;
     const dz = cz - fp.z;
-    const cos = Math.cos(-fp.yawRad);
-    const sin = Math.sin(-fp.yawRad);
+    const cos = Math.cos(fp.yawRad);
+    const sin = Math.sin(fp.yawRad);
     const lx = dx * cos - dz * sin;
     const lz = dx * sin + dz * cos;
 
@@ -965,10 +1236,10 @@ export class CollisionWorld {
 
     const wCos = Math.cos(fp.yawRad);
     const wSin = Math.sin(fp.yawRad);
-    const wx = pushLx * wCos - pushLz * wSin;
-    const wz = pushLx * wSin + pushLz * wCos;
-    const wnx = localNx * wCos - localNz * wSin;
-    const wnz = localNx * wSin + localNz * wCos;
+    const wx = pushLx * wCos + pushLz * wSin;
+    const wz = -pushLx * wSin + pushLz * wCos;
+    const wnx = localNx * wCos + localNz * wSin;
+    const wnz = -localNx * wSin + localNz * wCos;
 
     return {
       hit: true,

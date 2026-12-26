@@ -28,7 +28,7 @@ import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
-import type { CollisionWorld, StaticObstacle } from './collisionWorld';
+import { CollisionWorld, type StaticObstacle } from './collisionWorld';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { buildForestWaterfall } from './waterfallBuilder';
 import {
@@ -537,17 +537,22 @@ export function buildForestEnvironment(
       geometry: builtLo.geometry,
       transform: trsMatrix(w.x, wy - 0.75, w.z, w.pitchDeg, w.yawDeg, 0),
     });
-    collision.addStaticObstacle({
-      id: `quarry-wall-${i}`,
-      kind: 'obb',
-      x: w.x,
-      z: w.z,
-      halfWidth: Math.max(1.25, w.sx * 0.78),
-      halfLength: Math.max(1.15, w.sz * 0.76),
-      yawRad: (w.yawDeg * Math.PI) / 180,
-      minY: wy - 1.5,
-      maxY: wy + builtHi.height + 0.3,
-    });
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        `quarry-wall-${i}`,
+        w.x,
+        wy - 0.75,
+        w.z,
+        w.yawDeg,
+        w.pitchDeg,
+        0,
+        1,
+        1,
+        1,
+        builtHi.profile,
+        false,
+      ),
+    );
   }
 
   // Irregular fallen boulder piles & angular chunks at cliff feet (clear of bays, routes & workstation)
@@ -608,15 +613,21 @@ export function buildForestEnvironment(
       geometry: builtLo.geometry,
       transform: trsMatrix(b.x, by - 0.3, b.z, 0, b.yaw, 0),
     });
-    collision.addStaticObstacle({
-      id: `quarry-boulder-${i}`,
-      kind: 'circle',
-      x: b.x,
-      z: b.z,
-      radius: builtHi.radius * 0.65,
-      minY: by - 1.0,
-      maxY: by + builtHi.height + 0.3,
-    });
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        `quarry-boulder-${i}`,
+        b.x,
+        by - 0.3,
+        b.z,
+        b.yaw,
+        0,
+        0,
+        1,
+        1,
+        1,
+        builtHi.profile,
+      ),
+    );
   }
 
   // Scattered low flat slabs, embedded rock ledges, chipped rubble & floor stones across quarry base
@@ -661,17 +672,22 @@ export function buildForestEnvironment(
       geometry: built.geometry,
       transform: trsMatrix(rx, ry - 0.16, rz, 0, rYaw, 0),
     });
-    collision.addStaticObstacle({
-      id: `quarry-rubble-${i}`,
-      kind: 'circle',
-      x: rx,
-      z: rz,
-      radius: built.radius * 0.72,
-      minY: ry - 0.16,
-      maxY: ry + Math.min(0.62, built.height),
-      climbable: true,
-      topY: ry + Math.min(0.55, built.height * 0.72),
-    });
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        `quarry-rubble-${i}`,
+        rx,
+        ry - 0.16,
+        rz,
+        rYaw,
+        0,
+        0,
+        1,
+        1,
+        1,
+        built.profile,
+        true,
+      ),
+    );
   }
 
   // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, clear of bays/paths/dig piles)
@@ -716,25 +732,32 @@ export function buildForestEnvironment(
     const sx = 0.52 + sRoll * 1.15;
     const sy = 0.36 + hash2d(i, 43, 4) * 0.92;
     const sz = 0.52 + hash2d(i, 47, 5) * 1.1;
+    const qPitch = (hash2d(i, 53, 6) - 0.5) * 18;
+    const qYaw = hash2d(i, 59, 7) * 360;
+    const qRoll = (hash2d(i, 61, 8) - 0.5) * 16;
     qsPos.set(wx, wy - 0.12 * sy, wz);
-    qsRot.setFromEulerAngles((hash2d(i, 53, 6) - 0.5) * 18, hash2d(i, 59, 7) * 360, (hash2d(i, 61, 8) - 0.5) * 16);
+    qsRot.setFromEulerAngles(qPitch, qYaw, qRoll);
     qsScl.set(sx, sy, sz);
     qsMat.setTRS(qsPos, qsRot, qsScl);
     quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
 
     const estH = quarryScatterBase.height * sy * 0.85;
     if (estH >= 0.22) {
-      collision.addStaticObstacle({
-        id: `quarry-scatter-${nQuarryScatter}`,
-        kind: 'circle',
-        x: wx,
-        z: wz,
-        radius: quarryScatterBase.radius * Math.max(sx, sz) * 0.7,
-        minY: wy - 0.12 * sy,
-        maxY: wy + estH,
-        climbable: estH <= 1.28,
-        topY: wy + estH * 0.85,
-      });
+      collision.addStaticObstacle(
+        CollisionWorld.createRockObbObstacle(
+          `quarry-scatter-${nQuarryScatter}`,
+          wx,
+          wy - 0.12 * sy,
+          wz,
+          qYaw,
+          qPitch,
+          qRoll,
+          sx,
+          sy,
+          sz,
+          quarryScatterBase.profile,
+        ),
+      );
     }
   }
   uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter);
@@ -1345,25 +1368,22 @@ export function buildForestEnvironment(
           const sclY = (inWaterEdge ? 0.6 : 0.75) + hash2d(cx, cz, 385 + i) * 0.65;
           const sclZ = (inWaterEdge ? 0.65 : 0.85) + hash2d(cx, cz, 390 + i) * 0.75;
           const pitchTilt = (hash2d(cx, cz, 395 + i) - 0.5) * 14;
+          const rockYaw = hash2d(cx, cz, 400 + i) * 360;
           tmpPos.set(wx, wy - 0.24, wz);
-          tmpRot.setFromEulerAngles(pitchTilt, hash2d(cx, cz, 400 + i) * 360, 0);
+          tmpRot.setFromEulerAngles(pitchTilt, rockYaw, 0);
           tmpScl.set(sclX, sclY, sclZ);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
 
-          let colRadius = 0;
-          let colHeight = 1.6 * sclY;
+          let rockProfile = builtForestBoulder.profile;
           if (roll < 0.45 && nRockBoulders < MAX_ROCK_BOULDERS) {
             rockBoulders.matrices.set(tmpMat.data, nRockBoulders++ * 16);
-            colRadius = builtForestBoulder.radius * Math.max(sclX, sclZ) * 0.66;
-            colHeight = builtForestBoulder.height * sclY;
+            rockProfile = builtForestBoulder.profile;
           } else if (roll < 0.72 && nRockSlabs < MAX_ROCK_SLABS) {
             rockSlabs.matrices.set(tmpMat.data, nRockSlabs++ * 16);
-            colRadius = builtForestSlab.radius * Math.max(sclX, sclZ) * 0.66;
-            colHeight = builtForestSlab.height * sclY;
+            rockProfile = builtForestSlab.profile;
           } else if (nRockChunks < MAX_ROCK_CHUNKS) {
             rockChunks.matrices.set(tmpMat.data, nRockChunks++ * 16);
-            colRadius = builtForestChunk.radius * Math.max(sclX, sclZ) * 0.66;
-            colHeight = builtForestChunk.height * sclY;
+            rockProfile = builtForestChunk.profile;
           } else {
             continue;
           }
@@ -1372,17 +1392,21 @@ export function buildForestEnvironment(
             rapidFoamSpots.push({ x: wx, y: proc.waterSurfaceY + 0.18, z: wz });
           }
 
-          streamedObstacles.push({
-            id: `rock-${cx}-${cz}-${i}`,
-            kind: 'circle',
-            x: wx,
-            z: wz,
-            radius: Math.max(0.65, colRadius),
-            minY: wy - 0.24,
-            maxY: wy + colHeight,
-            climbable: colHeight <= 1.28,
-            topY: wy + Math.max(0.24, colHeight * 0.78),
-          });
+          streamedObstacles.push(
+            CollisionWorld.createRockObbObstacle(
+              `rock-${cx}-${cz}-${i}`,
+              wx,
+              wy - 0.24,
+              wz,
+              rockYaw,
+              pitchTilt,
+              0,
+              sclX,
+              sclY,
+              sclZ,
+              rockProfile,
+            ),
+          );
         }
 
         // Fallen Logs
