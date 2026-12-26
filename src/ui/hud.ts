@@ -64,6 +64,7 @@ export interface HudViewState {
   showBrakeBtn: boolean;
   showHornBtn?: boolean;
   showLightsBtn?: boolean;
+  showDriftBtn?: boolean;
   lightMode?: LightMode;
   parkingBrakeOn: boolean;
   showLoaderArmBtns: boolean;
@@ -120,6 +121,7 @@ export class HudController {
   private readonly tbtnBrake: HTMLButtonElement;
   private readonly tbtnHorn: HTMLButtonElement;
   private readonly tbtnLights: HTMLButtonElement;
+  private readonly tbtnDrift: HTMLButtonElement;
   private readonly tbtnArmUp: HTMLButtonElement;
   private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
@@ -261,6 +263,7 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
             <button type="button" class="touch-btn" id="tbtn-lights" style="display:none">Lights (L)</button>
             <button type="button" class="touch-btn" id="tbtn-horn" style="display:none">Horn (H)</button>
+            <button type="button" class="touch-btn" id="tbtn-drift" style="display:none">Drift (Space)</button>
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
             <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
@@ -487,6 +490,7 @@ export class HudController {
     this.tbtnBrake = document.getElementById('tbtn-brake') as HTMLButtonElement;
     this.tbtnLights = document.getElementById('tbtn-lights') as HTMLButtonElement;
     this.tbtnHorn = document.getElementById('tbtn-horn') as HTMLButtonElement;
+    this.tbtnDrift = document.getElementById('tbtn-drift') as HTMLButtonElement;
     this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
     this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
@@ -607,6 +611,7 @@ export class HudController {
       btnBrake: this.tbtnBrake,
       btnHorn: this.tbtnHorn,
       btnLights: this.tbtnLights,
+      btnDrift: this.tbtnDrift,
       btnArmUp: this.tbtnArmUp,
       btnArmDown: this.tbtnArmDown,
     };
@@ -984,6 +989,7 @@ export class HudController {
     this.tbtnLights.classList.toggle('active', lightsOn);
     this.tbtnArmUp.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
+    this.tbtnDrift.style.display = state.showDriftBtn ? 'inline-flex' : 'none';
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
     this.tbtnAction.textContent = state.actionBtnLabel;
     this.tbtnDrop.style.display = state.showDropBtn ? 'inline-flex' : 'none';

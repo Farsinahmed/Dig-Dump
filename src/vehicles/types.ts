@@ -30,6 +30,8 @@ export interface ControlInput {
   moveZ: number;
   /** True while Space / Jump button is held. */
   jumpHeld: boolean;
+  /** True while Space / Handbrake / mobile Drift button is held for Jeep drifting. */
+  driftHeld?: boolean;
   /** Edge-triggered jump press for the current fixed step. */
   jumpJustPressed: boolean;
   /** True while E / Dig button / primary pointer hold is active. */
@@ -115,6 +117,8 @@ export interface CameraTargetConfig {
   freezeAutoFollow?: boolean;
   /** True when Excavator cab is actively rotating under user aim/steer. */
   isRotatingCab?: boolean;
+  /** Active Jeep drift slip angle in degrees for slight camera lag feel. */
+  driftSlipDeg?: number;
 }
 
 export interface VehicleHudState {

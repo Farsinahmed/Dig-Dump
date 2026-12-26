@@ -1184,6 +1184,11 @@ async function bootstrap(): Promise<void> {
           trailKind,
           waterSample.surfaceY,
         );
+        if (active.id === 'jeep' && jeep.getDriftState().active && wDepth <= 0.05) {
+          const [rwL, rwR] = jeep.getRearWheelWorldPositions();
+          trails.stamp(rwL.x, rwL.z, activeTf.yaw, 0.44, 1.45, terrain, 'wet');
+          trails.stamp(rwR.x, rwR.z, activeTf.yaw, 0.44, 1.45, terrain, 'wet');
+        }
         if (wDepth > 0.08 && quality !== 'eco') {
           particles.emitSplash(
             activeTf.position.x,
@@ -1481,6 +1486,8 @@ async function bootstrap(): Promise<void> {
                 signedSpeedMs: jpAudio.signedSpeed,
                 throttle: jpAudio.throttle,
                 loadStrain: Math.min(1, jpAudio.loadStrain + mudStrain),
+                skidIntensity: jpAudio.skidIntensity,
+                skidSurface: jpAudio.skidSurface,
                 isBike: false,
                 isReversing: jpAudio.signedSpeed < -0.45,
                 isSeated,
@@ -1589,6 +1596,7 @@ async function bootstrap(): Promise<void> {
         dropBtnLabel: 'Drop',
         showBrakeBtn: brakeSupported,
         showHornBtn,
+        showDriftBtn: vehicleManager.isVehicleSeated() && active.id === 'jeep',
         showLightsBtn: vehicleManager.isVehicleSeated() && active.getHeadlightPose !== undefined,
         lightMode: vehicleManager.isVehicleSeated() ? (active.getLightMode?.() ?? 'off') : 'off',
         parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
@@ -1782,6 +1790,35 @@ async function bootstrap(): Promise<void> {
             break;
           }
         }
+      },
+      stepJeepDriftDemo() {
+        vehicleManager.switchImmediate('jeep');
+        jeep.restore({ x: -8, y: terrain.sampleHeight(-8, -16), z: -16, yaw: 10 });
+        jeep.enter();
+        const dt = 1 / 60;
+        const baseIn = input.consumeStepInput(0);
+        for (let i = 0; i < 75; i++) {
+          jeep.fixedUpdate(dt, { ...baseIn, moveZ: 1, moveX: 0, jumpHeld: false, driftHeld: false }, terrain, collision, []);
+        }
+        for (let i = 0; i < 32; i++) {
+          jeep.fixedUpdate(dt, { ...baseIn, moveZ: 1, moveX: 1, jumpHeld: true, driftHeld: true }, terrain, collision, []);
+          if (i % 3 === 0) {
+            const [rwL, rwR] = jeep.getRearWheelWorldPositions();
+            const yaw = jeep.getTransform().yaw;
+            trails.stamp(rwL.x, rwL.z, yaw, 0.44, 1.45, terrain, 'wet');
+            trails.stamp(rwR.x, rwR.z, yaw, 0.44, 1.45, terrain, 'wet');
+          }
+          particles.step(dt, terrain);
+        }
+        trails.stepAndFlush(dt);
+        jeep.updateVisuals();
+        const jTf = jeep.getTransform();
+        return {
+          pos: [jTf.position.x, jTf.position.y, jTf.position.z],
+          yaw: jTf.yaw,
+          drift: jeep.getDriftState(),
+          totalDc: app.stats.drawCalls.total,
+        };
       },
       getStats() {
         const dc = app.stats.drawCalls;

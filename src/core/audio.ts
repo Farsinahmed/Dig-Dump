@@ -18,6 +18,9 @@ export interface EngineTelemetry {
   throttle: number;
   /** Combined load strain [0..1] from slope steepness, cargo load, and water/mud depth. */
   loadStrain: number;
+  /** Tire drift / skid intensity [0..1] for surface-dependent skid SFX. */
+  skidIntensity?: number;
+  skidSurface?: 'dirt' | 'grass' | 'mud' | 'wet';
   isBike: boolean;
   bikeToneScale?: number;
   isReversing: boolean;
@@ -196,6 +199,8 @@ export class ProceduralAudio {
   private trackGain: GainNode | null = null;
   private pourGain: GainNode | null = null;
   private pourFilter: BiquadFilterNode | null = null;
+  private skidGain: GainNode | null = null;
+  private skidFilter: BiquadFilterNode | null = null;
   private reverseBeepTimer = 0;
 
   // Forest, 3D River / Waterfall & Rain Ambience
@@ -383,6 +388,21 @@ export class ProceduralAudio {
     this.pourFilter.connect(this.pourGain);
     this.pourGain.connect(this.vehicleSfxPanner);
     pourSrc.start();
+
+    // Tire skid / gravel / mud-hiss loop for Jeep drifting
+    const skidSrc = ctx.createBufferSource();
+    skidSrc.buffer = this.pinkNoise;
+    skidSrc.loop = true;
+    this.skidFilter = ctx.createBiquadFilter();
+    this.skidFilter.type = 'bandpass';
+    this.skidFilter.frequency.value = 1350;
+    this.skidFilter.Q.value = 1.65;
+    this.skidGain = ctx.createGain();
+    this.skidGain.gain.value = 0;
+    skidSrc.connect(this.skidFilter);
+    this.skidFilter.connect(this.skidGain);
+    this.skidGain.connect(this.vehicleSfxPanner);
+    skidSrc.start();
 
     // Forest/Basin Wind & Leaves Ambience Loops
     const windSrc = ctx.createBufferSource();
@@ -670,6 +690,7 @@ export class ProceduralAudio {
       this.hydGain?.gain.setTargetAtTime(0, t, 0.08);
       this.trackGain?.gain.setTargetAtTime(0, t, 0.08);
       this.pourGain?.gain.setTargetAtTime(0, t, 0.08);
+      this.skidGain?.gain.setTargetAtTime(0, t, 0.08);
       this.reverseBeepTimer = 0;
     } else {
       const speedNorm = clamp(tele.speedKmh / 55, 0, 1);
@@ -729,6 +750,21 @@ export class ProceduralAudio {
       const pourActive = tele.excavatorBucketScrape || tele.excavatorPouring || tele.truckDumping;
       this.pourFilter?.frequency.setTargetAtTime(tele.excavatorBucketScrape ? 520 : 980, t, 0.05);
       this.pourGain.gain.setTargetAtTime(pourActive ? 0.38 : 0, t, 0.06);
+
+      // Tire drift / skid sound modulated by surface (dirt / grass / mud / wet)
+      if (this.skidGain && this.skidFilter) {
+        const skidAmt = clamp(tele.skidIntensity ?? 0, 0, 1);
+        const surfFreq =
+          tele.skidSurface === 'wet'
+            ? 1920
+            : tele.skidSurface === 'mud'
+              ? 640
+              : tele.skidSurface === 'grass'
+                ? 1180
+                : 1480;
+        this.skidFilter.frequency.setTargetAtTime(surfFreq + speedNorm * 280, t, 0.06);
+        this.skidGain.gain.setTargetAtTime(skidAmt > 0.05 ? skidAmt * 0.42 : 0, t, 0.06);
+      }
 
       // Haul truck reverse warning beep
       if ((wantedKind === 'truck' || wantedKind === 'haul') && tele.isReversing) {

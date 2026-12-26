@@ -6,6 +6,7 @@ import {
   MeshInstance,
   Quat,
   RoundedBoxGeometry,
+  SphereGeometry,
   Vec3,
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
@@ -14,6 +15,7 @@ import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryB
 import { createPaintableMesh, type PaintableMeshHandle } from '../core/paintSystem';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
+import { sampleProceduralForest } from '../world/forestTerrain';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import { ParticlePool } from '../core/particlePool';
 import { WheelBatcher } from './wheelBatcher';
@@ -90,6 +92,19 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
  * strong hill/rock climbing torque, open-top roll-cage + 7-slot grille detail,
  * visible seated driver, 4x4 water fording, slope rollback, and parking brake.
  */
+export type JeepSurfaceKind = 'dirt' | 'grass' | 'mud' | 'wet';
+
+export const JEEP_DRIFT_CONFIG = {
+  minStartSpeedMs: 4.2,
+  minSustainSpeedMs: 2.2,
+  surfaces: {
+    dirt: { latGrip: 4.6, drag: 1.38, maxSlipDeg: 46 },
+    grass: { latGrip: 3.25, drag: 1.15, maxSlipDeg: 52 },
+    mud: { latGrip: 3.0, drag: 2.55, maxSlipDeg: 48 },
+    wet: { latGrip: 2.4, drag: 1.45, maxSlipDeg: 58 },
+  },
+} as const;
+
 export class OffRoadJeep implements IVehicle {
   readonly id = 'jeep' as const;
   readonly label = 'Off-Road Jeep';
@@ -97,6 +112,7 @@ export class OffRoadJeep implements IVehicle {
   readonly entity: Entity;
   private readonly chassisPivot: Entity;
   private readonly seatAnchor: Entity;
+  private readonly antennaPivot: Entity;
   private readonly chassisQuatScratch = new Quat();
 
   private readonly wheelSlots: number[] = [];
@@ -107,6 +123,16 @@ export class OffRoadJeep implements IVehicle {
   private yawDeg = -18;
   private speed = 0;
   private speedKmh = 0;
+  private velX = 0;
+  private velZ = 0;
+  private driftIntensity = 0;
+  private driftSlipDeg = 0;
+  private driftBodyRollDeg = 0;
+  private driftSurface: JeepSurfaceKind = 'dirt';
+  private antPitchDeg = 0;
+  private antRollDeg = 0;
+  private antPitchVel = 0;
+  private antRollVel = 0;
   private lastThrottle = 0;
   private lastSteer = 0;
   private verticalVel = 0;
@@ -164,6 +190,39 @@ export class OffRoadJeep implements IVehicle {
     this.seatAnchor = new Entity('OffRoadJeepSeatAnchor');
     this.seatAnchor.setLocalPosition(-0.34, 1.08, -0.05);
     this.chassisPivot.addChild(this.seatAnchor);
+
+    // Flexible whip radio antenna mounted at rear-right fender (sways with acceleration & drift G)
+    this.antennaPivot = new Entity('OffRoadJeepWhipAntenna');
+    this.antennaPivot.setLocalPosition(-0.92, 1.36, -1.78);
+    this.chassisPivot.addChild(this.antennaPivot);
+    if (device && materials) {
+      const antMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        keyTag: 'jeep-antenna',
+      });
+      const antMesh = mergeGeometries(
+        device,
+        [
+          {
+            geometry: new CylinderGeometry({ radius: 0.018, height: 1.08, capSegments: 6 }),
+            transform: trsMatrix(0, 0.54, 0),
+            colorHex: '#232830',
+          },
+          {
+            geometry: new SphereGeometry({ radius: 0.052, latitudeBands: 5, longitudeBands: 6 }),
+            transform: trsMatrix(0, 1.1, 0),
+            colorHex: '#FF6B1A',
+          },
+        ],
+        true,
+      );
+      this.antennaPivot.addComponent('render', {
+        meshInstances: [new MeshInstance(antMesh, antMat)],
+        castShadows: false,
+        receiveShadows: false,
+      });
+    }
 
     const parts: GeometryPart[] = [
       // Heavy off-road steel ladder frame & skid plate
@@ -453,13 +512,53 @@ export class OffRoadJeep implements IVehicle {
     loadStrain: number;
     signedSpeed: number;
     throttle: number;
+    skidIntensity: number;
+    skidSurface: JeepSurfaceKind;
   } {
     const slopeStrain = clamp(Math.abs(this.pitchDeg) / 26, 0, 1);
     return {
       loadStrain: clamp(slopeStrain * 0.55 + this.waterDepth * 0.5, 0, 1),
       signedSpeed: this.speed,
       throttle: this.lastThrottle,
+      skidIntensity: this.driftIntensity,
+      skidSurface: this.driftSurface,
     };
+  }
+
+  getDriftState(): {
+    active: boolean;
+    intensity: number;
+    slipDeg: number;
+    bodyRollDeg: number;
+    steerAngleDeg: number;
+    surface: JeepSurfaceKind;
+    antennaPitchDeg: number;
+    antennaRollDeg: number;
+  } {
+    return {
+      active: this.driftIntensity > 0.14,
+      intensity: this.driftIntensity,
+      slipDeg: this.driftSlipDeg,
+      bodyRollDeg: this.driftBodyRollDeg,
+      steerAngleDeg: this.steerAngleDeg,
+      surface: this.driftSurface,
+      antennaPitchDeg: this.antPitchDeg,
+      antennaRollDeg: this.antRollDeg,
+    };
+  }
+
+  getRearWheelWorldPositions(): [Vec3, Vec3] {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    const leftX = Math.cos(yawRad);
+    const leftZ = -Math.sin(yawRad);
+    const rz = -1.32;
+    const rx = 1.08;
+    return [
+      new Vec3(this.pos.x - leftX * rx + fwdX * rz, this.pos.y, this.pos.z - leftZ * rx + fwdZ * rz),
+      new Vec3(this.pos.x + leftX * rx + fwdX * rz, this.pos.y, this.pos.z + leftZ * rx + fwdZ * rz),
+    ];
   }
 
   getCollider(): ProtectedFootprint {
@@ -526,6 +625,15 @@ export class OffRoadJeep implements IVehicle {
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
     this.speed = 0;
     this.speedKmh = 0;
+    this.velX = 0;
+    this.velZ = 0;
+    this.driftIntensity = 0;
+    this.driftSlipDeg = 0;
+    this.driftBodyRollDeg = 0;
+    this.antPitchDeg = 0;
+    this.antRollDeg = 0;
+    this.antPitchVel = 0;
+    this.antRollVel = 0;
     this.verticalVel = 0;
     this.pitchDeg = 0;
     this.rollDeg = 0;
@@ -550,7 +658,7 @@ export class OffRoadJeep implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
-    this.stepPhysics(dt, 0, 0, false, terrain, collision, otherVehicles, true);
+    this.stepPhysics(dt, 0, 0, false, false, terrain, collision, otherVehicles, true);
     this.updateVisuals();
   }
 
@@ -564,11 +672,13 @@ export class OffRoadJeep implements IVehicle {
     if (input.parkingBrakeJustPressed) {
       this.parkingBrake = !this.parkingBrake;
     }
+    const handbrakeHeld = Boolean(input.driftHeld ?? input.jumpHeld);
     this.stepPhysics(
       dt,
       input.moveZ,
       input.moveX,
-      input.jumpHeld,
+      handbrakeHeld,
+      handbrakeHeld,
       terrain,
       collision,
       otherVehicles,
@@ -576,31 +686,62 @@ export class OffRoadJeep implements IVehicle {
     );
   }
 
+  private detectSurfaceKind(looseDepth: number, weatherGrip: number): JeepSurfaceKind {
+    if (this.waterDepth > 0.02 || weatherGrip < 0.85) return 'wet';
+    if (looseDepth >= 0.35) return 'mud';
+    const forestSample = sampleProceduralForest(this.pos.x, this.pos.z);
+    if (forestSample.clearingFactor < 0.25 && this.slopeNormalScratch.y >= 0.84) return 'grass';
+    return 'dirt';
+  }
+
   private stepPhysics(
     dt: number,
     throttle: number,
     steerInput: number,
     footBrake: boolean,
+    handbrakeHeld: boolean,
     terrain: TerrainSurface,
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
     passive: boolean,
   ): void {
-    this.isBraking =
-      this.parkingBrake ||
-      (!passive &&
-        (footBrake ||
-          (throttle < -0.15 && this.speed > 0.35) ||
-          (throttle > 0.15 && this.speed < -0.35)));
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
     const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
     if (water) {
       this.waterDepth = water.depth;
     }
-    // 4x4 snorkel & mud grip holds strong through river crossings, mud & wet rain
     const waterSlow = 1 / (1 + this.waterDepth * 0.62);
     const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
     const mudGrip = clamp(1 - looseDepth * 0.08, 0.82, 1.0) * waterSlow * (0.72 + 0.28 * weatherGrip);
+    this.driftSurface = this.detectSurfaceKind(looseDepth, weatherGrip);
+    const surfCfg = JEEP_DRIFT_CONFIG.surfaces[this.driftSurface];
+
+    const yawRad0 = (this.yawDeg * Math.PI) / 180;
+    const fwdX0 = Math.sin(yawRad0);
+    const fwdZ0 = Math.cos(yawRad0);
+
+    // Sync world velocity with scalar speed if coming cleanly from straight driving / restore
+    if (Math.hypot(this.velX, this.velZ) < 0.05 && Math.abs(this.speed) > 0.05) {
+      this.velX = fwdX0 * this.speed;
+      this.velZ = fwdZ0 * this.speed;
+    }
+
+    const fwdVel0 = this.velX * fwdX0 + this.velZ * fwdZ0;
+    const wantsDriftHold =
+      !passive &&
+      !this.parkingBrake &&
+      handbrakeHeld &&
+      (this.driftIntensity > 0.25
+        ? fwdVel0 >= JEEP_DRIFT_CONFIG.minSustainSpeedMs
+        : fwdVel0 >= JEEP_DRIFT_CONFIG.minStartSpeedMs && Math.abs(steerInput) > 0.08);
+
+    const driftBrakingSuppress = wantsDriftHold;
+    this.isBraking =
+      this.parkingBrake ||
+      (!passive &&
+        ((footBrake && !driftBrakingSuppress) ||
+          (throttle < -0.15 && this.speed > 0.35) ||
+          (throttle > 0.15 && this.speed < -0.35)));
 
     const maxFwdSpeed = 22.0 * mudGrip;
     const maxRevSpeed = 10.2 * mudGrip;
@@ -609,13 +750,6 @@ export class OffRoadJeep implements IVehicle {
 
     this.lastThrottle = passive ? 0 : throttle;
     this.lastSteer = passive ? 0 : steerInput;
-    if (!passive) {
-      this.steerAngleDeg += (-steerInput * 32 - this.steerAngleDeg) * (1 - Math.exp(-13 * dt));
-    }
-
-    const yawRad = (this.yawDeg * Math.PI) / 180;
-    const fwdX = Math.sin(yawRad);
-    const fwdZ = Math.cos(yawRad);
 
     collision.queryGroundSurface(
       terrain,
@@ -625,40 +759,127 @@ export class OffRoadJeep implements IVehicle {
       JEEP_CLIMB_CONFIG.maxMediumClimbStepM,
       this.slopeNormalScratch,
     );
-    const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
+    const downhillFwd = this.slopeNormalScratch.x * fwdX0 + this.slopeNormalScratch.z * fwdZ0;
     const slopePull = downhillFwd * 10.8;
 
-    if (this.parkingBrake || footBrake) {
+    const prevSpeed = this.speed;
+    if (this.parkingBrake || (footBrake && !driftBrakingSuppress)) {
       this.speed = moveToward(this.speed, 0, 30 * dt);
       if (Math.abs(slopePull) > 6.5 && !footBrake) {
         this.speed += (slopePull - Math.sign(slopePull) * 6.5) * 0.25 * dt;
       }
+      this.velX = fwdX0 * this.speed;
+      this.velZ = fwdZ0 * this.speed;
+    } else if (!passive && (wantsDriftHold || this.driftIntensity > 0.04)) {
+      // Drift longitudinal thrust + surface-specific drag (throttle maintains corner speed cleanly)
+      const climbPenalty =
+        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * 0.025, 0.72, 1.0) : 1.0;
+      let curFwd = fwdVel0;
+      if (Math.abs(throttle) > 0.05) {
+        const target = throttle > 0 ? throttle * maxFwdSpeed * 0.94 : throttle * maxRevSpeed;
+        curFwd = moveToward(curFwd, target * climbPenalty, accel * 0.95 * dt);
+      } else {
+        curFwd *= Math.exp(-surfCfg.drag * dt);
+      }
+      curFwd += slopePull * 0.2 * dt;
+
+      // Rotate vehicle yaw freely while velocity keeps sliding laterally
+      if (Math.abs(steerInput) > 0.04 && Math.abs(curFwd) > 0.4) {
+        const speedFactor = clamp(Math.abs(curFwd) / 5.0, 0.35, 1.0);
+        const kickMult = wantsDriftHold ? 1.44 : 1.15;
+        this.yawDeg -= steerInput * steerRate * speedFactor * kickMult * dt;
+      }
+
+      const newYawRad = (this.yawDeg * Math.PI) / 180;
+      const nfX = Math.sin(newYawRad);
+      const nfZ = Math.cos(newYawRad);
+      const nlX = Math.cos(newYawRad);
+      const nlZ = -Math.sin(newYawRad);
+
+      // Kick lateral momentum on active handbrake steer, recover progressive lateral grip on release
+      let curLat = (this.velX * nlX + this.velZ * nlZ);
+      if (wantsDriftHold) {
+        // Steering + handbrake initiates rear breakaway & allows angle modulation by steer + throttle
+        curLat += steerInput * Math.max(0, curFwd) * 0.58 * dt;
+        const capLat = Math.max(1.5, Math.abs(curFwd)) * Math.tan((surfCfg.maxSlipDeg * Math.PI) / 180);
+        curLat = clamp(curLat, -capLat, capLat);
+        curLat *= Math.exp(-surfCfg.latGrip * 0.35 * dt);
+      } else {
+        // Smooth progressive grip recovery when handbrake is released
+        curLat *= Math.exp(-surfCfg.latGrip * 2.2 * dt);
+      }
+
+      this.velX = nfX * curFwd + nlX * curLat;
+      this.velZ = nfZ * curFwd + nlZ * curLat;
+      this.speed = curFwd;
     } else if (!passive && Math.abs(throttle) > 0.05) {
       const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
-      // Strong 4WD low-range torque preserves most climbing speed on steep hills/terraces
       const climbPenalty =
         throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * 0.025, 0.72, 1.0) : 1.0;
       this.speed = moveToward(this.speed, targetSpeed * climbPenalty, accel * dt);
       this.speed += slopePull * 0.18 * dt;
+      if (Math.abs(this.speed) > 0.22 && Math.abs(steerInput) > 0.04) {
+        const speedFactor = clamp(Math.abs(this.speed) / 5.0, 0.3, 1.0);
+        const dirSign = this.speed >= 0 ? 1 : -1;
+        this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
+      }
+      const nRad = (this.yawDeg * Math.PI) / 180;
+      this.velX = Math.sin(nRad) * this.speed;
+      this.velZ = Math.cos(nRad) * this.speed;
     } else {
       const drag = Math.exp(-(0.62 + looseDepth * 0.75 + this.waterDepth * 1.5) * dt);
       this.speed = (this.speed + slopePull * dt) * drag;
       if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.9) {
         this.speed = 0;
       }
-    }
-
-    if (!passive && Math.abs(this.speed) > 0.22 && Math.abs(steerInput) > 0.04) {
-      const speedFactor = clamp(Math.abs(this.speed) / 5.0, 0.3, 1.0);
-      const dirSign = this.speed >= 0 ? 1 : -1;
-      this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
+      if (!passive && Math.abs(this.speed) > 0.22 && Math.abs(steerInput) > 0.04) {
+        const speedFactor = clamp(Math.abs(this.speed) / 5.0, 0.3, 1.0);
+        const dirSign = this.speed >= 0 ? 1 : -1;
+        this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
+      }
+      const nRad = (this.yawDeg * Math.PI) / 180;
+      this.velX = Math.sin(nRad) * this.speed;
+      this.velZ = Math.cos(nRad) * this.speed;
     }
 
     const activeYawRad = (this.yawDeg * Math.PI) / 180;
     const afwdX = Math.sin(activeYawRad);
     const afwdZ = Math.cos(activeYawRad);
-    let vx = afwdX * this.speed;
-    let vz = afwdZ * this.speed;
+    const aleftX = Math.cos(activeYawRad);
+    const aleftZ = -Math.sin(activeYawRad);
+    const curLatVel = this.velX * aleftX + this.velZ * aleftZ;
+    const curFwdVel = this.velX * afwdX + this.velZ * afwdZ;
+    const slipAngleDeg =
+      Math.hypot(curFwdVel, curLatVel) > 1.2
+        ? (Math.atan2(curLatVel, Math.max(1.5, Math.abs(curFwdVel))) * 180) / Math.PI
+        : 0;
+    this.driftSlipDeg = slipAngleDeg;
+
+    const targetDriftInt = wantsDriftHold
+      ? clamp(Math.abs(slipAngleDeg) / 26 + 0.28, 0.25, 1.0)
+      : clamp((Math.abs(slipAngleDeg) - 5) / 25, 0, 1);
+    this.driftIntensity += (targetDriftInt - this.driftIntensity) * (1 - Math.exp(-(wantsDriftHold ? 10 : 5) * dt));
+
+    // Visual body roll lean into drift + automatic front wheel counter-steer toward travel velocity
+    const targetBodyRoll = clamp(-curLatVel * 0.92, -9.5, 9.5);
+    this.driftBodyRollDeg += (targetBodyRoll - this.driftBodyRollDeg) * (1 - Math.exp(-9 * dt));
+    if (!passive) {
+      const counterSteerBias = Math.abs(slipAngleDeg) > 4 ? slipAngleDeg * 0.85 : 0;
+      const desiredWheelSteer = clamp(-steerInput * 30 + counterSteerBias, -38, 38);
+      this.steerAngleDeg += (desiredWheelSteer - this.steerAngleDeg) * (1 - Math.exp(-14 * dt));
+    }
+
+    // Damped spring physics for flex whip antenna (reacts to accel/brake pitch & drift lateral G)
+    const longAccel = (this.speed - prevSpeed) / Math.max(dt, 1e-4);
+    const targetAntPitch = clamp(-longAccel * 1.15 - Math.abs(this.speed) * 0.55, -24, 24);
+    const targetAntRoll = clamp(-curLatVel * 2.1 + steerInput * 5, -28, 28);
+    this.antPitchVel += ((targetAntPitch - this.antPitchDeg) * 58 - this.antPitchVel * 6.5) * dt;
+    this.antRollVel += ((targetAntRoll - this.antRollDeg) * 58 - this.antRollVel * 6.5) * dt;
+    this.antPitchDeg = clamp(this.antPitchDeg + this.antPitchVel * dt, -30, 30);
+    this.antRollDeg = clamp(this.antRollDeg + this.antRollVel * dt, -34, 34);
+
+    let vx = this.velX;
+    let vz = this.velZ;
 
     if (water && water.depth > 0.14 && water.flowSpeed > 0.05) {
       const flowWeight = clamp(water.depth * 0.45, 0, 0.85) * (this.parkingBrake ? 0.25 : 1.0);
@@ -755,10 +976,54 @@ export class OffRoadJeep implements IVehicle {
     this.pitchVel = this.suspState.pitchVel;
     this.rollVel = this.suspState.rollVel;
 
-    this.speedKmh = Math.abs(this.speed) * 3.6;
+    this.speedKmh = Math.hypot(this.velX, this.velZ) * 3.6;
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
-    if (Math.abs(this.speed) > 1.8 && this.waterDepth < 0.2 && this.particles) {
+    // Emit surface-specific drift spray (mud clumps, wet splashes, dust clouds) + normal driving dust
+    if (this.driftIntensity > 0.22 && this.particles) {
+      this.dustTimer += dt * (2.2 + this.driftIntensity * 2.4);
+      if (this.dustTimer >= 0.08) {
+        this.dustTimer = 0;
+        const backX = this.pos.x - afwdX * 1.6 + (Math.random() - 0.5) * 1.5;
+        const backZ = this.pos.z - afwdZ * 1.6 + (Math.random() - 0.5) * 1.5;
+        const gy = terrain.sampleHeight(backX, backZ) + 0.16;
+        if (this.driftSurface === 'wet') {
+          this.particles.emitSplash(
+            backX,
+            gy,
+            backZ,
+            -vx * 0.25 + (Math.random() - 0.5) * 2.5,
+            1.6 + Math.random() * 1.2,
+            -vz * 0.25 + (Math.random() - 0.5) * 2.5,
+            0.35,
+            1.25,
+            0.48,
+          );
+        } else if (this.driftSurface === 'mud') {
+          this.particles.emitDirtChunk(
+            backX,
+            gy,
+            backZ,
+            -vx * 0.22 + (Math.random() - 0.5) * 3.4,
+            1.9 + Math.random() * 1.6,
+            -vz * 0.22 + (Math.random() - 0.5) * 3.4,
+            0.55,
+            0.52,
+          );
+        }
+        this.particles.emitDust(
+          backX,
+          gy,
+          backZ,
+          -vx * 0.15 + (Math.random() - 0.5) * 1.4,
+          1.1 + Math.random() * 0.6,
+          -vz * 0.15 + (Math.random() - 0.5) * 1.4,
+          0.55,
+          1.65,
+          0.72,
+        );
+      }
+    } else if (Math.abs(this.speed) > 1.8 && this.waterDepth < 0.2 && this.particles) {
       this.dustTimer += dt * (Math.abs(this.speed) / 5.5);
       if (this.dustTimer >= 0.13) {
         this.dustTimer = 0;
@@ -781,8 +1046,10 @@ export class OffRoadJeep implements IVehicle {
 
   updateVisuals(): void {
     this.entity.setPosition(this.pos);
-    setSlopeRotationQuat(this.chassisQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
+    const totalVisualRoll = clamp(this.rollDeg + this.driftBodyRollDeg, -26, 26);
+    setSlopeRotationQuat(this.chassisQuatScratch, this.yawDeg, this.pitchDeg, totalVisualRoll);
     this.chassisPivot.setRotation(this.chassisQuatScratch);
+    this.antennaPivot.setLocalEulerAngles(this.antPitchDeg, 0, this.antRollDeg);
 
     const chassisRot = this.chassisQuatScratch;
     const localOff = new Vec3();
@@ -868,18 +1135,20 @@ export class OffRoadJeep implements IVehicle {
       steerInput: this.lastSteer,
       mode: 'vehicle',
       freezeAutoFollow: false,
+      driftSlipDeg: this.driftSlipDeg,
     };
   }
 
   getHudState(): VehicleHudState {
     const brakeTag = this.parkingBrake ? ' • [BRAKE ON]' : '';
+    const driftTag = this.driftIntensity > 0.2 ? ' • DRIFT!' : '';
     return {
       id: this.id,
       label: this.label,
       speedKmh: this.speedKmh,
       loadPercent: null,
-      loadLabel: this.parkingBrake ? '4WD Brake On' : '4WD High Torque',
-      hint: `WASD 4x4 drive • Space/B brake${brakeTag} • F exit • R bank/upright`,
+      loadLabel: this.parkingBrake ? '4WD Brake On' : driftTag ? `DRIFT (${this.driftSurface})` : '4WD High Torque',
+      hint: `WASD 4x4 drive • W+A/D+Space Drift • B brake${brakeTag} • F exit • R bank/upright`,
     };
   }
 

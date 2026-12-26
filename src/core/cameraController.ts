@@ -192,8 +192,9 @@ export class CameraController {
           }
         }
 
+        const driftSlip = config.driftSlipDeg ?? 0;
         const desiredYaw = wrapAngleDeg(
-          this.reverseViewActive ? followYawDeg : followYawDeg + 180,
+          (this.reverseViewActive ? followYawDeg : followYawDeg + 180) + driftSlip * 0.28,
         );
 
         let chaseRate = 0;
@@ -205,7 +206,8 @@ export class CameraController {
         if (this.resetBlendTimer > 0) {
           chaseRate = 13.5;
         } else if (this.manualPauseTimer <= 0 && moving) {
-          chaseRate = mode === 'excavator' ? 4.4 : 5.6;
+          const baseRate = mode === 'excavator' ? 4.4 : 5.6;
+          chaseRate = Math.abs(driftSlip) > 4 ? baseRate * 0.46 : baseRate;
         }
 
         if (chaseRate > 0) {

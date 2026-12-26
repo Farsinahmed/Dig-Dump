@@ -16,6 +16,7 @@ export interface TouchControlsDom {
   btnBrake?: HTMLButtonElement;
   btnHorn?: HTMLButtonElement;
   btnLights?: HTMLButtonElement;
+  btnDrift?: HTMLButtonElement;
   btnArmUp?: HTMLButtonElement;
   btnArmDown?: HTMLButtonElement;
 }
@@ -71,6 +72,7 @@ export class InputManager {
   private touchActionHeld = false;
   private touchDropHeld = false;
   private touchJumpHeld = false;
+  private touchDriftHeld = false;
   private touchArmUpHeld = false;
   private touchArmDownHeld = false;
   private touchDom: TouchControlsDom | null = null;
@@ -233,6 +235,11 @@ export class InputManager {
     if (dom.btnArmDown) {
       this.bindHoldButton(dom.btnArmDown, (held) => {
         this.touchArmDownHeld = held;
+      });
+    }
+    if (dom.btnDrift) {
+      this.bindHoldButton(dom.btnDrift, (held) => {
+        this.touchDriftHeld = held;
       });
     }
   }
@@ -641,6 +648,7 @@ export class InputManager {
       moveX,
       moveZ,
       jumpHeld: this.keys.has(b.jump) || this.touchJumpHeld,
+      driftHeld: this.keys.has(b.jump) || this.keys.has('Space') || this.touchDriftHeld,
       jumpJustPressed: this.jumpQueued,
       actionHeld: this.keys.has('KeyE') || this.mouseLeftHeld || this.touchActionHeld,
       actionJustPressed: this.actionQueued,
