@@ -350,14 +350,18 @@ export function buildForestEnvironment(
   const pts = getRiverPathPoints();
   const upPts = getUpperRiverPathPoints();
   const LAKE_SEGS = 24;
+  const POOL_SEGS = 24;
   const upperRibbonVerts = upPts.length * 3;
   const lowerRibbonVerts = pts.length * 3;
-  const riverVerts = upperRibbonVerts + lowerRibbonVerts + 1 + LAKE_SEGS;
+  const poolBaseVert = upperRibbonVerts + lowerRibbonVerts + 1 + LAKE_SEGS;
+  const riverVerts = poolBaseVert + 1 + POOL_SEGS;
   const riverPos = new Float32Array(riverVerts * 3);
   const riverNorm = new Float32Array(riverVerts * 3);
   const riverUv = new Float32Array(riverVerts * 2);
   const riverColors = new Uint8Array(riverVerts * 4);
-  const riverIdx = new Uint16Array((upPts.length - 1) * 12 + (pts.length - 1) * 12 + LAKE_SEGS * 3);
+  const riverIdx = new Uint16Array(
+    (upPts.length - 1) * 12 + (pts.length - 1) * 12 + LAKE_SEGS * 3 + POOL_SEGS * 3,
+  );
 
   const shallowCol = new Color().fromString('#489F82');
   const midCol = new Color().fromString('#247282');
@@ -467,6 +471,42 @@ export function buildForestEnvironment(
     riverIdx[rIi++] = lakeCenterIdx + 1 + s;
   }
 
+  // Circular Plunge Pool basin disc seamlessly joining lower river start (`pts[0]`) at poolY
+  const poolCx = WATERFALL_POS.x - Math.SQRT1_2 * 3.5;
+  const poolCz = WATERFALL_POS.z - Math.SQRT1_2 * 3.5;
+  riverPos[poolBaseVert * 3] = poolCx;
+  riverPos[poolBaseVert * 3 + 1] = WATERFALL_POS.poolY;
+  riverPos[poolBaseVert * 3 + 2] = poolCz;
+  riverNorm[poolBaseVert * 3 + 1] = 1;
+  riverUv[poolBaseVert * 2] = 0.5;
+  riverUv[poolBaseVert * 2 + 1] = 0.5;
+  riverColors[poolBaseVert * 4] = Math.round(deepCol.r * 255);
+  riverColors[poolBaseVert * 4 + 1] = Math.round(deepCol.g * 255);
+  riverColors[poolBaseVert * 4 + 2] = Math.round(deepCol.b * 255);
+  riverColors[poolBaseVert * 4 + 3] = 235;
+
+  const poolRad = 24.5;
+  for (let s = 0; s < POOL_SEGS; s++) {
+    const ang = (s / POOL_SEGS) * Math.PI * 2;
+    const vi = poolBaseVert + 1 + s;
+    riverPos[vi * 3] = poolCx + Math.cos(ang) * poolRad;
+    riverPos[vi * 3 + 1] = WATERFALL_POS.poolY;
+    riverPos[vi * 3 + 2] = poolCz + Math.sin(ang) * poolRad;
+    riverNorm[vi * 3 + 1] = 1;
+    riverUv[vi * 2] = Math.cos(ang) * 2.2;
+    riverUv[vi * 2 + 1] = Math.sin(ang) * 2.2;
+    riverColors[vi * 4] = Math.round(shallowCol.r * 255);
+    riverColors[vi * 4 + 1] = Math.round(shallowCol.g * 255);
+    riverColors[vi * 4 + 2] = Math.round(shallowCol.b * 255);
+    riverColors[vi * 4 + 3] = 180;
+  }
+  for (let s = 0; s < POOL_SEGS; s++) {
+    const next = (s + 1) % POOL_SEGS;
+    riverIdx[rIi++] = poolBaseVert;
+    riverIdx[rIi++] = poolBaseVert + 1 + next;
+    riverIdx[rIi++] = poolBaseVert + 1 + s;
+  }
+
   const riverMesh = new Mesh(device);
   riverMesh.setPositions(riverPos);
   riverMesh.setNormals(riverNorm);
@@ -505,11 +545,9 @@ export function buildForestEnvironment(
     vertexColors: true,
     diffuseMap: textures?.rockTex,
     normalMap: textures?.rockNormalTex,
-    bumpiness: 0.88,
-    diffuseDetailMap: textures?.groundDetailTex,
-    tiling: [2, 2],
-    detailTiling: [3.3, 3.3],
-    keyTag: textures ? 'forest-rock-grey-tex' : 'forest-rock-grey',
+    bumpiness: 0.85,
+    tiling: [0.48, 0.48],
+    keyTag: textures ? 'forest-rock-grey-tex-v2' : 'forest-rock-grey-v2',
   });
   const waterfallSys = buildForestWaterfall(device, materials, terrain, collision, textures, boulderMat);
   root.addChild(waterfallSys.cliffEntity);

@@ -58,6 +58,8 @@ export class ProceduralTextureBank {
   readonly treeBillboardAtlas: Texture;
   readonly waterTex: Texture;
   readonly waterfallFoamTex: Texture;
+  readonly waterfallAlphaTex: Texture;
+  readonly waterfallPoolAlphaTex: Texture;
 
   private readonly allTextures: Texture[] = [];
   private readonly builders: Array<{ tex: Texture; paint: (size: number) => HTMLCanvasElement }> = [];
@@ -98,6 +100,15 @@ export class ProceduralTextureBank {
     this.waterfallFoamTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
       this.paintWaterfallFoam(s),
     );
+    this.waterfallAlphaTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+      this.paintWaterfallAlpha(s),
+    );
+    this.waterfallPoolAlphaTex = this.register(
+      Math.max(128, texSize >> 1),
+      initialQuality,
+      (s) => this.paintWaterfallPoolAlpha(s),
+      ADDRESS_CLAMP_TO_EDGE,
+    );
   }
 
   private register(
@@ -134,6 +145,8 @@ export class ProceduralTextureBank {
         tex === this.groundDetailTex ||
         tex === this.waterTex ||
         tex === this.waterfallFoamTex ||
+        tex === this.waterfallAlphaTex ||
+        tex === this.waterfallPoolAlphaTex ||
         tex === this.rockNormalTex;
       const targetSize =
         tex === this.vehicleAtlas
@@ -458,12 +471,28 @@ export class ProceduralTextureBank {
       });
     }
 
-    for (let i = 0; i < 140; i++) {
-      const fx = rng() * size;
-      const fy = rng() * size;
-      const r = (1.2 + rng() * 3.0) * (size / 256);
-      ctx.fillStyle = rng() > 0.48 ? 'rgba(42,45,49,0.24)' : 'rgba(255,255,255,0.24)';
-      ctx.fillRect(fx, fy, r, r * 0.85);
+    // Organic mineral cloudy strata & broad slate patches (no repeating grid dots)
+    for (let i = 0; i < 42; i++) {
+      const gx = rng() * size;
+      const gy = rng() * size;
+      const rx = (0.09 + rng() * 0.16) * size;
+      const ry = (0.04 + rng() * 0.09) * size;
+      const ang = (rng() - 0.5) * 0.85;
+      wrapDraw(size, (ox, oy) => {
+        ctx.save();
+        ctx.translate(gx + ox, gy + oy);
+        ctx.rotate(ang);
+        const grd = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+        const dark = rng() > 0.45;
+        grd.addColorStop(0, dark ? 'rgba(66,70,74,0.14)' : 'rgba(255,255,255,0.13)');
+        grd.addColorStop(1, 'rgba(128,128,128,0)');
+        ctx.fillStyle = grd;
+        ctx.scale(1, ry / rx);
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
     }
 
     return canvas;
@@ -475,22 +504,28 @@ export class ProceduralTextureBank {
     ctx.fillStyle = 'rgb(128, 128, 255)';
     ctx.fillRect(0, 0, size, size);
 
-    // Chiseled angled rock facets & diagonal ridges encoded into RG normal offsets
-    for (let i = 0; i < 52; i++) {
+    // Organic polygonal cleaved stone facets (zero square boxes)
+    for (let i = 0; i < 44; i++) {
       const x = rng() * size;
       const y = rng() * size;
-      const w = (8 + rng() * 24) * (size / 256);
-      const h = (7 + rng() * 22) * (size / 256);
-      const ang = rng() * Math.PI;
-      const nr = Math.round(92 + rng() * 72);
-      const ng = Math.round(92 + rng() * 72);
+      const rad = (0.06 + rng() * 0.12) * size;
+      const ang = rng() * Math.PI * 2;
+      const sides = 5 + Math.floor(rng() * 3);
+      const nr = Math.round(98 + rng() * 60);
+      const ng = Math.round(98 + rng() * 60);
       wrapDraw(size, (ox, oy) => {
-        ctx.save();
-        ctx.translate(x + ox, y + oy);
-        ctx.rotate(ang);
-        ctx.fillStyle = `rgb(${nr}, ${ng}, 228)`;
-        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
-        ctx.restore();
+        ctx.fillStyle = `rgba(${nr}, ${ng}, 232, 0.42)`;
+        ctx.beginPath();
+        for (let k = 0; k < sides; k++) {
+          const a = ang + (k / sides) * Math.PI * 2;
+          const rr = rad * (0.65 + (((k * 29 + i) % 10) / 10) * 0.5);
+          const px = x + ox + Math.cos(a) * rr;
+          const py = y + oy + Math.sin(a) * rr;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
       });
     }
     ctx.strokeStyle = 'rgb(74, 102, 198)';
@@ -852,6 +887,76 @@ export class ProceduralTextureBank {
         ctx.fill();
       });
     }
+    return canvas;
+  }
+
+  /**
+   * Seamless vertical opacity mask with softly feathered, ragged left/right strand edges
+   * and organic aerated gaps so waterfall curtains never show hard polygonal borders.
+   */
+  private paintWaterfallAlpha(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+
+    for (let y = 0; y < size; y++) {
+      const v = (y / size) * Math.PI * 2;
+      const edgeNoiseL = 0.08 + 0.045 * Math.sin(v * 3 + 0.4) + 0.025 * Math.cos(v * 7 - 0.9);
+      const edgeNoiseR = 0.92 - 0.045 * Math.sin(v * 4 - 1.1) - 0.025 * Math.cos(v * 6 + 0.7);
+      for (let x = 0; x < size; x++) {
+        const u = x / (size - 1);
+        const fadeL = Math.max(0, Math.min(1, (u - edgeNoiseL) / 0.16));
+        const fadeR = Math.max(0, Math.min(1, (edgeNoiseR - u) / 0.16));
+        const sFade = fadeL * fadeL * (3 - 2 * fadeL) * (fadeR * fadeR * (3 - 2 * fadeR));
+
+        // Vertical water filaments / wispy breakup
+        const fil1 = Math.sin(u * 28 + Math.sin(v * 2) * 1.6 + v * 2);
+        const fil2 = Math.cos(u * 52 - v * 3 + 1.2);
+        const streak = 0.74 + 0.16 * fil1 + 0.1 * fil2;
+        const val = Math.round(Math.max(0, Math.min(1, sFade * streak)) * 255);
+        const idx = (y * size + x) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  /**
+   * Radial splash/foam opacity mask with frothy center and feathered ragged outer tendrils.
+   */
+  private paintWaterfallPoolAlpha(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const half = size * 0.5;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const nx = (x - half) / half;
+        const ny = (y - half) / half;
+        const r = Math.hypot(nx, ny);
+        const ang = Math.atan2(ny, nx);
+        const lobe =
+          0.11 * Math.sin(ang * 5 + 0.6) +
+          0.07 * Math.cos(ang * 9 - 0.8) +
+          0.04 * Math.sin(r * 14 + ang * 3);
+        const normR = r - lobe * (0.4 + r * 0.6);
+        const radial = 1 - Math.max(0, Math.min(1, (normR - 0.18) / 0.76));
+        const smooth = radial * radial * (3 - 2 * radial);
+        const froth = 0.82 + 0.18 * Math.sin(ang * 13 + r * 12);
+        const val = r >= 0.99 ? 0 : Math.round(Math.max(0, Math.min(1, smooth * froth)) * 255);
+        const idx = (y * size + x) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
     return canvas;
   }
 

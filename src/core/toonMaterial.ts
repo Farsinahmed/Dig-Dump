@@ -28,6 +28,9 @@ export interface ToonMaterialOptions {
   tiling?: readonly [number, number];
   detailTiling?: readonly [number, number];
   detailOffset?: readonly [number, number];
+  opacityMap?: Texture;
+  opacityMapChannel?: 'r' | 'g' | 'b' | 'a';
+  opacityTiling?: readonly [number, number];
   gloss?: number;
   metalness?: number;
   opacity?: number;
@@ -123,6 +126,16 @@ export class ToonMaterialFactory {
       if (options.detailOffset) {
         material.diffuseDetailMapOffset = new Vec2(options.detailOffset[0], options.detailOffset[1]);
       }
+    }
+
+    if (options.opacityMap) {
+      material.opacityMap = options.opacityMap;
+      material.opacityMapChannel = options.opacityMapChannel ?? 'r';
+      if (options.opacityTiling) {
+        material.opacityMapTiling = new Vec2(options.opacityTiling[0], options.opacityTiling[1]);
+      }
+      material.blendType = BLEND_NORMAL;
+      material.depthWrite = depthWrite;
     }
 
     if (emissiveIntensity > 0) {
