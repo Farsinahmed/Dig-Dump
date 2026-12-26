@@ -616,6 +616,14 @@ export class MiningHaulTruck implements IVehicle {
     return this.loadM3;
   }
 
+  getCapacityM3(): number {
+    return this.capacityM3;
+  }
+
+  isFull(): boolean {
+    return this.loadM3 >= this.capacityM3 - 0.02;
+  }
+
   setLoadM3(v: number): void {
     this.loadM3 = clamp(v, 0, this.capacityM3);
   }

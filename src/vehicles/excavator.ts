@@ -235,6 +235,25 @@ export type ExcavatorCyclePhase =
   | 'tip'
   | 'return';
 
+export type ExcavatorJobState =
+  | 'idle'
+  | 'turning'
+  | 'reaching'
+  | 'digging'
+  | 'dumping'
+  | 'returning';
+
+export type ExcavatorAttachment = 'bucket' | 'breaker';
+
+export interface ExcavatorJobTarget {
+  kind: 'dig' | 'drop';
+  x: number;
+  y: number;
+  z: number;
+  isTruck: boolean;
+  diggable?: boolean;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
@@ -264,6 +283,7 @@ export interface ExcavatorTransferHost {
   ): number;
   isTruckBedInRange(x: number, z: number): boolean;
   getTruckUnloadTarget?(out?: Vec3): { center: Vec3; topY: number; radius: number } | null;
+  isTruckFull?(): boolean;
   onDirtMoved(deltaM3: number): void;
 }
 
@@ -325,19 +345,28 @@ export class Excavator implements IVehicle {
 
   private bucketM3 = 0;
   private isActive = false;
-  private hasCursorTarget = false;
-  private cursorInReach = false;
-  private readonly targetWorld = new Vec3(-15, 0, 3);
+  private attachment: ExcavatorAttachment = 'bucket';
+
+  // Hover marker preview state (moving the mouse updates ONLY this preview, never the excavator)
+  private hasHoverTarget = false;
+  private hoverInReach = false;
+  private hoverTruckDetected = false;
+  private hoverDiggable = true;
+  private readonly hoverWorld = new Vec3(-15, 0, 3);
   private readonly bucketTipWorld = new Vec3();
   private dustTimer = 0;
   private particleTimer = 0;
 
-  // JCB hydraulic work cycle state
+  // Click-Lock-Work state machine (`idle -> turning -> reaching -> digging/dumping -> returning -> idle`)
+  private jobState: ExcavatorJobState = 'idle';
   private cyclePhase: ExcavatorCyclePhase = 'idleAim';
   private cycleTimer = 0;
   private cycleMode: 'dig' | 'unloadTruck' | 'dumpGround' = 'dig';
-  private readonly cycleTargetWorld = new Vec3(-15, 0, 3);
-  private cycleActionHeld = false;
+  private readonly lockedTargetWorld = new Vec3(-15, 0, 3);
+  private lockedIsTruck = false;
+  private queuedJob: ExcavatorJobTarget | null = null;
+  private digHeldForRepeat = false;
+  private dropHeldForFinish = false;
   private cycleStatusMsg: string | null = null;
 
   private readonly camTarget = new Vec3();
@@ -873,6 +902,36 @@ export class Excavator implements IVehicle {
     return this.cyclePhase;
   }
 
+  getJobState(): ExcavatorJobState {
+    return this.jobState;
+  }
+
+  getAttachment(): ExcavatorAttachment {
+    return this.attachment;
+  }
+
+  setAttachment(att: ExcavatorAttachment): void {
+    this.attachment = att;
+  }
+
+  getCabLocalYawDeg(): number {
+    return this.cabLocalYawDeg;
+  }
+
+  getQueuedJob(): ExcavatorJobTarget | null {
+    return this.queuedJob ? { ...this.queuedJob } : null;
+  }
+
+  getLockedTarget(): { active: boolean; kind: 'dig' | 'drop' | 'truck'; x: number; y: number; z: number } {
+    return {
+      active: this.jobState !== 'idle',
+      kind: this.lockedIsTruck ? 'truck' : this.cycleMode === 'dig' ? 'dig' : 'drop',
+      x: this.lockedTargetWorld.x,
+      y: this.lockedTargetWorld.y,
+      z: this.lockedTargetWorld.z,
+    };
+  }
+
   getPushUpLiftDeg(): number {
     return this.pushUpLiftDeg;
   }
@@ -890,15 +949,50 @@ export class Excavator implements IVehicle {
     return this.trackContacts;
   }
 
-  setTargetPoint(x: number, y: number, z: number, activeCursor: boolean): void {
-    this.targetWorld.set(x, y, z);
-    this.hasCursorTarget = activeCursor;
+  /**
+   * Updates pointer hover marker position ONLY. Does NOT rotate or move the excavator.
+   */
+  setHoverTarget(
+    x: number,
+    y: number,
+    z: number,
+    activeCursor: boolean,
+    truckDetected = false,
+    diggable = true,
+  ): void {
+    this.hoverWorld.set(x, y, z);
+    this.hasHoverTarget = activeCursor;
+    this.hoverTruckDetected = truckDetected;
+    this.hoverDiggable = diggable;
     const dist = Math.hypot(x - this.pos.x, z - this.pos.z);
-    this.cursorInReach = activeCursor && dist >= EXCAVATOR_MIN_REACH && dist <= EXCAVATOR_MAX_REACH;
+    const maxR = truckDetected ? EXCAVATOR_MAX_REACH + 0.8 : EXCAVATOR_MAX_REACH;
+    const minR = truckDetected ? EXCAVATOR_MIN_REACH - 0.3 : EXCAVATOR_MIN_REACH;
+    this.hoverInReach = activeCursor && dist >= minR && dist <= maxR;
+  }
+
+  /** Backward-compatible hover target setter (also never moves the excavator). */
+  setTargetPoint(x: number, y: number, z: number, activeCursor: boolean): void {
+    this.setHoverTarget(x, y, z, activeCursor, false, true);
   }
 
   isTargetInReach(): boolean {
-    return this.cursorInReach;
+    return this.hoverInReach;
+  }
+
+  cancelActiveJob(clearQueue = true): void {
+    if (clearQueue) {
+      this.queuedJob = null;
+    }
+    if (this.jobState !== 'idle') {
+      this.jobState = 'idle';
+      this.cyclePhase = 'idleAim';
+      this.cycleTimer = 0;
+      this.digHeldForRepeat = false;
+      this.dropHeldForFinish = false;
+      this.scrapeActive = false;
+      this.pourActive = false;
+      this.digResistance = 0;
+    }
   }
 
   getBoardingMountInfo(terrain: TerrainSurface): BoardingMountInfo {
@@ -1018,7 +1112,7 @@ export class Excavator implements IVehicle {
     this.isActive = false;
     this.speed = 0;
     this.speedKmh = 0;
-    this.cyclePhase = 'idleAim';
+    this.cancelActiveJob(true);
   }
 
   resetUpright(terrain: TerrainSurface): void {
@@ -1039,7 +1133,7 @@ export class Excavator implements IVehicle {
     this.digResistance = 0;
     this.speed = 0;
     this.speedKmh = 0;
-    this.cyclePhase = 'idleAim';
+    this.cancelActiveJob(true);
     this.boomPitchDeg = -28;
     this.stickPitchDeg = 76;
     this.bucketCurlDeg = this.bucketM3 > 0.05 ? 82 : 10;
@@ -1088,6 +1182,9 @@ export class Excavator implements IVehicle {
     this.isBraking =
       this.parkingBrake || (!passive && Math.abs(throttle) < 0.05 && Math.abs(this.speed) < 0.15 && Math.abs(turn) < 0.05 ? false : this.parkingBrake || (!passive && ((throttle < -0.15 && this.speed > 0.25) || (throttle > 0.15 && this.speed < -0.25))));
 
+    if (!passive && (Math.abs(turn) > 0.04 || Math.abs(throttle) > 0.04)) {
+      this.cancelActiveJob(true);
+    }
     if (!passive && Math.abs(turn) > 0.04) {
       this.yawDeg -= turn * TRACK_TURN_SPEED * dt;
     }
@@ -1197,7 +1294,8 @@ export class Excavator implements IVehicle {
   }
 
   /**
-   * Executes hydraulic JCB dig/lift/swing/tip cycle using conserved terrain volume.
+   * Validates & locks or queues an excavator Dig/Drop job, then advances
+   * `idle -> turning -> reaching -> digging/dumping -> returning -> idle`.
    */
   handleAction(
     dt: number,
@@ -1207,164 +1305,280 @@ export class Excavator implements IVehicle {
   ): string | null {
     if (!this.isActive) return null;
 
-    this.cycleActionHeld = input.actionHeld;
+    this.digHeldForRepeat = Boolean(input.digHeld ?? input.actionHeld);
+    this.dropHeldForFinish = Boolean(input.dropHeld);
     this.cycleStatusMsg = null;
     this.scrapeActive = false;
     this.pourActive = false;
-
-    const cabWorldYaw = ((this.yawDeg + this.cabLocalYawDeg) * Math.PI) / 180;
-    const defaultDist = this.hasCursorTarget
-      ? clamp(
-          Math.hypot(this.targetWorld.x - this.pos.x, this.targetWorld.z - this.pos.z),
-          EXCAVATOR_MIN_REACH,
-          EXCAVATOR_MAX_REACH,
-        )
-      : 5.4;
-    const aimX =
-      this.hasCursorTarget && this.cursorInReach
-        ? this.targetWorld.x
-        : this.pos.x + Math.sin(cabWorldYaw) * defaultDist;
-    const aimZ =
-      this.hasCursorTarget && this.cursorInReach
-        ? this.targetWorld.z
-        : this.pos.z + Math.cos(cabWorldYaw) * defaultDist;
-    const aimY = terrain.sampleHeight(aimX, aimZ);
-    this.bucketTipWorld.set(aimX, aimY, aimZ);
-
-    const truckInfo = this.transferHost?.getTruckUnloadTarget?.(this.truckTargetScratch) ?? null;
-    const truckNearby =
-      (this.transferHost?.isTruckBedInRange(aimX, aimZ) ?? false) ||
-      (truckInfo !== null &&
-        Math.hypot(truckInfo.center.x - this.pos.x, truckInfo.center.z - this.pos.z) <= EXCAVATOR_MAX_REACH + 1.2 &&
-        Math.hypot(aimX - truckInfo.center.x, aimZ - truckInfo.center.z) <= 3.6);
-
-    const bucketMouth = this.getBucketMouthWorld();
-    const wantsAction = input.actionJustPressed || input.actionHeld || input.tapTriggered;
-    const canDigHere =
-      this.cursorInReach || (!input.hasPointer && (input.actionHeld || input.actionJustPressed));
     this.digResistance = moveToward(this.digResistance, 0, 3.2 * dt);
 
-    // Start a JCB cycle when idle
-    if (this.cyclePhase === 'idleAim' && wantsAction) {
-      this.manualBoomOffsetM = 0;
-      if (this.bucketM3 > 0.05 && truckNearby && truckInfo) {
-        this.cycleMode = 'unloadTruck';
-        this.cycleTargetWorld.copy(truckInfo.center);
-        this.cyclePhase = 'liftHigh';
-        this.cycleTimer = 0;
-      } else if (
-        this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.96 &&
-        input.actionHeld &&
-        !input.tapTriggered &&
-        canDigHere
-      ) {
-        this.cycleMode = 'dumpGround';
-        this.cycleTargetWorld.set(aimX, aimY, aimZ);
-        this.cyclePhase = 'liftHigh';
-        this.cycleTimer = 0;
-      } else if (this.bucketM3 < EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02 && canDigHere) {
-        this.cycleMode = 'dig';
-        this.cycleTargetWorld.set(aimX, aimY, aimZ);
-        this.cyclePhase = 'reach';
-        this.cycleTimer = 0;
+    if (input.cancelJobJustPressed) {
+      if (this.jobState !== 'idle' || this.queuedJob !== null) {
+        this.cancelActiveJob(true);
+        return 'Job cancelled';
       }
+      return null;
     }
 
-    // Progress active JCB cycle phases
+    const truckInfo = this.transferHost?.getTruckUnloadTarget?.(this.truckTargetScratch) ?? null;
+
+    const resolveFallbackAim = (): ExcavatorJobTarget & { inReach: boolean } => {
+      if (this.hasHoverTarget) {
+        return {
+          kind: 'dig',
+          x: this.hoverWorld.x,
+          y: this.hoverWorld.y,
+          z: this.hoverWorld.z,
+          isTruck: this.hoverTruckDetected,
+          diggable: this.hoverDiggable,
+          inReach: this.hoverInReach,
+        };
+      }
+      const cabWorldYaw = ((this.yawDeg + this.cabLocalYawDeg) * Math.PI) / 180;
+      const fx = this.pos.x + Math.sin(cabWorldYaw) * 5.2;
+      const fz = this.pos.z + Math.cos(cabWorldYaw) * 5.2;
+      const fy = terrain.sampleHeight(fx, fz);
+      const water = terrain.sampleWaterState?.(fx, fz);
+      const truckNearFront =
+        truckInfo !== null &&
+        Math.hypot(fx - truckInfo.center.x, fz - truckInfo.center.z) <= 3.6 &&
+        Math.hypot(truckInfo.center.x - this.pos.x, truckInfo.center.z - this.pos.z) <=
+          EXCAVATOR_MAX_REACH + 0.8;
+      return {
+        kind: 'dig',
+        x: fx,
+        y: fy,
+        z: fz,
+        isTruck: truckNearFront,
+        diggable: !water || water.depth <= 0.35,
+        inReach: true,
+      };
+    };
+
+    const tryValidateAndSubmit = (kind: 'dig' | 'drop'): string | null => {
+      const target = resolveFallbackAim();
+      if (kind === 'dig') {
+        if (this.attachment === 'breaker') {
+          if (!target.inReach) return 'Out of reach';
+          return this.submitValidatedJob({
+            kind: 'dig',
+            x: target.x,
+            y: target.y,
+            z: target.z,
+            isTruck: false,
+            diggable: true,
+          });
+        }
+        if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02) {
+          return 'Bucket full';
+        }
+        if (!target.inReach) {
+          return 'Out of reach';
+        }
+        if (target.isTruck || target.diggable === false) {
+          return 'Cannot dig here';
+        }
+        return this.submitValidatedJob({
+          kind: 'dig',
+          x: target.x,
+          y: target.y,
+          z: target.z,
+          isTruck: false,
+          diggable: true,
+        });
+      }
+
+      // kind === 'drop'
+      if (this.attachment === 'breaker') {
+        return 'Breaker active — switch to Bucket to drop';
+      }
+      if (this.bucketM3 <= 0.02) {
+        return 'Bucket empty';
+      }
+      if (target.isTruck) {
+        if (!truckInfo) return 'Out of reach';
+        const truckDist = Math.hypot(truckInfo.center.x - this.pos.x, truckInfo.center.z - this.pos.z);
+        if (truckDist < EXCAVATOR_MIN_REACH - 0.3 || truckDist > EXCAVATOR_MAX_REACH + 0.8) {
+          return 'Out of reach';
+        }
+        if (this.transferHost?.isTruckFull?.()) {
+          return 'Truck full';
+        }
+        return this.submitValidatedJob({
+          kind: 'drop',
+          x: truckInfo.center.x,
+          y: truckInfo.topY,
+          z: truckInfo.center.z,
+          isTruck: true,
+        });
+      }
+      if (!target.inReach) {
+        return 'Out of reach';
+      }
+      return this.submitValidatedJob({
+        kind: 'drop',
+        x: target.x,
+        y: target.y,
+        z: target.z,
+        isTruck: false,
+      });
+    };
+
+    const wantsDig = Boolean(input.digJustPressed || input.actionJustPressed);
+    const wantsDrop = Boolean(input.dropJustPressed);
+    if (wantsDrop) {
+      const msg = tryValidateAndSubmit('drop');
+      if (msg) this.cycleStatusMsg = msg;
+    } else if (wantsDig) {
+      const msg = tryValidateAndSubmit('dig');
+      if (msg) this.cycleStatusMsg = msg;
+    }
+
+    // Advance active Click-Lock-Work state machine (`turning -> reaching -> digging/dumping -> returning -> idle`)
     const resistanceStepScale = 1 - 0.34 * this.digResistance;
     this.cycleTimer += dt * resistanceStepScale;
 
-    if (this.cyclePhase === 'reach') {
-      if (this.hasCursorTarget && this.cursorInReach) {
-        this.cycleTargetWorld.set(aimX, aimY, aimZ);
-      }
-      if (this.cycleTimer >= 0.28) {
-        this.cyclePhase = 'dig';
+    const bucketMouth = this.getBucketMouthWorld();
+
+    if (this.jobState === 'turning') {
+      const aimYaw = (Math.atan2(this.lockedTargetWorld.x - this.pos.x, this.lockedTargetWorld.z - this.pos.z) * 180) / Math.PI;
+      const err = Math.abs(normalizeAngleDeg(aimYaw - (this.yawDeg + this.cabLocalYawDeg)));
+      if (err <= 1.05) {
+        if (this.lockedIsTruck) {
+          if (!this.isTruckTargetValid(truckInfo)) {
+            this.jobState = 'returning';
+            this.cyclePhase = 'return';
+            this.cycleTimer = 0;
+            this.cycleStatusMsg = this.transferHost?.isTruckFull?.()
+              ? 'Truck full'
+              : 'Truck moved out of reach';
+            return this.cycleStatusMsg;
+          }
+          if (truckInfo) {
+            this.lockedTargetWorld.copy(truckInfo.center);
+          }
+        }
+        this.jobState = 'reaching';
+        this.cyclePhase = this.cycleMode === 'dig' ? 'reach' : 'liftHigh';
         this.cycleTimer = 0;
       }
-    } else if (this.cyclePhase === 'dig') {
-      const pull = clamp(this.cycleTimer / 0.48, 0, 1);
-      const dx = this.cycleTargetWorld.x - this.pos.x;
-      const dz = this.cycleTargetWorld.z - this.pos.z;
-      const dist = Math.hypot(dx, dz) || 1;
-      const cutX = this.cycleTargetWorld.x - (dx / dist) * (pull * 0.95);
-      const cutZ = this.cycleTargetWorld.z - (dz / dist) * (pull * 0.95);
-      const freeSpace = EXCAVATOR_BUCKET_CAPACITY_M3 - this.bucketM3;
-      if (freeSpace > 0.01 && !this.teethBlockedSolid) {
-        const want = Math.min(freeSpace, DIG_RATE_M3_PER_SEC * dt);
-        const dug = terrain.digBrush(
-          cutX,
-          cutZ,
-          2.2,
-          want,
-          protectedFootprints,
-        );
-        if (dug > 0) {
-          this.bucketM3 += dug;
+    } else if (this.jobState === 'reaching') {
+      if (this.cycleMode === 'dig') {
+        if (this.cycleTimer >= 0.26) {
+          this.jobState = 'digging';
+          this.cyclePhase = 'dig';
+          this.cycleTimer = 0;
+        }
+      } else {
+        if (this.lockedIsTruck) {
+          if (!this.isTruckTargetValid(truckInfo)) {
+            this.jobState = 'returning';
+            this.cyclePhase = 'return';
+            this.cycleTimer = 0;
+            this.cycleStatusMsg = this.transferHost?.isTruckFull?.()
+              ? 'Truck full'
+              : 'Truck moved out of reach';
+            return this.cycleStatusMsg;
+          }
+          if (truckInfo) {
+            this.lockedTargetWorld.copy(truckInfo.center);
+          }
+        }
+        const minSafeY = this.computeMinClearY(truckInfo);
+        const bucketY = this.bucketPivot.getPosition().y;
+        const aimYaw = (Math.atan2(this.lockedTargetWorld.x - this.pos.x, this.lockedTargetWorld.z - this.pos.z) * 180) / Math.PI;
+        const err = Math.abs(normalizeAngleDeg(aimYaw - (this.yawDeg + this.cabLocalYawDeg)));
+        if ((this.cycleTimer >= 0.3 && bucketY >= minSafeY - 0.35 && err < 3.0) || this.cycleTimer >= 1.1) {
+          this.jobState = 'dumping';
+          this.cyclePhase = 'tip';
+          this.cycleTimer = 0;
+        }
+      }
+    } else if (this.jobState === 'digging') {
+      if (this.cyclePhase === 'dig') {
+        const pull = clamp(this.cycleTimer / 0.48, 0, 1);
+        const dx = this.lockedTargetWorld.x - this.pos.x;
+        const dz = this.lockedTargetWorld.z - this.pos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const cutX = this.lockedTargetWorld.x - (dx / dist) * (pull * 0.95);
+        const cutZ = this.lockedTargetWorld.z - (dz / dist) * (pull * 0.95);
+        const freeSpace = EXCAVATOR_BUCKET_CAPACITY_M3 - this.bucketM3;
+
+        if (this.attachment === 'breaker') {
+          this.digResistance = 0.72;
           this.scrapeActive = true;
-          this.digResistance = clamp(0.45 + 0.45 * (1 - dug / Math.max(want, 1e-4)), 0.45, 0.92);
-          this.transferHost?.onDirtMoved(dug);
-          this.emitActionParticles(
-            cutX,
-            terrain.sampleHeight(cutX, cutZ) + 0.25,
-            cutZ,
-            dt,
-            false,
+          this.emitActionParticles(cutX, terrain.sampleHeight(cutX, cutZ) + 0.3, cutZ, dt, false);
+        } else if (freeSpace > 0.01 && !this.teethBlockedSolid) {
+          const want = Math.min(freeSpace, DIG_RATE_M3_PER_SEC * dt);
+          const dug = terrain.digBrush(cutX, cutZ, 2.2, want, protectedFootprints);
+          if (dug > 0) {
+            this.bucketM3 += dug;
+            this.scrapeActive = true;
+            this.digResistance = clamp(0.45 + 0.45 * (1 - dug / Math.max(want, 1e-4)), 0.45, 0.92);
+            this.transferHost?.onDirtMoved(dug);
+            this.emitActionParticles(cutX, terrain.sampleHeight(cutX, cutZ) + 0.25, cutZ, dt, false);
+          } else {
+            this.digResistance = 0.85;
+          }
+        } else if (this.teethBlockedSolid) {
+          this.digResistance = 0.9;
+        }
+
+        if (this.cycleTimer >= 0.48 || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
+          this.cyclePhase = 'curl';
+          this.cycleTimer = 0;
+          if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
+            this.cycleStatusMsg = 'Bucket full';
+          }
+        }
+      } else if (this.cyclePhase === 'curl') {
+        if (this.cycleTimer >= 0.26) {
+          this.cyclePhase = 'liftHigh';
+          this.cycleTimer = 0;
+        }
+      } else if (this.cyclePhase === 'liftHigh') {
+        const minSafeY = this.computeMinClearY(truckInfo);
+        const bucketY = this.bucketPivot.getPosition().y;
+        if ((this.cycleTimer >= 0.28 && bucketY >= minSafeY - 0.35) || this.cycleTimer >= 1.1) {
+          // Hold left click to repeat digging at the exact locked point until bucket is full
+          const lockDist = Math.hypot(
+            this.lockedTargetWorld.x - this.pos.x,
+            this.lockedTargetWorld.z - this.pos.z,
           );
-        } else {
-          // Struck packed/rock floor: high digging resistance & tremor without filling bucket
-          this.digResistance = 0.85;
-        }
-      } else if (this.teethBlockedSolid) {
-        this.digResistance = 0.9;
-      }
-      if (this.cycleTimer >= 0.48 || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
-        this.cyclePhase = 'curl';
-        this.cycleTimer = 0;
-        if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
-          this.cycleStatusMsg = 'Bucket full! Aim at Haul Truck & press E/Click to load';
-        }
-      }
-    } else if (this.cyclePhase === 'curl') {
-      if (this.cycleTimer >= 0.28) {
-        this.cyclePhase = 'liftHigh';
-        this.cycleTimer = 0;
-      }
-    } else if (this.cyclePhase === 'liftHigh') {
-      const minSafeY = this.computeMinClearY(truckInfo);
-      const bucketY = this.bucketPivot.getPosition().y;
-      if (this.cycleTimer >= 0.34 && bucketY >= minSafeY - 0.35) {
-        if (this.cycleMode === 'dig') {
-          if (this.cycleActionHeld && this.bucketM3 < EXCAVATOR_BUCKET_CAPACITY_M3 * 0.96 && canDigHere) {
-            this.cycleTargetWorld.set(aimX, aimY, aimZ);
+          const stillReachable = lockDist >= EXCAVATOR_MIN_REACH && lockDist <= EXCAVATOR_MAX_REACH;
+          if (
+            this.digHeldForRepeat &&
+            this.attachment === 'bucket' &&
+            this.bucketM3 < EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02 &&
+            stillReachable
+          ) {
+            this.jobState = 'reaching';
             this.cyclePhase = 'reach';
             this.cycleTimer = 0;
           } else {
+            if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02 && this.digHeldForRepeat) {
+              this.cycleStatusMsg = 'Bucket full';
+            }
+            this.jobState = 'returning';
             this.cyclePhase = 'return';
             this.cycleTimer = 0;
           }
-        } else {
-          this.cyclePhase = 'swing';
-          this.cycleTimer = 0;
         }
-      } else if (this.cycleTimer > 1.2) {
-        this.cyclePhase = this.cycleMode === 'dig' ? 'return' : 'swing';
-        this.cycleTimer = 0;
       }
-    } else if (this.cyclePhase === 'swing') {
-      if (this.cycleMode === 'unloadTruck' && truckInfo) {
-        this.cycleTargetWorld.copy(truckInfo.center);
-      }
-      const dx = this.cycleTargetWorld.x - this.pos.x;
-      const dz = this.cycleTargetWorld.z - this.pos.z;
-      const desiredYaw = (Math.atan2(dx, dz) * 180) / Math.PI;
-      const yawErr = Math.abs(normalizeAngleDeg(desiredYaw - (this.yawDeg + this.cabLocalYawDeg)));
-      if ((yawErr < 7 && this.cycleTimer >= 0.2) || this.cycleTimer >= 1.5) {
-        this.cyclePhase = 'tip';
-        this.cycleTimer = 0;
-      }
-    } else if (this.cyclePhase === 'tip') {
+    } else if (this.jobState === 'dumping') {
       if (this.cycleMode === 'unloadTruck' && this.transferHost) {
+        if (!this.isTruckTargetValid(truckInfo)) {
+          this.jobState = 'returning';
+          this.cyclePhase = 'return';
+          this.cycleTimer = 0;
+          this.cycleStatusMsg = this.transferHost.isTruckFull?.()
+            ? 'Truck full'
+            : 'Truck moved out of reach';
+          return this.cycleStatusMsg;
+        }
+        if (truckInfo) {
+          this.lockedTargetWorld.copy(truckInfo.center);
+        }
         const want = Math.min(this.bucketM3, DUMP_RATE_M3_PER_SEC * dt);
         const loaded = this.transferHost.tryLoadNearbyTruck(
           bucketMouth.x,
@@ -1377,16 +1591,22 @@ export class Excavator implements IVehicle {
           this.pourActive = true;
           this.emitActionParticles(bucketMouth.x, bucketMouth.y - 0.1, bucketMouth.z, dt, true);
         }
-        if (this.bucketM3 <= 0.01 || this.cycleTimer >= 1.15) {
-          this.cycleStatusMsg = this.bucketM3 <= 0.01 ? 'Loaded Haul Truck!' : null;
+        const timeout = this.dropHeldForFinish ? 2.4 : 1.25;
+        if (this.bucketM3 <= 0.01 || this.transferHost.isTruckFull?.() || this.cycleTimer >= timeout) {
+          this.cycleStatusMsg = this.transferHost.isTruckFull?.()
+            ? 'Truck full'
+            : this.bucketM3 <= 0.01
+              ? 'Loaded Haul Truck!'
+              : null;
+          this.jobState = 'returning';
           this.cyclePhase = 'return';
           this.cycleTimer = 0;
         }
       } else {
         const amount = Math.min(this.bucketM3, DUMP_RATE_M3_PER_SEC * dt);
         const added = terrain.dumpBrush(
-          this.cycleTargetWorld.x,
-          this.cycleTargetWorld.z,
+          this.lockedTargetWorld.x,
+          this.lockedTargetWorld.z,
           2.3,
           amount,
           protectedFootprints,
@@ -1397,19 +1617,90 @@ export class Excavator implements IVehicle {
           this.transferHost?.onDirtMoved(added);
           this.emitActionParticles(bucketMouth.x, bucketMouth.y - 0.1, bucketMouth.z, dt, true);
         }
-        if (this.bucketM3 <= 0.01 || added <= 0 || this.cycleTimer >= 1.15) {
+        const timeout = this.dropHeldForFinish ? 2.4 : 1.25;
+        if (this.bucketM3 <= 0.01 || added <= 0 || this.cycleTimer >= timeout) {
+          this.jobState = 'returning';
           this.cyclePhase = 'return';
           this.cycleTimer = 0;
         }
       }
-    } else if (this.cyclePhase === 'return') {
-      if (this.cycleTimer >= 0.34) {
+    } else if (this.jobState === 'returning') {
+      if (this.cycleTimer >= 0.32) {
+        this.jobState = 'idle';
         this.cyclePhase = 'idleAim';
         this.cycleTimer = 0;
+        if (this.queuedJob) {
+          const next = this.queuedJob;
+          this.queuedJob = null;
+          const nextMsg = this.startQueuedJobAfterValidation(next, terrain, truckInfo);
+          if (nextMsg) this.cycleStatusMsg = nextMsg;
+        }
       }
     }
 
     return this.cycleStatusMsg;
+  }
+
+  private submitValidatedJob(job: ExcavatorJobTarget): string | null {
+    if (this.jobState === 'idle') {
+      this.startLockedJob(job);
+      return null;
+    }
+    this.queuedJob = job;
+    return null;
+  }
+
+  private startQueuedJobAfterValidation(
+    job: ExcavatorJobTarget,
+    terrain: TerrainSurface,
+    truckInfo: { center: Vec3; topY: number; radius: number } | null,
+  ): string | null {
+    if (job.kind === 'dig') {
+      if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02) return 'Bucket full';
+      const dist = Math.hypot(job.x - this.pos.x, job.z - this.pos.z);
+      if (dist < EXCAVATOR_MIN_REACH || dist > EXCAVATOR_MAX_REACH) return 'Out of reach';
+      const water = terrain.sampleWaterState?.(job.x, job.z);
+      if (water && water.depth > 0.35) return 'Cannot dig here';
+      this.startLockedJob(job);
+      return null;
+    }
+    if (this.bucketM3 <= 0.02) return 'Bucket empty';
+    if (job.isTruck) {
+      if (!this.isTruckTargetValid(truckInfo)) {
+        return this.transferHost?.isTruckFull?.() ? 'Truck full' : 'Out of reach';
+      }
+      if (truckInfo) {
+        job.x = truckInfo.center.x;
+        job.y = truckInfo.topY;
+        job.z = truckInfo.center.z;
+      }
+    } else {
+      const dist = Math.hypot(job.x - this.pos.x, job.z - this.pos.z);
+      if (dist < EXCAVATOR_MIN_REACH || dist > EXCAVATOR_MAX_REACH) return 'Out of reach';
+    }
+    this.startLockedJob(job);
+    return null;
+  }
+
+  private startLockedJob(job: ExcavatorJobTarget): void {
+    this.manualBoomOffsetM = 0;
+    this.lockedTargetWorld.set(job.x, job.y, job.z);
+    this.lockedIsTruck = job.isTruck;
+    this.cycleMode =
+      job.kind === 'dig' ? 'dig' : job.isTruck ? 'unloadTruck' : 'dumpGround';
+    this.bucketTipWorld.copy(this.lockedTargetWorld);
+    this.jobState = 'turning';
+    this.cyclePhase = 'swing';
+    this.cycleTimer = 0;
+  }
+
+  private isTruckTargetValid(
+    truckInfo: { center: Vec3; topY: number; radius: number } | null,
+  ): boolean {
+    if (!truckInfo) return false;
+    if (this.transferHost?.isTruckFull?.()) return false;
+    const dist = Math.hypot(truckInfo.center.x - this.pos.x, truckInfo.center.z - this.pos.z);
+    return dist >= EXCAVATOR_MIN_REACH - 0.3 && dist <= EXCAVATOR_MAX_REACH + 0.8;
   }
 
   private computeMinClearY(
@@ -1591,88 +1882,103 @@ export class Excavator implements IVehicle {
       );
     }
 
-    let aimWorldX = this.targetWorld.x;
-    let aimWorldZ = this.targetWorld.z;
-    let aimWorldY = this.pos.y + 1.85;
-    let desiredBucketCurl = 10;
-    let lockCabYaw = false;
+    const defaultDist = 4.6;
+    const curCabRad = ((this.yawDeg + this.cabLocalYawDeg) * Math.PI) / 180;
+    let aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
+    let aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
+    let aimWorldY = this.pos.y + 1.95;
+    let desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 10;
+    let shouldTurnCabToLocked = false;
 
-    if (this.cyclePhase === 'idleAim') {
-      if (this.hasCursorTarget && this.isActive) {
-        aimWorldX = this.targetWorld.x;
-        aimWorldZ = this.targetWorld.z;
-        aimWorldY = Math.max(this.targetWorld.y + 1.45, this.pos.y + 1.75) + this.manualBoomOffsetM;
-      } else {
-        const yawRad = (this.yawDeg * Math.PI) / 180;
-        aimWorldX = this.pos.x + Math.sin(yawRad) * 4.6;
-        aimWorldZ = this.pos.z + Math.cos(yawRad) * 4.6;
-        aimWorldY = this.pos.y + 1.95 + (this.isActive ? this.manualBoomOffsetM : 0);
-      }
+    if (this.jobState === 'idle') {
+      // Hovering never turns or moves the arm; keep steady carry posture facing cabLocalYawDeg
+      aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
+      aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
+      aimWorldY = this.pos.y + 1.95 + (this.isActive ? this.manualBoomOffsetM : 0);
       desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 10;
-    } else if (this.cyclePhase === 'reach') {
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
-      aimWorldY = this.cycleTargetWorld.y + 0.16;
-      desiredBucketCurl = -22;
-    } else if (this.cyclePhase === 'dig') {
-      const pull = clamp(this.cycleTimer / 0.48, 0, 1);
-      const dx = this.cycleTargetWorld.x - this.pos.x;
-      const dz = this.cycleTargetWorld.z - this.pos.z;
-      const dist = Math.hypot(dx, dz) || 1;
-      const pullBack = pull * 0.95;
-      aimWorldX = this.cycleTargetWorld.x - (dx / dist) * pullBack;
-      aimWorldZ = this.cycleTargetWorld.z - (dz / dist) * pullBack;
-      const cutGround = terrain ? terrain.sampleHeight(aimWorldX, aimWorldZ) : this.cycleTargetWorld.y;
-      aimWorldY = cutGround + 0.04;
-      desiredBucketCurl = -18 + pull * 42;
-    } else if (this.cyclePhase === 'curl') {
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
-      aimWorldY = this.cycleTargetWorld.y + 1.25;
-      desiredBucketCurl = 86;
-    } else if (this.cyclePhase === 'liftHigh') {
-      lockCabYaw = true; // lift first BEFORE swinging laterally!
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
-      aimWorldY = Math.max(this.pos.y + 3.4, this.computeMinClearY(truckInfo));
-      desiredBucketCurl = 84;
-    } else if (this.cyclePhase === 'swing') {
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
-      aimWorldY = Math.max(this.pos.y + 3.4, this.computeMinClearY(truckInfo));
-      desiredBucketCurl = 82;
-    } else if (this.cyclePhase === 'tip') {
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
+    } else if (this.jobState === 'turning') {
+      shouldTurnCabToLocked = true;
+      aimWorldX = this.lockedTargetWorld.x;
+      aimWorldZ = this.lockedTargetWorld.z;
+      aimWorldY = Math.max(this.pos.y + 3.2, this.computeMinClearY(truckInfo));
+      desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 14;
+    } else if (this.jobState === 'reaching') {
+      shouldTurnCabToLocked = true;
+      aimWorldX = this.lockedTargetWorld.x;
+      aimWorldZ = this.lockedTargetWorld.z;
+      if (this.cycleMode === 'dig') {
+        aimWorldY = this.lockedTargetWorld.y + 0.16;
+        desiredBucketCurl = -22;
+      } else {
+        aimWorldY = Math.max(this.pos.y + 3.4, this.computeMinClearY(truckInfo));
+        desiredBucketCurl = 84;
+      }
+    } else if (this.jobState === 'digging') {
+      aimWorldX = this.lockedTargetWorld.x;
+      aimWorldZ = this.lockedTargetWorld.z;
+      if (this.cyclePhase === 'dig') {
+        const pull = clamp(this.cycleTimer / 0.48, 0, 1);
+        const dx = this.lockedTargetWorld.x - this.pos.x;
+        const dz = this.lockedTargetWorld.z - this.pos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const pullBack = pull * 0.95;
+        aimWorldX = this.lockedTargetWorld.x - (dx / dist) * pullBack;
+        aimWorldZ = this.lockedTargetWorld.z - (dz / dist) * pullBack;
+        const cutGround = terrain ? terrain.sampleHeight(aimWorldX, aimWorldZ) : this.lockedTargetWorld.y;
+        aimWorldY = cutGround + 0.04;
+        desiredBucketCurl = -18 + pull * 42;
+      } else if (this.cyclePhase === 'curl') {
+        aimWorldY = this.lockedTargetWorld.y + 1.25;
+        desiredBucketCurl = 86;
+      } else {
+        aimWorldY = Math.max(this.pos.y + 3.4, this.computeMinClearY(truckInfo));
+        desiredBucketCurl = 84;
+      }
+    } else if (this.jobState === 'dumping') {
+      shouldTurnCabToLocked = this.lockedIsTruck;
+      aimWorldX = this.lockedTargetWorld.x;
+      aimWorldZ = this.lockedTargetWorld.z;
       aimWorldY =
         this.cycleMode === 'unloadTruck' && truckInfo
           ? truckInfo.topY + 0.58
-          : this.cycleTargetWorld.y + 1.45;
+          : this.lockedTargetWorld.y + 1.45;
       desiredBucketCurl = -52;
-    } else if (this.cyclePhase === 'return') {
-      aimWorldX = this.cycleTargetWorld.x;
-      aimWorldZ = this.cycleTargetWorld.z;
-      aimWorldY = Math.max(this.pos.y + 3.2, this.computeMinClearY(truckInfo));
-      desiredBucketCurl = 14;
+    } else if (this.jobState === 'returning') {
+      aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
+      aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
+      aimWorldY = Math.max(this.pos.y + 2.5, this.computeMinClearY(truckInfo) * 0.88);
+      desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 12;
     }
 
-    // Full bucket slows cab swing speed realistically
+    // Full bucket slows cab swing speed realistically; shortest-angle turn with easing & <=1° lock stop
     const fillFrac = clamp(this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3, 0, 1);
     const cabSlewRate = CAB_SLEW_DEG_PER_SEC * (1 - 0.38 * fillFrac);
 
-    let desiredWorldYaw = this.yawDeg;
     const dx = aimWorldX - this.pos.x;
     const dz = aimWorldZ - this.pos.z;
     const rawDist = Math.hypot(dx, dz);
-    if (!lockCabYaw && rawDist > 0.5 && (this.isActive || this.cyclePhase !== 'idleAim')) {
-      desiredWorldYaw = (Math.atan2(dx, dz) * 180) / Math.PI;
-    } else if (lockCabYaw) {
-      desiredWorldYaw = this.yawDeg + this.cabLocalYawDeg;
+
+    if (shouldTurnCabToLocked && rawDist > 0.5) {
+      const desiredWorldYaw = (Math.atan2(dx, dz) * 180) / Math.PI;
+      const desiredLocalCabYaw = normalizeAngleDeg(desiredWorldYaw - this.yawDeg);
+      const err = normalizeAngleDeg(desiredLocalCabYaw - this.cabLocalYawDeg);
+      const prevCabLocalYaw = this.cabLocalYawDeg;
+      if (Math.abs(err) <= 1.0) {
+        this.cabLocalYawDeg = desiredLocalCabYaw;
+        this.cabSlewSpeedDegSec = 0;
+      } else {
+        const easedRate = cabSlewRate * clamp(Math.abs(err) / 14, 0.25, 1.0);
+        this.cabLocalYawDeg = moveTowardAngleDeg(
+          this.cabLocalYawDeg,
+          desiredLocalCabYaw,
+          easedRate * dt,
+        );
+        this.cabSlewSpeedDegSec =
+          Math.abs(normalizeAngleDeg(this.cabLocalYawDeg - prevCabLocalYaw)) / Math.max(dt, 1e-4);
+      }
+    } else {
+      this.cabSlewSpeedDegSec = 0;
     }
-    const desiredLocalCabYaw = normalizeAngleDeg(desiredWorldYaw - this.yawDeg);
-    const prevCabLocalYaw = this.cabLocalYawDeg;
-    this.cabLocalYawDeg = moveTowardAngleDeg(this.cabLocalYawDeg, desiredLocalCabYaw, cabSlewRate * dt);
-    this.cabSlewSpeedDegSec = Math.abs(normalizeAngleDeg(this.cabLocalYawDeg - prevCabLocalYaw)) / Math.max(dt, 1e-4);
 
     // Physical anti-clipping floor: teeth follow ground/rock/vehicles and never pass through terrain or self
     const groundAtAim = terrain ? terrain.sampleHeight(aimWorldX, aimWorldZ) : this.pos.y;
@@ -1835,10 +2141,8 @@ export class Excavator implements IVehicle {
       throttleInput: this.lastThrottle,
       steerInput: this.lastSteer,
       mode: 'excavator',
-      freezeAutoFollow: this.cyclePhase !== 'idleAim',
-      isRotatingCab:
-        this.cyclePhase === 'idleAim' &&
-        (this.cabSlewSpeedDegSec > 4.0 || Math.abs(this.lastSteer) > 0.05),
+      freezeAutoFollow: this.jobState !== 'idle',
+      isRotatingCab: this.jobState === 'idle' && Math.abs(this.lastSteer) > 0.05,
     };
   }
 
@@ -1846,13 +2150,14 @@ export class Excavator implements IVehicle {
     const pct = Math.round((this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3) * 100);
     const brakeTag = this.parkingBrake ? ' [BRAKE ON]' : '';
     const pushTag = this.pushUpLiftDeg > 2 ? ' • Front Tracks Lifted' : '';
+    const stateTag = this.jobState !== 'idle' ? ` • ${this.jobState.toUpperCase()}` : '';
     return {
       id: this.id,
       label: this.label,
       speedKmh: this.speedKmh,
       loadPercent: pct,
-      loadLabel: `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)${brakeTag}${pushTag}`,
-      hint: `WASD drive • Aim green ring & Click/E JCB dig • PgDn/PgUp push/lift arm • B brake • F exit`,
+      loadLabel: `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)${brakeTag}${pushTag}${stateTag}`,
+      hint: `Left-Click Dig (hold repeat) • Right-Click Drop/Load Truck • Right-Drag Orbit • Esc Cancel • WASD Drive`,
     };
   }
 

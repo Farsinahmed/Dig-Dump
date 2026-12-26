@@ -5,6 +5,7 @@ export interface TouchControlsDom {
   joystickZone: HTMLElement;
   joystickKnob: HTMLElement;
   btnAction: HTMLButtonElement;
+  btnDrop?: HTMLButtonElement;
   btnEnterExit: HTMLButtonElement;
   btnJump: HTMLButtonElement;
   btnReset: HTMLButtonElement;
@@ -20,6 +21,8 @@ export interface TouchControlsDom {
 
 const TAP_MAX_DIST_PX = 10;
 const TAP_MAX_MS = 250;
+const RIGHT_CLICK_MAX_DRAG_PX = 6;
+const RIGHT_HOLD_POUR_MS = 220;
 const JOYSTICK_MAX_RADIUS = 46;
 const JOYSTICK_DEADZONE = 0.12;
 
@@ -37,6 +40,11 @@ export class InputManager {
   private hasPointer = false;
   private mouseLeftHeld = false;
   private rightMousePointerId: number | null = null;
+  private rightDownX = 0;
+  private rightDownY = 0;
+  private rightDownTimeMs = 0;
+  private rightOrbitStarted = false;
+  private rightHoldDropStarted = false;
   private middleMousePointerId: number | null = null;
   private leftMousePointerId: number | null = null;
   private leftDownX = 0;
@@ -58,6 +66,7 @@ export class InputManager {
   private joyX = 0;
   private joyY = 0;
   private touchActionHeld = false;
+  private touchDropHeld = false;
   private touchJumpHeld = false;
   private touchArmUpHeld = false;
   private touchArmDownHeld = false;
@@ -66,6 +75,12 @@ export class InputManager {
   // Edge-triggered queues consumed per fixed step
   private jumpQueued = false;
   private actionQueued = false;
+  private digQueued = false;
+  private dropQueued = false;
+  private cancelJobQueued = false;
+  private clickScreenX = 0;
+  private clickScreenY = 0;
+  private clickWasMouse = false;
   private enterExitQueued = false;
   private resetQueued = false;
   private resetCameraQueued = false;
@@ -141,9 +156,20 @@ export class InputManager {
 
     // Holdable buttons
     this.bindHoldButton(btnAction, (held) => {
-      if (held && !this.touchActionHeld) this.actionQueued = true;
+      if (held && !this.touchActionHeld) {
+        this.actionQueued = true;
+        this.digQueued = true;
+      }
       this.touchActionHeld = held;
     });
+    if (dom.btnDrop) {
+      this.bindHoldButton(dom.btnDrop, (held) => {
+        if (held && !this.touchDropHeld) {
+          this.dropQueued = true;
+        }
+        this.touchDropHeld = held;
+      });
+    }
     this.bindHoldButton(btnJump, (held) => {
       if (held && !this.touchJumpHeld) this.jumpQueued = true;
       this.touchJumpHeld = held;
@@ -270,7 +296,11 @@ export class InputManager {
         if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
       }
       if (!e.repeat) {
-        if (e.code === 'KeyE') this.actionQueued = true;
+        if (e.code === 'KeyE') {
+          this.actionQueued = true;
+          this.digQueued = true;
+        }
+        if (e.code === 'Escape') this.cancelJobQueued = true;
         if (e.code === 'KeyF') this.enterExitQueued = true;
         if (e.code === 'KeyR') this.resetQueued = true;
         if (e.code === 'KeyC') this.resetCameraQueued = true;
@@ -297,8 +327,11 @@ export class InputManager {
       this.keys.clear();
       this.mouseLeftHeld = false;
       this.touchActionHeld = false;
+      this.touchDropHeld = false;
       this.touchJumpHeld = false;
       this.rightMousePointerId = null;
+      this.rightOrbitStarted = false;
+      this.rightHoldDropStarted = false;
       this.middleMousePointerId = null;
       this.leftMousePointerId = null;
       this.leftOrbitStarted = false;
@@ -327,6 +360,11 @@ export class InputManager {
       if (e.pointerType === 'mouse') {
         if (e.button === 2) {
           this.rightMousePointerId = e.pointerId;
+          this.rightDownX = e.clientX;
+          this.rightDownY = e.clientY;
+          this.rightDownTimeMs = performance.now();
+          this.rightOrbitStarted = false;
+          this.rightHoldDropStarted = false;
           this.canvas.setPointerCapture(e.pointerId);
         } else if (e.button === 1) {
           e.preventDefault();
@@ -340,6 +378,10 @@ export class InputManager {
           if (!this.leftOrbitStarted && !this.allowLeftDragOrbit) {
             this.mouseLeftHeld = true;
             this.actionQueued = true;
+            this.digQueued = true;
+            this.clickScreenX = e.clientX;
+            this.clickScreenY = e.clientY;
+            this.clickWasMouse = true;
             this.tapQueued = true;
             this.tapX = e.clientX;
             this.tapY = e.clientY;
@@ -371,10 +413,18 @@ export class InputManager {
       this.hasPointer = true;
 
       if (e.pointerType === 'mouse') {
-        if (
-          e.pointerId === this.rightMousePointerId ||
+        if (e.pointerId === this.rightMousePointerId) {
+          if (!this.rightOrbitStarted) {
+            if (Math.hypot(e.clientX - this.rightDownX, e.clientY - this.rightDownY) >= RIGHT_CLICK_MAX_DRAG_PX) {
+              this.rightOrbitStarted = true;
+            }
+          }
+          if (this.rightOrbitStarted) {
+            this.orbitDeltaX += e.movementX;
+            this.orbitDeltaY += e.movementY;
+          }
+        } else if (
           e.pointerId === this.middleMousePointerId ||
-          (e.buttons & 2) !== 0 ||
           (e.buttons & 4) !== 0
         ) {
           this.orbitDeltaX += e.movementX;
@@ -419,7 +469,16 @@ export class InputManager {
     const endCanvasPointer = (e: PointerEvent) => {
       if (e.pointerType === 'mouse') {
         if (e.pointerId === this.rightMousePointerId) {
+          const rDist = Math.hypot(e.clientX - this.rightDownX, e.clientY - this.rightDownY);
+          if (!this.rightOrbitStarted && rDist < RIGHT_CLICK_MAX_DRAG_PX && !this.rightHoldDropStarted) {
+            this.dropQueued = true;
+            this.clickScreenX = e.clientX;
+            this.clickScreenY = e.clientY;
+            this.clickWasMouse = true;
+          }
           this.rightMousePointerId = null;
+          this.rightOrbitStarted = false;
+          this.rightHoldDropStarted = false;
         }
         if (e.pointerId === this.middleMousePointerId) {
           this.middleMousePointerId = null;
@@ -430,6 +489,10 @@ export class InputManager {
             this.tapX = e.clientX;
             this.tapY = e.clientY;
             this.actionQueued = true;
+            this.digQueued = true;
+            this.clickScreenX = e.clientX;
+            this.clickScreenY = e.clientY;
+            this.clickWasMouse = true;
           }
           this.leftMousePointerId = null;
           this.leftOrbitStarted = false;
@@ -447,7 +510,7 @@ export class InputManager {
 
       const dtMs = performance.now() - touch.downTime;
       const netDist = Math.hypot(e.clientX - touch.downX, e.clientY - touch.downY);
-      // Tap (<10px travel & <250ms) sets terrain target; drag (>=10px) orbits camera
+      // Tap (<10px travel & <250ms) locks target on touch without triggering work on excavator
       if (touch.travel < TAP_MAX_DIST_PX && netDist < TAP_MAX_DIST_PX && dtMs < TAP_MAX_MS) {
         this.pointerX = e.clientX;
         this.pointerY = e.clientY;
@@ -455,7 +518,12 @@ export class InputManager {
         this.tapQueued = true;
         this.tapX = e.clientX;
         this.tapY = e.clientY;
-        this.actionQueued = true;
+        this.clickScreenX = e.clientX;
+        this.clickScreenY = e.clientY;
+        this.clickWasMouse = false;
+        if (this.allowLeftDragOrbit) {
+          this.actionQueued = true;
+        }
       }
     };
 
@@ -505,12 +573,27 @@ export class InputManager {
     const moveX = Math.max(-1, Math.min(1, kx + this.joyX));
     const moveZ = Math.max(-1, Math.min(1, kz + this.joyY));
 
+    // If user holds right mouse stationary (<6px) past orbit threshold in Excavator mode, trigger Drop + pour hold
+    if (
+      !this.allowLeftDragOrbit &&
+      this.rightMousePointerId !== null &&
+      !this.rightOrbitStarted &&
+      !this.rightHoldDropStarted &&
+      performance.now() - this.rightDownTimeMs >= RIGHT_HOLD_POUR_MS
+    ) {
+      this.rightHoldDropStarted = true;
+      this.dropQueued = true;
+      this.clickScreenX = this.rightDownX;
+      this.clickScreenY = this.rightDownY;
+      this.clickWasMouse = true;
+    }
+
     const touchOrbitActive =
       this.canvasTouches.size >= 2 ||
       (this.canvasTouches.size === 1 &&
         (this.canvasTouches.values().next().value?.travel ?? 0) >= TAP_MAX_DIST_PX);
     const isOrbitDragging =
-      this.rightMousePointerId !== null ||
+      (this.rightMousePointerId !== null && this.rightOrbitStarted) ||
       this.middleMousePointerId !== null ||
       this.leftOrbitStarted ||
       touchOrbitActive;
@@ -519,6 +602,12 @@ export class InputManager {
     if (this.keys.has('PageUp') || this.touchArmUpHeld) bucketLiftHeld += 1;
     if (this.keys.has('PageDown') || this.touchArmDownHeld) bucketLiftHeld -= 1;
 
+    const rightMouseStationaryHeld =
+      !this.allowLeftDragOrbit &&
+      this.rightMousePointerId !== null &&
+      !this.rightOrbitStarted &&
+      this.rightHoldDropStarted;
+
     const snapshot: ControlInput = {
       moveX,
       moveZ,
@@ -526,6 +615,14 @@ export class InputManager {
       jumpJustPressed: this.jumpQueued,
       actionHeld: this.keys.has('KeyE') || this.mouseLeftHeld || this.touchActionHeld,
       actionJustPressed: this.actionQueued,
+      digJustPressed: this.digQueued,
+      digHeld: this.keys.has('KeyE') || this.mouseLeftHeld || this.touchActionHeld,
+      dropJustPressed: this.dropQueued,
+      dropHeld: this.touchDropHeld || rightMouseStationaryHeld,
+      cancelJobJustPressed: this.cancelJobQueued,
+      clickScreenX: this.clickScreenX,
+      clickScreenY: this.clickScreenY,
+      isMouseClick: this.clickWasMouse,
       enterExitJustPressed: this.enterExitQueued,
       resetJustPressed: this.resetQueued,
       resetCameraJustPressed: this.resetCameraQueued,
@@ -553,6 +650,9 @@ export class InputManager {
 
     this.jumpQueued = false;
     this.actionQueued = false;
+    this.digQueued = false;
+    this.dropQueued = false;
+    this.cancelJobQueued = false;
     this.enterExitQueued = false;
     this.resetQueued = false;
     this.resetCameraQueued = false;

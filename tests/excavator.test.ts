@@ -56,34 +56,38 @@ describe('Excavator realistic bucket, push-up, and arm anti-clipping physics', (
       maxY: 2.2,
     });
 
-    // Empty slew rate test
-    ex.setTargetPoint(-10, terrain.sampleHeight(-10, -2), -2, true);
+    // Empty slew rate test (starts turning once Dig click locks the target)
+    ex.setHoverTarget(-10, terrain.sampleHeight(-10, -2), -2, true);
+    ex.handleAction(1 / 60, makeInput({ digJustPressed: true }), terrain, []);
     for (let i = 0; i < 6; i++) ex.fixedUpdate(1 / 60, makeInput(), terrain, collision, []);
     const emptySlewSpeed = ex.getCabSlewSpeedDegSec();
+    ex.cancelActiveJob(true);
 
-    // Full-bucket slew rate is slower
+    // Full-bucket Drop slew rate is slower
     ex.setBucketM3(EXCAVATOR_BUCKET_CAPACITY_M3);
-    ex.setTargetPoint(-20, terrain.sampleHeight(-20, -2), -2, true);
+    ex.setHoverTarget(-20, terrain.sampleHeight(-20, -2), -2, true);
+    ex.handleAction(1 / 60, makeInput({ dropJustPressed: true }), terrain, []);
     for (let i = 0; i < 6; i++) ex.fixedUpdate(1 / 60, makeInput(), terrain, collision, []);
     const fullSlewSpeed = ex.getCabSlewSpeedDegSec();
     expect(fullSlewSpeed).toBeLessThan(emptySlewSpeed);
+    ex.cancelActiveJob(true);
 
-    // Reset empty, target soil beside boulder, and confirm bucket starts at 0 and fills only during dig
+    // Reset empty, click soil beside boulder, and verify Idle -> Turning -> Reaching -> Digging cuts dirt
     ex.setBucketM3(0);
     const soilX = -13.2;
     const soilZ = -7.0;
     const soilY = terrain.sampleHeight(soilX, soilZ);
-    ex.setTargetPoint(soilX, soilY, soilZ, true);
-    ex.handleAction(1 / 60, makeInput({ actionJustPressed: true, actionHeld: true }), terrain, []);
-    expect(ex.getCyclePhase()).toBe('reach');
+    ex.setHoverTarget(soilX, soilY, soilZ, true);
+    ex.handleAction(1 / 60, makeInput({ digJustPressed: true, digHeld: true }), terrain, []);
+    expect(['turning', 'reaching']).toContain(ex.getJobState());
     expect(ex.getBucketM3()).toBe(0);
 
-    // Advance until 'dig' and confirm bucket gains soil & load strain rises
+    // Advance through turning -> reaching -> digging and confirm bucket gains soil & load strain rises
     let sawDigGain = false;
     let peakStrain = 0;
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 160; i++) {
       ex.fixedUpdate(1 / 60, makeInput(), terrain, collision, []);
-      ex.handleAction(1 / 60, makeInput({ actionHeld: true }), terrain, []);
+      ex.handleAction(1 / 60, makeInput({ digHeld: true }), terrain, []);
       if (ex.getBucketM3() > 0.05) sawDigGain = true;
       peakStrain = Math.max(peakStrain, ex.getAudioState().loadStrain);
       const teeth = ex.getTeethWorldPosition();

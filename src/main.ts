@@ -32,7 +32,7 @@ import { InputManager } from './input/inputManager';
 import { DEFAULT_CELL_SIZE } from './world/terrain';
 import { ForestTerrain } from './world/forestTerrain';
 import type { RaycastHit } from './world/terrainTypes';
-import { CursorRing } from './world/cursorRing';
+import { CursorRing, raycastHaulTruckBox, type CursorMarkerTone } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
 import { ColliderDebugVisualizer } from './world/colliderDebug';
 import { buildForestEnvironment } from './world/forestEnvironment';
@@ -187,6 +187,9 @@ async function bootstrap(): Promise<void> {
 
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
+  app.root.addChild(cursorRing.reachEntity);
+  app.root.addChild(cursorRing.truckOutlineEntity);
+  app.root.addChild(cursorRing.lockedEntity);
 
   const colliderDebug = new ColliderDebugVisualizer(device);
   app.root.addChild(colliderDebug.entity);
@@ -256,6 +259,7 @@ async function bootstrap(): Promise<void> {
         radius: 3.1,
       };
     },
+    isTruckFull: () => haulTruck.isFull(),
     tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
       const added = haulTruck.addLoadM3(amountM3);
       if (added > 0) {
@@ -762,32 +766,103 @@ async function bootstrap(): Promise<void> {
       }
 
       if (active.id === 'excavator' && vehicleManager.isVehicleSeated()) {
+        const haulTf = haulTruck.getTransform();
+        let hoverTruckDetected = false;
+        let hoverDiggable = true;
+
         if (stepInput.hasPointer) {
           const pointerMoved =
             stepInput.tapTriggered ||
-            Math.hypot(stepInput.pointerX - lastRayPointerX, stepInput.pointerY - lastRayPointerY) > 1.5;
+            Boolean(stepInput.digJustPressed && stepInput.isMouseClick) ||
+            Boolean(stepInput.dropJustPressed && stepInput.isMouseClick) ||
+            Math.hypot(stepInput.pointerX - lastRayPointerX, stepInput.pointerY - lastRayPointerY) > 1.0 ||
+            Math.abs(stepInput.orbitDeltaX) > 0.1 ||
+            Math.abs(stepInput.orbitDeltaY) > 0.1 ||
+            Math.abs(stepInput.moveZ) > 0.05 ||
+            Math.abs(stepInput.moveX) > 0.05;
           if (pointerMoved || !cursorHit.hit) {
-            lastRayPointerX = stepInput.pointerX;
-            lastRayPointerY = stepInput.pointerY;
+            const rawX =
+              stepInput.tapTriggered ||
+              ((stepInput.digJustPressed || stepInput.dropJustPressed) && stepInput.isMouseClick)
+                ? (stepInput.clickScreenX ?? stepInput.pointerX)
+                : stepInput.pointerX;
+            const rawY =
+              stepInput.tapTriggered ||
+              ((stepInput.digJustPressed || stepInput.dropJustPressed) && stepInput.isMouseClick)
+                ? (stepInput.clickScreenY ?? stepInput.pointerY)
+                : stepInput.pointerY;
+            lastRayPointerX = rawX;
+            lastRayPointerY = rawY;
             const rect = canvas.getBoundingClientRect();
-            const sx = (stepInput.tapTriggered ? stepInput.tapX : stepInput.pointerX) - rect.left;
-            const sy = (stepInput.tapTriggered ? stepInput.tapY : stepInput.pointerY) - rect.top;
+            const sx = rawX - rect.left;
+            const sy = rawY - rect.top;
             cameraComp.screenToWorld(sx, sy, cameraComp.nearClip, rayOrigin);
             cameraComp.screenToWorld(sx, sy, 220, rayEnd);
             rayDir.sub2(rayEnd, rayOrigin).normalize();
+
+            const truckHit = raycastHaulTruckBox(
+              rayOrigin,
+              rayDir,
+              haulTf.position,
+              haulTf.yaw,
+              220,
+            );
             terrain.raycast(rayOrigin, rayDir, 220, cursorHit);
+            const terrainDist = cursorHit.hit
+              ? Math.hypot(
+                  cursorHit.x - rayOrigin.x,
+                  cursorHit.y - rayOrigin.y,
+                  cursorHit.z - rayOrigin.z,
+                )
+              : Infinity;
+
+            if (truckHit.hit && truckHit.distance <= terrainDist + 0.35) {
+              hoverTruckDetected = true;
+              cursorHit.hit = true;
+              cursorHit.x = truckHit.x;
+              cursorHit.y = truckHit.y;
+              cursorHit.z = truckHit.z;
+              cursorHit.normal.set(0, 1, 0);
+            } else if (cursorHit.hit) {
+              const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
+              hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
+            }
+          } else if (cursorHit.hit) {
+            const truckHit = raycastHaulTruckBox(
+              rayOrigin,
+              rayDir,
+              haulTf.position,
+              haulTf.yaw,
+              220,
+            );
+            if (truckHit.hit) {
+              hoverTruckDetected = true;
+            } else {
+              const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
+              hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
+            }
           }
         } else {
-          const yawRad = (activeTf.yaw * Math.PI) / 180;
-          cursorHit.x = activeTf.position.x + Math.sin(yawRad) * 5.2;
-          cursorHit.z = activeTf.position.z + Math.cos(yawRad) * 5.2;
+          const cabYawRad =
+            ((activeTf.yaw + excavator.getCabLocalYawDeg()) * Math.PI) / 180;
+          cursorHit.x = activeTf.position.x + Math.sin(cabYawRad) * 5.2;
+          cursorHit.z = activeTf.position.z + Math.cos(cabYawRad) * 5.2;
           cursorHit.y = terrain.sampleHeight(cursorHit.x, cursorHit.z);
           terrain.sampleNormal(cursorHit.x, cursorHit.z, normalScratch);
           cursorHit.normal.copy(normalScratch);
           cursorHit.hit = true;
+          const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
+          hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
         }
 
-        excavator.setTargetPoint(cursorHit.x, cursorHit.y, cursorHit.z, cursorHit.hit);
+        excavator.setHoverTarget(
+          cursorHit.x,
+          cursorHit.y,
+          cursorHit.z,
+          cursorHit.hit,
+          hoverTruckDetected,
+          hoverDiggable,
+        );
         const msg = excavator.handleAction(
           FIXED_DT,
           stepInput,
@@ -796,17 +871,43 @@ async function bootstrap(): Promise<void> {
         );
         if (msg) hud.showToast(msg);
 
+        terrain.sampleNormal(activeTf.position.x, activeTf.position.z, normalScratch);
+        cursorRing.updateReachRings(
+          true,
+          activeTf.position.x,
+          activeTf.position.y,
+          activeTf.position.z,
+          normalScratch,
+        );
+        const locked = excavator.getLockedTarget();
+        cursorRing.updateLockedMarker(locked.active, locked.x, locked.y, locked.z, locked.kind);
+
         if (cursorHit.hit) {
+          const inReach = excavator.isTargetInReach();
+          const markerTone: CursorMarkerTone =
+            hoverTruckDetected && inReach
+              ? 'blue'
+              : !inReach || !hoverDiggable || hoverTruckDetected
+                ? 'red'
+                : 'green';
           cursorRing.updatePose(
             cursorHit.x,
             cursorHit.y,
             cursorHit.z,
             cursorHit.normal,
-            excavator.isTargetInReach(),
-            EXCAVATOR_BRUSH_RADIUS,
+            markerTone,
+            hoverTruckDetected ? 1.5 : EXCAVATOR_BRUSH_RADIUS,
+          );
+          cursorRing.updateTruckOutline(
+            hoverTruckDetected,
+            haulTf.position.x,
+            haulTf.position.y,
+            haulTf.position.z,
+            haulTf.yaw,
           );
         } else {
           cursorRing.setVisible(false);
+          cursorRing.updateTruckOutline(false, 0, 0, 0, 0);
         }
       } else {
         cursorRing.setVisible(false);
@@ -1245,7 +1346,9 @@ async function bootstrap(): Promise<void> {
           ? 'Tip Bed (E)'
           : seatedLoader
             ? 'Scoop/Dump (E)'
-            : 'Dig / Load (E)',
+            : 'Dig',
+        showDropBtn: seatedExcavator,
+        dropBtnLabel: 'Drop',
         showBrakeBtn: brakeSupported,
         showHornBtn,
         showLightsBtn: vehicleManager.isVehicleSeated() && active.getHeadlightPose !== undefined,

@@ -32,10 +32,25 @@ export interface ControlInput {
   jumpHeld: boolean;
   /** Edge-triggered jump press for the current fixed step. */
   jumpJustPressed: boolean;
-  /** True while E / Dig-Dump button / primary pointer hold is active. */
+  /** True while E / Dig button / primary pointer hold is active. */
   actionHeld: boolean;
-  /** Edge-triggered E / Dig-Dump press. */
+  /** Edge-triggered E / Dig press. */
   actionJustPressed: boolean;
+  /** Edge-triggered Left mouse click (or Mobile Dig) when starting a dig job. */
+  digJustPressed?: boolean;
+  /** Held Left mouse button / KeyE / Mobile Dig for hold-to-repeat digging. */
+  digHeld?: boolean;
+  /** Edge-triggered Right mouse click (<6px) / Mobile Drop for dropping or loading truck. */
+  dropJustPressed?: boolean;
+  /** Held Right mouse button (still) / Mobile Drop to finish pour cleanly. */
+  dropHeld?: boolean;
+  /** Edge-triggered Esc key to cancel active excavator job safely. */
+  cancelJobJustPressed?: boolean;
+  /** Screen coordinates captured at click/tap time. */
+  clickScreenX?: number;
+  clickScreenY?: number;
+  /** True when click/tap originated from mouse (vs touch tap-to-lock). */
+  isMouseClick?: boolean;
   /** Edge-triggered F / Enter-Exit vehicle press. */
   enterExitJustPressed: boolean;
   /** Edge-triggered R / Reset stuck vehicle press. */

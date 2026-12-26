@@ -41,6 +41,8 @@ export interface HudViewState {
   hint: string;
   showActionBtn: boolean;
   actionBtnLabel: string;
+  showDropBtn?: boolean;
+  dropBtnLabel?: string;
   showBrakeBtn: boolean;
   showHornBtn?: boolean;
   showLightsBtn?: boolean;
@@ -82,6 +84,7 @@ export class HudController {
   private readonly tbtnArmUp: HTMLButtonElement;
   private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
+  private readonly tbtnDrop: HTMLButtonElement;
   private readonly btnQuality: HTMLButtonElement;
   private readonly btnMute: HTMLButtonElement;
   private readonly btnMixer: HTMLButtonElement;
@@ -212,7 +215,8 @@ export class HudController {
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
           <div class="touch-actions">
-            <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig/Dump</button>
+            <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig</button>
+            <button type="button" class="touch-btn" id="tbtn-drop" style="display:none">Drop</button>
             <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
             <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
             <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
@@ -328,6 +332,7 @@ export class HudController {
     this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
     this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
+    this.tbtnDrop = document.getElementById('tbtn-drop') as HTMLButtonElement;
     this.btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
     this.btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
     this.btnMixer = document.getElementById('btn-mixer') as HTMLButtonElement;
@@ -405,6 +410,7 @@ export class HudController {
       joystickZone: document.getElementById('touch-joystick')!,
       joystickKnob: document.getElementById('touch-joystick-knob')!,
       btnAction: document.getElementById('tbtn-action') as HTMLButtonElement,
+      btnDrop: this.tbtnDrop,
       btnEnterExit: document.getElementById('tbtn-enter') as HTMLButtonElement,
       btnJump: document.getElementById('tbtn-jump') as HTMLButtonElement,
       btnReset: document.getElementById('tbtn-reset') as HTMLButtonElement,
@@ -665,6 +671,8 @@ export class HudController {
     this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';
     this.tbtnAction.textContent = state.actionBtnLabel;
+    this.tbtnDrop.style.display = state.showDropBtn ? 'inline-flex' : 'none';
+    this.tbtnDrop.textContent = state.dropBtnLabel ?? 'Drop';
 
     this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers);
     if (this.fullMapOpen) {
