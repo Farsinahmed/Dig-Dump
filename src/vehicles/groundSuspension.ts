@@ -63,8 +63,95 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 const qScratch = new Quat();
+const qHeadingScratch = new Quat();
+const qTiltScratch = new Quat();
 const vLocal = new Vec3();
 const vRot = new Vec3();
+
+/**
+ * Composes world vehicle orientation cleanly in `Heading (World Y) * LocalTilt (Pitch X, Roll Z)`
+ * order so PlayCanvas `setFromEulerAngles` never turns Roll around world Z at 90°/180°/270° headings.
+ * - `pitchDeg < 0` raises front (+Z_local) nose UP.
+ * - `rollDeg > 0` raises left (+X_local) side UP and leans body right with the slope normal.
+ */
+export function setSlopeRotationQuat(
+  out: Quat,
+  yawDeg: number,
+  pitchDeg: number,
+  rollDeg: number,
+): Quat {
+  qHeadingScratch.setFromEulerAngles(0, yawDeg, 0);
+  qTiltScratch.setFromEulerAngles(pitchDeg, 0, rollDeg);
+  return out.mul2(qHeadingScratch, qTiltScratch);
+}
+
+/**
+ * Computes exact `(pitchDeg, rollDeg)` from a set of world ground contact points
+ * `(lx, lz, gy)` in the vehicle's horizontal heading frame via least-squares plane fitting.
+ */
+export function fitPitchRollFromContacts(
+  contacts: readonly { lx: number; lz: number; gy: number }[],
+  wheelbaseFallbackM: number,
+): { pitchDeg: number; rollDeg: number; normalLocal: Vec3 } {
+  const n = contacts.length;
+  if (n < 2) {
+    return { pitchDeg: 0, rollDeg: 0, normalLocal: new Vec3(0, 1, 0) };
+  }
+
+  let meanX = 0;
+  let meanZ = 0;
+  let meanY = 0;
+  for (let i = 0; i < n; i++) {
+    meanX += contacts[i].lx;
+    meanZ += contacts[i].lz;
+    meanY += contacts[i].gy;
+  }
+  meanX /= n;
+  meanZ /= n;
+  meanY /= n;
+
+  let sxx = 0;
+  let szz = 0;
+  let sxz = 0;
+  let sxy = 0;
+  let szy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = contacts[i].lx - meanX;
+    const dz = contacts[i].lz - meanZ;
+    const dy = contacts[i].gy - meanY;
+    sxx += dx * dx;
+    szz += dz * dz;
+    sxz += dx * dz;
+    sxy += dx * dy;
+    szy += dz * dy;
+  }
+
+  const det = sxx * szz - sxz * sxz;
+  let sx = 0;
+  let sz = 0;
+  if (Math.abs(det) > 1e-4) {
+    sx = (szz * sxy - sxz * szy) / det;
+    sz = (sxx * szy - sxz * sxy) / det;
+  } else {
+    // Co-linear (e.g. 2-wheel dirt bike): compute forward slope only
+    sz = szz > 1e-4 ? szy / szz : (contacts[0].gy - contacts[n - 1].gy) / Math.max(0.4, wheelbaseFallbackM);
+  }
+
+  // Surface tangent basis: tX = (1, sx, 0), tZ = (0, sz, 1) -> upward normal N_local = normalize(-sx, 1, -sz)
+  const nLen = Math.hypot(sx, 1, sz) || 1;
+  const nx = -sx / nLen;
+  const ny = 1 / nLen;
+  const nz = -sz / nLen;
+
+  // Match `Rx(pitch) * Rz(roll) * (0,1,0) = (-sin(roll)*cos(pitch), cos(roll)*cos(pitch), sin(pitch))` to `(nx, ny, nz)`
+  const pitchRad = Math.asin(clamp(nz, -0.98, 0.98));
+  const rollRad = Math.atan2(-nx, ny);
+  return {
+    pitchDeg: (pitchRad * 180) / Math.PI,
+    rollDeg: (rollRad * 180) / Math.PI,
+    normalLocal: new Vec3(nx, ny, nz),
+  };
+}
 
 /**
  * Shared non-sinking suspension & ground-contact solver.
@@ -102,15 +189,8 @@ export function solveGroundSuspensionStep(
   const rightZ = -Math.sin(yawRad);
   const sag = clamp(cfg.cargoSagM, 0, cfg.maxCompressionM * 0.72);
 
-  // 1. Query ground height directly underneath every wheel
-  let frontSum = 0;
-  let frontCount = 0;
-  let rearSum = 0;
-  let rearCount = 0;
-  let leftSum = 0;
-  let leftCount = 0;
-  let rightSum = 0;
-  let rightCount = 0;
+  // 1. Query ground height directly underneath every wheel and fit plane normal
+  const localPlanePts: Array<{ lx: number; lz: number; gy: number }> = [];
   let wheelAvgY = 0;
 
   for (let i = 0; i < n; i++) {
@@ -126,37 +206,20 @@ export function solveGroundSuspensionStep(
     c.z = wz;
     c.radius = w.radius;
 
-    const isFront = w.isFront ?? w.localZ >= 0;
-    if (isFront) {
-      frontSum += gy;
-      frontCount++;
-    } else {
-      rearSum += gy;
-      rearCount++;
-    }
-    if (w.localX < -0.05) {
-      leftSum += gy;
-      leftCount++;
-    } else if (w.localX > 0.05) {
-      rightSum += gy;
-      rightCount++;
-    }
+    const lx = w.worldX !== undefined && w.worldZ !== undefined
+      ? rightX * (wx - posX) + rightZ * (wz - posZ)
+      : w.localX;
+    const lz = w.worldX !== undefined && w.worldZ !== undefined
+      ? fwdX * (wx - posX) + fwdZ * (wz - posZ)
+      : w.localZ;
+    localPlanePts.push({ lx, lz, gy });
   }
   wheelAvgY /= Math.max(1, n);
 
-  const frontY = frontCount > 0 ? frontSum / frontCount : wheelAvgY;
-  const rearY = rearCount > 0 ? rearSum / rearCount : wheelAvgY;
-  const leftY = leftCount > 0 ? leftSum / leftCount : wheelAvgY;
-  const rightY = rightCount > 0 ? rightSum / rightCount : wheelAvgY;
-
-  const targetPitch = clamp(
-    (Math.atan2(rearY - frontY, Math.max(0.4, cfg.wheelbaseM)) * 180) / Math.PI,
-    -cfg.pitchClampDeg,
-    cfg.pitchClampDeg,
-  );
+  const fit = fitPitchRollFromContacts(localPlanePts, cfg.wheelbaseM);
+  const targetPitch = clamp(fit.pitchDeg, -cfg.pitchClampDeg, cfg.pitchClampDeg);
   const targetRoll = clamp(
-    ((Math.atan2(rightY - leftY, Math.max(0.4, cfg.trackWidthM)) * 180) / Math.PI) *
-      (cfg.rollScale ?? 1),
+    fit.rollDeg * (cfg.rollScale ?? 1),
     -cfg.rollClampDeg,
     cfg.rollClampDeg,
   );
@@ -169,20 +232,20 @@ export function solveGroundSuspensionStep(
   state.pitchDeg = clamp(state.pitchDeg + state.pitchVel * dt, -cfg.pitchClampDeg, cfg.pitchClampDeg);
   state.rollDeg = clamp(state.rollDeg + state.rollVel * dt, -cfg.rollClampDeg, cfg.rollClampDeg);
 
-  // Prevent angular spring lag from forcing wheels past travel limits on sudden climb toes
-  const maxLagPitchDeg = 7.5;
+  // Prevent angular spring lag from forcing wheels past travel limits on sudden climb toes/banks
+  const maxLagPitchDeg = 4.5;
   if (Math.abs(targetPitch - state.pitchDeg) > maxLagPitchDeg) {
     state.pitchDeg =
       targetPitch - Math.sign(targetPitch - state.pitchDeg) * maxLagPitchDeg;
   }
-  const maxLagRollDeg = 7.5;
+  const maxLagRollDeg = 4.5;
   if (Math.abs(targetRoll - state.rollDeg) > maxLagRollDeg) {
     state.rollDeg =
       targetRoll - Math.sign(targetRoll - state.rollDeg) * maxLagRollDeg;
   }
 
-  // 3. Build chassis rotation and find strict non-penetration floor height
-  qScratch.setFromEulerAngles(state.pitchDeg, yawDeg, state.rollDeg);
+  // 3. Build heading-invariant chassis rotation (World Yaw * Local Pitch * Local Roll)
+  setSlopeRotationQuat(qScratch, yawDeg, state.pitchDeg, state.rollDeg);
 
   let minChassisY = -Infinity;
   for (let i = 0; i < n; i++) {
@@ -200,7 +263,7 @@ export function solveGroundSuspensionStep(
       vLocal.set(w.localX, 0, w.localZ);
       qScratch.transformVector(vLocal, vRot);
     }
-    const reqY = state.wheelGroundY[i] + sag - cfg.maxCompressionM - vRot.y;
+    const reqY = state.wheelGroundY[i] - cfg.maxCompressionM - vRot.y;
     if (reqY > minChassisY) minChassisY = reqY;
   }
 
@@ -220,7 +283,7 @@ export function solveGroundSuspensionStep(
       vLocal.set(hp.localX, 0, hp.localZ);
     }
     qScratch.transformVector(vLocal, vRot);
-    const reqBellyY = gy - hp.clearanceM + sag - vRot.y;
+    const reqBellyY = gy - hp.clearanceM - vRot.y;
     if (reqBellyY > minChassisY) minChassisY = reqBellyY;
   }
 
@@ -261,7 +324,7 @@ export function solveGroundSuspensionStep(
     }
     qScratch.transformVector(vLocal, vRot);
 
-    const mountBottomY = state.posY + vRot.y - sag;
+    const mountBottomY = state.posY + vRot.y;
     const groundY = state.wheelGroundY[i];
     const desiredTravel = groundY - mountBottomY;
     const clampedTravel = clamp(desiredTravel, -cfg.maxDroopM, cfg.maxCompressionM);

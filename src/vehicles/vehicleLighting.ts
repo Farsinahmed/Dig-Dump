@@ -19,6 +19,7 @@ import {
 } from 'playcanvas';
 import { hexColor } from '../core/palette';
 import { mergeGeometries, type GeometryPart } from '../core/geometryBuilder';
+import { setSlopeRotationQuat } from './groundSuspension';
 
 export interface Vec3Like {
   x: number;
@@ -48,7 +49,7 @@ export function computeVehicleForwardAndUp(
   pitchDeg: number,
   rollDeg: number,
 ): { forward: Vec3Like; up: Vec3Like; right: Vec3Like } {
-  tmpQuat.setFromEulerAngles(pitchDeg, yawDeg, rollDeg);
+  setSlopeRotationQuat(tmpQuat, yawDeg, pitchDeg, rollDeg);
   tmpFwd.set(0, 0, 1);
   tmpUp.set(0, 1, 0);
   tmpRight.set(-1, 0, 0);
@@ -100,7 +101,7 @@ export function localOffsetToWorld(
   localY: number,
   localZ: number,
 ): Vec3Like {
-  tmpQuat.setFromEulerAngles(pitchDeg, yawDeg, rollDeg);
+  setSlopeRotationQuat(tmpQuat, yawDeg, pitchDeg, rollDeg);
   tmpWorldPos.set(localX, localY, localZ);
   tmpQuat.transformVector(tmpWorldPos, tmpWorldPos);
   return {

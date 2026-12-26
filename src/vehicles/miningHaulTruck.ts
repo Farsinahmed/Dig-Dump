@@ -19,6 +19,7 @@ import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionW
 import { WheelBatcher } from './wheelBatcher';
 import {
   computeTiltedWheelHubOffsetY,
+  setSlopeRotationQuat,
   solveGroundSuspensionStep,
   type GroundContactDebugPoint,
   type GroundSuspensionState,
@@ -108,6 +109,7 @@ export class MiningHaulTruck implements IVehicle {
   private readonly bedPivot: Entity;
   private readonly pistonPivot: Entity;
   private readonly bedDirtEntity: Entity;
+  private readonly chassisQuatScratch = new Quat();
 
   private readonly wheelSlots: number[] = [];
   private wheelSpinDeg = 0;
@@ -974,8 +976,8 @@ export class MiningHaulTruck implements IVehicle {
         {
           wheelbaseM: 3.6,
           trackWidthM: 3.64,
-          maxCompressionM: 0.3,
-          maxDroopM: 0.2,
+          maxCompressionM: 0.32,
+          maxDroopM: 0.32,
           cargoSagM: cargoSag,
           pitchClampDeg: 32,
           rollClampDeg: 26,
@@ -1089,7 +1091,8 @@ export class MiningHaulTruck implements IVehicle {
 
   updateVisuals(): void {
     this.entity.setPosition(this.pos);
-    this.chassisPivot.setEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    setSlopeRotationQuat(this.chassisQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
+    this.chassisPivot.setRotation(this.chassisQuatScratch);
     this.bedPivot.setLocalEulerAngles(this.bedTiltDeg, 0, 0);
 
     // Extend twin hoist pistons visibly under raised bed
@@ -1106,7 +1109,7 @@ export class MiningHaulTruck implements IVehicle {
     }
     this.pistonPivot.enabled = Math.abs(this.bedTiltDeg) > 0.5;
 
-    const chassisRot = this.chassisPivot.getRotation();
+    const chassisRot = this.chassisQuatScratch;
     const localOff = new Vec3();
     const localSpinQ = new Quat();
 

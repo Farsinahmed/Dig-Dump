@@ -19,6 +19,7 @@ import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionW
 import type { WheelBatcher } from './wheelBatcher';
 import {
   computeTiltedWheelHubOffsetY,
+  setSlopeRotationQuat,
   solveGroundSuspensionStep,
   type GroundContactDebugPoint,
   type GroundSuspensionState,
@@ -59,6 +60,7 @@ const BIKE_WHEEL_SPECS: readonly WheelContactSpec[] = [
 const BIKE_HULL_POINTS: readonly HullClearanceSpec[] = [
   { localX: 0, localZ: 0, clearanceM: 0.28 },
 ];
+const bikeQuatScratch = new Quat();
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -720,7 +722,7 @@ export class DirtBike implements IVehicle {
 
       const targetLean =
         !passive
-          ? -steer * cfg.maxLeanDeg * clamp(Math.abs(this.speed) / (cfg.topSpeed * 0.65), 0, 1)
+          ? steer * cfg.maxLeanDeg * clamp(Math.abs(this.speed) / (cfg.topSpeed * 0.65), 0, 1)
           : 0;
       this.leanDeg += (targetLean - this.leanDeg) * (1 - Math.exp(-11 * dt));
 
@@ -961,13 +963,15 @@ export class DirtBike implements IVehicle {
 
   updateVisuals(): void {
     this.entity.setPosition(this.pos.x, this.pos.y + this.suspensionSquat, this.pos.z);
-    this.bikePivot.setEulerAngles(
-      this.pitchDeg,
+    setSlopeRotationQuat(
+      bikeQuatScratch,
       this.yawDeg,
+      this.pitchDeg,
       this.leanDeg + this.crashRollDeg,
     );
+    this.bikePivot.setRotation(bikeQuatScratch);
 
-    const bikeRot = this.bikePivot.getRotation();
+    const bikeRot = bikeQuatScratch;
     const localOff = new Vec3();
     const spinQ = new Quat();
 

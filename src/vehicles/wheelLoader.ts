@@ -19,6 +19,7 @@ import { ParticlePool } from '../core/particlePool';
 import { WheelBatcher } from './wheelBatcher';
 import {
   computeTiltedWheelHubOffsetY,
+  setSlopeRotationQuat,
   solveGroundSuspensionStep,
   type GroundContactDebugPoint,
   type GroundSuspensionState,
@@ -86,6 +87,7 @@ export class WheelLoader implements IVehicle {
   private readonly liftArmPivot: Entity;
   private readonly bucketPivot: Entity;
   private readonly bucketDirtEntity: Entity;
+  private readonly rearQuatScratch = new Quat();
 
   private readonly wheelSlots: number[] = [];
   private wheelSpinDeg = 0;
@@ -967,8 +969,8 @@ export class WheelLoader implements IVehicle {
         {
           wheelbaseM: 2.78,
           trackWidthM: 2.5,
-          maxCompressionM: 0.22,
-          maxDroopM: 0.18,
+          maxCompressionM: 0.26,
+          maxDroopM: 0.28,
           cargoSagM: loadFrac * 0.08,
           pitchClampDeg: 32,
           rollClampDeg: 26,
@@ -1135,7 +1137,8 @@ export class WheelLoader implements IVehicle {
 
   updateVisuals(): void {
     this.entity.setPosition(this.pos);
-    this.rearPivot.setEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    setSlopeRotationQuat(this.rearQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
+    this.rearPivot.setRotation(this.rearQuatScratch);
     this.frontFramePivot.setLocalEulerAngles(0, this.articulationDeg, 0);
 
     // Arm height 0..1 -> pitch from +10° (blade skimming ground) to -52° (high lift)

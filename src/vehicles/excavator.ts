@@ -9,7 +9,11 @@ import {
   RoundedBoxGeometry,
   Vec3,
 } from 'playcanvas';
-import type { GroundContactDebugPoint } from './groundSuspension';
+import {
+  fitPitchRollFromContacts,
+  setSlopeRotationQuat,
+  type GroundContactDebugPoint,
+} from './groundSuspension';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
@@ -1788,33 +1792,24 @@ export class Excavator implements IVehicle {
       }
     }
 
-    const hFL = heights[0];
-    const hFR = heights[1];
-    const hML = heights[2];
-    const hMR = heights[3];
-    const hRL = heights[4];
-    const hRR = heights[5];
     const centerH = sampleTrack(this.pos.x, this.pos.z);
 
-    const frontY = (hFL + hFR) * 0.5;
-    const midY = (hML + hMR) * 0.5;
-    const rearY = (hRL + hRR) * 0.5;
-    const leftY = (hFL + hML + hRL) / 3;
-    const rightY = (hFR + hMR + hRR) / 3;
+    const trackPlanePts = trackLocal.map(([lx, lz], idx) => ({ lx, lz, gy: heights[idx] }));
+    const fit = fitPitchRollFromContacts(trackPlanePts, hz * 2);
 
     // A full bucket pulls the suspension slightly forward/side toward the cab direction
     const fill = clamp(this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3, 0, 1);
     const cabRelRad = (this.cabLocalYawDeg * Math.PI) / 180;
     const bucketLoadPitch = Math.cos(cabRelRad) * fill * 2.4;
-    const bucketLoadRoll = Math.sin(cabRelRad) * fill * 2.2;
+    const bucketLoadRoll = -Math.sin(cabRelRad) * fill * 2.2;
 
     const targetPitch = clamp(
-      (Math.atan2(rearY - frontY, hz * 2) * 180) / Math.PI - this.pushUpLiftDeg + bucketLoadPitch,
+      fit.pitchDeg - this.pushUpLiftDeg + bucketLoadPitch,
       -34,
       32,
     );
     const targetRoll = clamp(
-      (Math.atan2(rightY - leftY, hx * 2) * 180) / Math.PI + bucketLoadRoll,
+      fit.rollDeg + bucketLoadRoll,
       -28,
       28,
     );
@@ -1823,22 +1818,34 @@ export class Excavator implements IVehicle {
     this.rollDeg += (targetRoll - this.rollDeg) * alpha;
 
     // Prevent pitch/roll lag from burying front or rear track tips below steep slopes
-    if (Math.abs(targetPitch - this.pitchDeg) > 6.5) {
-      this.pitchDeg = targetPitch - Math.sign(targetPitch - this.pitchDeg) * 6.5;
+    if (Math.abs(targetPitch - this.pitchDeg) > 4.5) {
+      this.pitchDeg = targetPitch - Math.sign(targetPitch - this.pitchDeg) * 4.5;
+    }
+    if (Math.abs(targetRoll - this.rollDeg) > 4.5) {
+      this.rollDeg = targetRoll - Math.sign(targetRoll - this.rollDeg) * 4.5;
     }
 
-    // Clamp base elevation so EVERY track grouser point & carbody belly stays >= surface height
-    this.trackQuatScratch.setFromEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    // Clamp base elevation so EVERY rotated track grouser point & carbody belly stays >= surface height
+    setSlopeRotationQuat(this.trackQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
     let minBaseY = centerH - 0.14;
+    let avgTrackH = 0;
     for (let i = 0; i < trackLocal.length; i++) {
       const [lx, lz] = trackLocal[i];
       this.trackOffsetScratch.set(lx, 0, lz);
       this.trackQuatScratch.transformVector(this.trackOffsetScratch, this.trackRotScratch);
-      const req = heights[i] - this.trackRotScratch.y;
+      const wx = this.pos.x + this.trackRotScratch.x;
+      const wz = this.pos.z + this.trackRotScratch.z;
+      const hy = sampleTrack(wx, wz);
+      heights[i] = hy;
+      avgTrackH += hy;
+      this.trackContacts[i].x = wx;
+      this.trackContacts[i].z = wz;
+      const req = hy - this.trackRotScratch.y;
       if (req > minBaseY) minBaseY = req;
     }
+    avgTrackH /= trackLocal.length;
     const rearPivotLiftY = Math.sin((this.pushUpLiftDeg * Math.PI) / 180) * 1.55;
-    const avgY = Math.max((frontY + midY + rearY) / 3, centerH - 0.14, minBaseY) + rearPivotLiftY;
+    const avgY = Math.max(avgTrackH, centerH - 0.14, minBaseY) + rearPivotLiftY;
     this.pos.y += (avgY - this.pos.y) * Math.max(alpha, 0.45);
     if (this.pos.y < minBaseY + rearPivotLiftY) {
       this.pos.y = minBaseY + rearPivotLiftY;
@@ -2081,7 +2088,8 @@ export class Excavator implements IVehicle {
     const shakeDeg =
       this.digResistance > 0.08 ? Math.sin(this.armShakeTime) * 0.72 * this.digResistance : 0;
     this.entity.setPosition(this.pos);
-    this.chassisPivot.setEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    setSlopeRotationQuat(this.trackQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
+    this.chassisPivot.setRotation(this.trackQuatScratch);
     this.cabPivot.setLocalEulerAngles(0, this.cabLocalYawDeg, 0);
     this.boomPivot.setLocalEulerAngles(this.boomPitchDeg + shakeDeg * 0.55, 0, 0);
     this.stickPivot.setLocalEulerAngles(this.stickPitchDeg - shakeDeg * 0.4, 0, 0);

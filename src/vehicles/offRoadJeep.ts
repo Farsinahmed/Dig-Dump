@@ -18,6 +18,7 @@ import { ParticlePool } from '../core/particlePool';
 import { WheelBatcher } from './wheelBatcher';
 import {
   computeTiltedWheelHubOffsetY,
+  setSlopeRotationQuat,
   solveGroundSuspensionStep,
   type GroundContactDebugPoint,
   type GroundSuspensionState,
@@ -43,7 +44,7 @@ import {
 export const JEEP_CLIMB_CONFIG = {
   smallBumpStepM: 0.56,
   maxMediumClimbStepM: 1.32,
-  rollBodyScale: 1.18,
+  rollBodyScale: 1.0,
   gripClimbRetention: 0.85,
 } as const;
 
@@ -93,6 +94,7 @@ export class OffRoadJeep implements IVehicle {
   readonly entity: Entity;
   private readonly chassisPivot: Entity;
   private readonly seatAnchor: Entity;
+  private readonly chassisQuatScratch = new Quat();
 
   private readonly wheelSlots: number[] = [];
   private wheelSpinDeg = 0;
@@ -722,8 +724,8 @@ export class OffRoadJeep implements IVehicle {
         {
           wheelbaseM: 2.7,
           trackWidthM: 2.16,
-          maxCompressionM: 0.26,
-          maxDroopM: 0.22,
+          maxCompressionM: 0.28,
+          maxDroopM: 0.3,
           cargoSagM: 0,
           pitchClampDeg: 40,
           rollClampDeg: 34,
@@ -773,9 +775,10 @@ export class OffRoadJeep implements IVehicle {
 
   updateVisuals(): void {
     this.entity.setPosition(this.pos);
-    this.chassisPivot.setEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    setSlopeRotationQuat(this.chassisQuatScratch, this.yawDeg, this.pitchDeg, this.rollDeg);
+    this.chassisPivot.setRotation(this.chassisQuatScratch);
 
-    const chassisRot = this.chassisPivot.getRotation();
+    const chassisRot = this.chassisQuatScratch;
     const localOff = new Vec3();
     const localSpinQ = new Quat();
 
