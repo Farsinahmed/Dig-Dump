@@ -293,6 +293,14 @@ export interface ExcavatorTransferHost {
   getTruckUnloadTarget?(out?: Vec3): { center: Vec3; topY: number; radius: number } | null;
   isTruckFull?(): boolean;
   onDirtMoved(deltaM3: number): void;
+  hasBreakableRockNear?(x: number, z: number): boolean;
+  onBreakerStrike?(
+    x: number,
+    y: number,
+    z: number,
+    dt: number,
+  ): { hitRock: boolean; shattered: boolean } | null;
+  tryScoopBrokenRock?(x: number, z: number, radius: number, maxTakeM3: number): number;
 }
 
 /**
@@ -313,7 +321,10 @@ export class Excavator implements IVehicle {
   private readonly bucketHydRodPivot: Entity;
   private readonly bucketLinkPivot: Entity;
   private readonly bucketPivot: Entity;
+  private readonly bucketMeshEntity: Entity;
   private readonly bucketDirtEntity: Entity;
+  private readonly breakerMeshPivot: Entity;
+  private readonly breakerBitEntity: Entity;
 
   private readonly pos = new Vec3(-15, 0, -2);
   private yawDeg = 20;
@@ -360,6 +371,8 @@ export class Excavator implements IVehicle {
   private hoverInReach = false;
   private hoverTruckDetected = false;
   private hoverDiggable = true;
+  private hoverBreakableRock = false;
+  private breakerHammerPhase = 0;
   private readonly hoverWorld = new Vec3(-15, 0, 3);
   private readonly bucketTipWorld = new Vec3();
   private dustTimer = 0;
@@ -822,6 +835,95 @@ export class Excavator implements IVehicle {
       });
     }
     this.bucketPivot.addChild(bucketMeshEntity);
+    this.bucketMeshEntity = bucketMeshEntity;
+
+    // 5b. Hydraulic Rock Breaker Hammer Attachment (swappable in Workshop)
+    this.breakerMeshPivot = new Entity('ExcavatorBreakerPivot');
+    this.breakerMeshPivot.enabled = false;
+    this.bucketPivot.addChild(this.breakerMeshPivot);
+
+    const breakerBodyParts: GeometryPart[] = [
+      // Top hitch bracket & twin pin bosses
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.24, 0.16, 0.24), radius: 0.03 }),
+        transform: trsMatrix(0, -0.02, 0.05),
+        colorHex: '#465258',
+        atlasTile: [0, 1, 2, 2],
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.05, height: 0.56, capSegments: 8 }),
+        transform: trsMatrix(0, 0.02, 0.0, 0, 0, 90),
+        colorHex: '#D5DEE4',
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Heavy upper teal armor housing
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.36, 0.22), radius: 0.04 }),
+        transform: trsMatrix(0, -0.38, 0.12, -16, 0, 0),
+        colorHex: PALETTE.excavatorTeal,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Charcoal lower hammer core & wear plates
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.28, 0.18), radius: 0.03 }),
+        transform: trsMatrix(0, -0.78, 0.24, -16, 0, 0),
+        colorHex: '#2B3034',
+        atlasTile: [0, 1, 2, 2],
+      },
+      // Nitrogen accumulator cylinder + hazard warning collar
+      {
+        geometry: new CylinderGeometry({ radius: 0.095, height: 0.38, capSegments: 10 }),
+        transform: trsMatrix(0, -0.34, -0.08, -16, 0, 0),
+        colorHex: '#E8323C',
+        atlasTile: [1, 1, 2, 2],
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.13, height: 0.22, capSegments: 10 }),
+        transform: trsMatrix(0, -1.02, 0.31, -16, 0, 0),
+        colorHex: '#59646B',
+        atlasTile: [0, 1, 2, 2],
+      },
+    ];
+    if (device && vertexMat) {
+      const breakerBody = new Entity('ExcavatorBreakerHousing');
+      breakerBody.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, breakerBodyParts, true), vertexMat)],
+        castShadows: false,
+        receiveShadows: true,
+      });
+      this.breakerMeshPivot.addChild(breakerBody);
+    }
+
+    this.breakerBitEntity = new Entity('ExcavatorBreakerChiselBit');
+    if (device && vertexMat) {
+      const bitMesh = mergeGeometries(
+        device,
+        [
+          {
+            geometry: new CylinderGeometry({ radius: 0.068, height: 0.56, capSegments: 8 }),
+            transform: trsMatrix(0, -0.24, 0),
+            colorHex: '#C5CFD6',
+            atlasTile: [0, 1, 2, 2],
+          },
+          {
+            // Sharp hardened chisel cone pointed straight down along stroke axis
+            geometry: new ConeGeometry({ baseRadius: 0.068, height: 0.26, capSegments: 6 }),
+            transform: trsMatrix(0, -0.64, 0, 180, 0, 0),
+            colorHex: '#ECEFF2',
+            atlasTile: [0, 1, 2, 2],
+          },
+        ],
+        true,
+      );
+      this.breakerBitEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(bitMesh, vertexMat)],
+        castShadows: false,
+        receiveShadows: true,
+      });
+    }
+    this.breakerBitEntity.setLocalPosition(0, -1.04, 0.32);
+    this.breakerBitEntity.setLocalEulerAngles(-16, 0, 0);
+    this.breakerMeshPivot.addChild(this.breakerBitEntity);
 
     // Visible heaped dirt mound tucked inside hollow bucket cavity (appears strictly as teeth cut!)
     this.bucketDirtEntity = new Entity('ExcavatorBucketDirt');
@@ -928,6 +1030,11 @@ export class Excavator implements IVehicle {
 
   setAttachment(att: ExcavatorAttachment): void {
     this.attachment = att;
+    this.bucketMeshEntity.enabled = att === 'bucket';
+    this.breakerMeshPivot.enabled = att === 'breaker';
+    if (att === 'breaker') {
+      this.bucketDirtEntity.enabled = false;
+    }
   }
 
   getCabLocalYawDeg(): number {
@@ -975,11 +1082,13 @@ export class Excavator implements IVehicle {
     activeCursor: boolean,
     truckDetected = false,
     diggable = true,
+    breakableRock = false,
   ): void {
     this.hoverWorld.set(x, y, z);
     this.hasHoverTarget = activeCursor;
     this.hoverTruckDetected = truckDetected;
     this.hoverDiggable = diggable;
+    this.hoverBreakableRock = breakableRock;
     const dist = Math.hypot(x - this.pos.x, z - this.pos.z);
     const maxR = truckDetected ? EXCAVATOR_MAX_REACH + 0.8 : EXCAVATOR_MAX_REACH;
     const minR = truckDetected ? EXCAVATOR_MIN_REACH - 0.3 : EXCAVATOR_MIN_REACH;
@@ -1376,6 +1485,12 @@ export class Excavator implements IVehicle {
       if (kind === 'dig') {
         if (this.attachment === 'breaker') {
           if (!target.inReach) return 'Out of reach';
+          const isRockTarget =
+            this.hoverBreakableRock ||
+            Boolean(this.transferHost?.hasBreakableRockNear?.(target.x, target.z));
+          if (!isRockTarget) {
+            return 'Aim at a marked breakable rock';
+          }
           return this.submitValidatedJob({
             kind: 'dig',
             x: target.x,
@@ -1527,23 +1642,47 @@ export class Excavator implements IVehicle {
         const freeSpace = EXCAVATOR_BUCKET_CAPACITY_M3 - this.bucketM3;
 
         if (this.attachment === 'breaker') {
-          this.digResistance = 0.72;
+          this.digResistance = 0.78;
           this.scrapeActive = true;
-          this.emitActionParticles(cutX, terrain.sampleHeight(cutX, cutZ) + 0.3, cutZ, dt, false);
+          this.breakerHammerPhase += dt * 48;
+          const res = this.transferHost?.onBreakerStrike?.(
+            this.lockedTargetWorld.x,
+            this.lockedTargetWorld.y,
+            this.lockedTargetWorld.z,
+            dt,
+          );
+          if (res?.shattered) {
+            this.cycleStatusMsg = 'Rock broken into chunks!';
+            this.digHeldForRepeat = false;
+            this.cyclePhase = 'liftHigh';
+            this.cycleTimer = 0;
+          }
         } else if (freeSpace > 0.01 && !this.teethBlockedSolid) {
           const want = Math.min(freeSpace, DIG_RATE_M3_PER_SEC * dt);
-          const dug = terrain.digBrush(
-            cutX,
-            cutZ,
-            EXCAVATION_CONFIG.excavator.digRadiusM,
-            want,
-            protectedFootprints,
-          );
-          if (dug > 0) {
-            this.bucketM3 += dug;
+          const scoopedChunks =
+            this.transferHost?.tryScoopBrokenRock?.(
+              cutX,
+              cutZ,
+              EXCAVATION_CONFIG.excavator.digRadiusM,
+              want,
+            ) ?? 0;
+          const remWant = Math.max(0, want - scoopedChunks);
+          const dug =
+            remWant > 0.005
+              ? terrain.digBrush(
+                  cutX,
+                  cutZ,
+                  EXCAVATION_CONFIG.excavator.digRadiusM,
+                  remWant,
+                  protectedFootprints,
+                )
+              : 0;
+          const gained = scoopedChunks + dug;
+          if (gained > 0) {
+            this.bucketM3 += gained;
             this.scrapeActive = true;
-            this.digResistance = clamp(0.45 + 0.45 * (1 - dug / Math.max(want, 1e-4)), 0.45, 0.92);
-            this.transferHost?.onDirtMoved(dug);
+            this.digResistance = clamp(0.45 + 0.45 * (1 - gained / Math.max(want, 1e-4)), 0.45, 0.92);
+            this.transferHost?.onDirtMoved(gained);
             this.emitActionParticles(cutX, terrain.sampleHeight(cutX, cutZ) + 0.25, cutZ, dt, false);
           } else {
             this.digResistance = 0.85;
@@ -1552,7 +1691,7 @@ export class Excavator implements IVehicle {
           this.digResistance = 0.9;
         }
 
-        if (this.cycleTimer >= digDur || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
+        if (this.cyclePhase === 'dig' && (this.cycleTimer >= digDur || this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99)) {
           this.cyclePhase = 'curl';
           this.cycleTimer = 0;
           if (this.bucketM3 >= EXCAVATOR_BUCKET_CAPACITY_M3 * 0.99) {
@@ -1572,16 +1711,24 @@ export class Excavator implements IVehicle {
             bucketY >= minSafeY - 0.35) ||
           this.cycleTimer >= EXCAVATION_CONFIG.excavator.liftMaxDurSec
         ) {
-          // Hold left click to repeat digging at the exact locked point until bucket is full
+          // Hold left click to repeat digging at the exact locked point until bucket is full or rock shattered
           const lockDist = Math.hypot(
             this.lockedTargetWorld.x - this.pos.x,
             this.lockedTargetWorld.z - this.pos.z,
           );
           const stillReachable = lockDist >= EXCAVATOR_MIN_REACH && lockDist <= EXCAVATOR_MAX_REACH;
+          const canRepeatBreaker =
+            this.attachment === 'breaker' &&
+            Boolean(
+              this.transferHost?.hasBreakableRockNear?.(
+                this.lockedTargetWorld.x,
+                this.lockedTargetWorld.z,
+              ),
+            );
           if (
             this.digHeldForRepeat &&
-            this.attachment === 'bucket' &&
-            this.bucketM3 < EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02 &&
+            ((this.attachment === 'bucket' && this.bucketM3 < EXCAVATOR_BUCKET_CAPACITY_M3 - 0.02) ||
+              canRepeatBreaker) &&
             stillReachable
           ) {
             this.jobState = 'reaching';
@@ -2129,13 +2276,19 @@ export class Excavator implements IVehicle {
     const curlNorm = clamp((this.bucketCurlDeg + 58) / 148, 0, 1);
     this.bucketHydRodPivot.setLocalPosition(0, 0.25, 1.55 + curlNorm * 0.48);
     this.bucketLinkPivot.setLocalEulerAngles(-24 + curlNorm * 58, 0, 0);
+
+    // Reciprocate hardened steel chisel bit when hydraulic breaker is hammering
+    if (this.attachment === 'breaker') {
+      const activeStrike = this.cyclePhase === 'dig' ? Math.sin(this.breakerHammerPhase) * 0.14 : 0;
+      this.breakerBitEntity.setLocalPosition(0, -1.04 + activeStrike, 0.32 - activeStrike * 0.28);
+    }
   }
 
   updateVisuals(): void {
     this.syncTransforms();
 
     const fill = this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3;
-    this.bucketDirtEntity.enabled = fill > 0.02;
+    this.bucketDirtEntity.enabled = this.attachment === 'bucket' && fill > 0.02;
     if (fill > 0.02) {
       const s = 0.35 + fill * 0.65;
       this.bucketDirtEntity.setLocalScale(1, s, 1);
@@ -2210,13 +2363,17 @@ export class Excavator implements IVehicle {
     const brakeTag = this.parkingBrake ? ' [BRAKE ON]' : '';
     const pushTag = this.pushUpLiftDeg > 2 ? ' • Front Tracks Lifted' : '';
     const stateTag = this.jobState !== 'idle' ? ` • ${this.jobState.toUpperCase()}` : '';
+    const toolLabel = this.attachment === 'breaker' ? 'Breaker' : `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)`;
     return {
       id: this.id,
       label: this.label,
       speedKmh: this.speedKmh,
       loadPercent: pct,
-      loadLabel: `Bucket ${pct}% (${this.bucketM3.toFixed(1)} m³)${brakeTag}${pushTag}${stateTag}`,
-      hint: `Left-Click Dig (hold repeat) • Right-Click Drop/Load Truck • Right-Drag Orbit • Esc Cancel • WASD Drive`,
+      loadLabel: `${toolLabel}${brakeTag}${pushTag}${stateTag}`,
+      hint:
+        this.attachment === 'breaker'
+          ? `Breaker: Left-Click Marked Rock to Hammer • Right-Drag Orbit • Esc Cancel • WASD Drive`
+          : `Left-Click Dig (hold repeat) • Right-Click Drop/Load Truck • Right-Drag Orbit • Esc Cancel • WASD Drive`,
     };
   }
 
@@ -2231,6 +2388,7 @@ export class Excavator implements IVehicle {
         bucketM3: this.bucketM3,
         parkingBrake: this.parkingBrake,
         lightMode: this.lightMode,
+        attachment: this.attachment,
       },
     };
   }
@@ -2243,6 +2401,8 @@ export class Excavator implements IVehicle {
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
     const lm = data.extra?.lightMode;
     this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
+    const att = data.extra?.attachment === 'breaker' ? 'breaker' : 'bucket';
+    this.setAttachment(att);
     this.cyclePhase = 'idleAim';
     this.updateVisuals();
   }

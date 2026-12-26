@@ -2,6 +2,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
+import type { BreakableRocksSaveData } from '../world/breakableRocks';
 import type { QualityPreset } from '../ui/hud';
 import { sanitizeKeyBindings, type KeyBindingsMap } from '../input/keyBindings';
 
@@ -25,6 +26,7 @@ export interface SaveStateV1 {
   dirtMovedM3: number;
   timeOfDay?: number;
   inventory: Record<string, number>;
+  breakableRocks?: BreakableRocksSaveData;
   settings: {
     quality: QualityPreset;
     muted: boolean;
@@ -172,6 +174,9 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     dirtMovedM3,
     ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     inventory,
+    ...(obj.breakableRocks && typeof obj.breakableRocks === 'object'
+      ? { breakableRocks: obj.breakableRocks as BreakableRocksSaveData }
+      : {}),
     settings: {
       quality,
       muted,

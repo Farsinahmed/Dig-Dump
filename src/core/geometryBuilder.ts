@@ -61,6 +61,7 @@ export function mergeGeometries(
     const srcPos = part.geometry.positions ?? [];
     const srcNorm = part.geometry.normals ?? [];
     const srcUv = part.geometry.uvs;
+    const srcCol = part.geometry.colors;
     const srcIdx = part.geometry.indices ?? [];
     const vertCount = srcPos.length / 3;
     const xform = part.transform;
@@ -71,6 +72,8 @@ export function mergeGeometries(
       _normalMatrix.copy(xform).invert().transpose();
     }
 
+    const usePerVertCol = Boolean(colors && !part.colorHex && srcCol && srcCol.length >= vertCount * 4);
+    const colIsByte = usePerVertCol && srcCol!.length >= 4 && (srcCol![3] > 1.001 || srcCol![0] > 1.001);
     let r = 255;
     let g = 255;
     let b = 255;
@@ -121,10 +124,18 @@ export function mergeGeometries(
 
       if (colors) {
         const c4 = (vOffset + v) * 4;
-        colors[c4] = r;
-        colors[c4 + 1] = g;
-        colors[c4 + 2] = b;
-        colors[c4 + 3] = 255;
+        if (usePerVertCol && srcCol) {
+          const mul = colIsByte ? 1 : 255;
+          colors[c4] = Math.round(srcCol[c4 - vOffset * 4] * mul);
+          colors[c4 + 1] = Math.round(srcCol[c4 - vOffset * 4 + 1] * mul);
+          colors[c4 + 2] = Math.round(srcCol[c4 - vOffset * 4 + 2] * mul);
+          colors[c4 + 3] = Math.round(srcCol[c4 - vOffset * 4 + 3] * mul);
+        } else {
+          colors[c4] = r;
+          colors[c4 + 1] = g;
+          colors[c4 + 2] = b;
+          colors[c4 + 3] = 255;
+        }
       }
     }
 

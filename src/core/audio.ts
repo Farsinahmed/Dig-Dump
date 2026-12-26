@@ -218,6 +218,7 @@ export class ProceduralAudio {
   private lastDigAt = 0;
   private lastDumpAt = 0;
   private lastHornAt = 0;
+  private lastBreakerAt = 0;
 
   isMuted(): boolean {
     return this.muted;
@@ -965,6 +966,75 @@ export class ProceduralAudio {
     g.connect(this.sfxBus);
     osc.start(now);
     osc.stop(now + 0.23);
+  }
+
+  playBreakerImpact(x: number, y: number, z: number): void {
+    if (this.muted || !this.ctx || !this.sfxBus) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBreakerAt < 0.14) return;
+    this.lastBreakerAt = now;
+
+    const p = this.makePanner(this.ctx, 8, 95, 1.05);
+    p.positionX.setValueAtTime(x, now);
+    p.positionY.setValueAtTime(y, now);
+    p.positionZ.setValueAtTime(z, now);
+
+    // Hardened steel chisel ping + rock fracture transient
+    const ping = this.ctx.createOscillator();
+    ping.type = 'triangle';
+    ping.frequency.setValueAtTime(980 + Math.random() * 160, now);
+    ping.frequency.exponentialRampToValueAtTime(280, now + 0.08);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.22, now);
+    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    const thud = this.ctx.createOscillator();
+    thud.type = 'sawtooth';
+    thud.frequency.setValueAtTime(145, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.24, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    ping.connect(pg);
+    thud.connect(tg);
+    pg.connect(p);
+    tg.connect(p);
+    p.connect(this.sfxBus);
+
+    ping.start(now);
+    thud.start(now);
+    ping.stop(now + 0.1);
+    thud.stop(now + 0.13);
+    thud.onended = () => p.disconnect();
+  }
+
+  playRockShatter(x: number, y: number, z: number): void {
+    if (this.muted || !this.ctx || !this.sfxBus || !this.pinkNoise) return;
+    const now = this.ctx.currentTime;
+    const p = this.makePanner(this.ctx, 10, 110, 0.95);
+    p.positionX.setValueAtTime(x, now);
+    p.positionY.setValueAtTime(y, now);
+    p.positionZ.setValueAtTime(z, now);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkNoise;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(140, now + 0.36);
+    bp.Q.value = 0.7;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.38, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(p);
+    p.connect(this.sfxBus);
+    src.start(now, 0, 0.44);
+    src.onended = () => p.disconnect();
   }
 
   playTruckHorn(x: number, y: number, z: number): void {

@@ -30,6 +30,7 @@ import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ParticlePool } from '../core/particlePool';
 import { CollisionWorld, type StaticObstacle } from './collisionWorld';
+import { BreakableRockSystem } from './breakableRocks';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
@@ -58,6 +59,7 @@ export interface ForestEnvironment {
   bridgeCenter: Vec3;
   fordCenter: Vec3;
   waterfallPos: Vec3;
+  breakableRocks: BreakableRockSystem;
   update: (
     timeSec: number,
     dt: number,
@@ -617,80 +619,9 @@ export function buildForestEnvironment(
     );
   }
 
-  // Irregular fallen boulder piles & angular chunks at cliff feet (clear of bays, routes & workstation)
-  const quarryBoulders: Array<{
-    x: number;
-    z: number;
-    sx: number;
-    sy: number;
-    sz: number;
-    yaw: number;
-    kind: RockShapeKind;
-    crack: number;
-  }> = [
-    { x: -31.8, z: -7.5, sx: 1.7, sy: 1.45, sz: 1.5, yaw: 28, kind: 'blockyBoulder', crack: 0.94 },
-    { x: -30.2, z: -3.2, sx: 1.25, sy: 1.15, sz: 1.15, yaw: 112, kind: 'sharpChunk', crack: 0.98 },
-    { x: -31.0, z: 16.5, sx: 1.65, sy: 1.35, sz: 1.45, yaw: 52, kind: 'weatheredBoulder', crack: 0.24 },
-    { x: -29.0, z: 19.8, sx: 1.2, sy: 1.25, sz: 1.1, yaw: 195, kind: 'sharpChunk', crack: 0.92 },
-    { x: -11.5, z: 28.4, sx: 1.7, sy: 1.05, sz: 1.35, yaw: 80, kind: 'flatSlab', crack: 0.85 },
-    { x: -7.5, z: 29.0, sx: 1.28, sy: 1.55, sz: 1.15, yaw: 140, kind: 'tallColumn', crack: 0.96 },
-    { x: 18.0, z: 25.4, sx: 1.7, sy: 1.38, sz: 1.48, yaw: 35, kind: 'blockyBoulder', crack: 0.9 },
-    { x: 20.6, z: 22.8, sx: 1.18, sy: 0.95, sz: 1.1, yaw: 210, kind: 'sharpChunk', crack: 0.94 },
-    { x: 20.8, z: -21.2, sx: 1.52, sy: 1.25, sz: 1.4, yaw: 68, kind: 'wideOutcrop', crack: 0.25 },
-    { x: 18.2, z: -23.6, sx: 1.18, sy: 1.32, sz: 1.12, yaw: 160, kind: 'blockyBoulder', crack: 0.95 },
-    { x: -17.0, z: -28.4, sx: 1.45, sy: 1.2, sz: 1.3, yaw: 245, kind: 'weatheredBoulder', crack: 0.88 },
-    { x: -29.2, z: -23.5, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95 },
-    { x: -28.5, z: 11.2, sx: 1.32, sy: 1.18, sz: 1.22, yaw: 132, kind: 'blockyBoulder', crack: 0.92 },
-    { x: 4.5, z: -27.6, sx: 1.45, sy: 1.1, sz: 1.28, yaw: 302, kind: 'flatSlab', crack: 0.88 },
-  ];
-
-  for (let i = 0; i < quarryBoulders.length; i++) {
-    const b = quarryBoulders[i];
-    const by = terrain.sampleRawGroundHeight(b.x, b.z);
-    const builtHi = buildFracturedRockGeometry({
-      kind: b.kind,
-      seed: 3300 + i * 43,
-      scaleX: b.sx,
-      scaleY: b.sy,
-      scaleZ: b.sz,
-      mossAmount: 0,
-      crackAmount: b.crack,
-      detailLevel: 'high',
-    });
-    const builtLo = buildFracturedRockGeometry({
-      kind: b.kind,
-      seed: 3300 + i * 43,
-      scaleX: b.sx,
-      scaleY: b.sy,
-      scaleZ: b.sz,
-      mossAmount: 0,
-      crackAmount: b.crack,
-      detailLevel: 'low',
-    });
-    quarryWallParts.push({
-      geometry: builtHi.geometry,
-      transform: trsMatrix(b.x, by - 0.3, b.z, 0, b.yaw, 0),
-    });
-    quarryWallLowParts.push({
-      geometry: builtLo.geometry,
-      transform: trsMatrix(b.x, by - 0.3, b.z, 0, b.yaw, 0),
-    });
-    collision.addStaticObstacle(
-      CollisionWorld.createRockObbObstacle(
-        `quarry-boulder-${i}`,
-        b.x,
-        by - 0.3,
-        b.z,
-        b.yaw,
-        0,
-        0,
-        1,
-        1,
-        1,
-        builtHi.profile,
-      ),
-    );
-  }
+  // Mineralized breakable quarry boulders & scoopable broken chunks (2 draw calls total)
+  const breakableRocks = new BreakableRockSystem(terrain, collision, device, boulderMat);
+  root.addChild(breakableRocks.root);
 
   // Scattered low flat slabs, embedded rock ledges, chipped rubble & floor stones across quarry base
   const quarryRubbleSpots: Array<[number, number, number, RockShapeKind, number]> = [
@@ -1605,6 +1536,7 @@ export function buildForestEnvironment(
     bridgeCenter: new Vec3(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z),
     fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
     waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),
+    breakableRocks,
     setAtmosphereTint(nightFactor: number, fogColor: Color) {
       curNightFactor = nightFactor;
       curFogColor.copy(fogColor);
@@ -1619,6 +1551,7 @@ export function buildForestEnvironment(
         sunLightEntity.light.shadowDistance = low ? 42 : 58;
       }
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
+      breakableRocks.setDetailLow(low);
       waterfallSys.setLowQuality(low);
       if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
         updateTreeLodBuckets(lastLodX, lastLodZ);
@@ -1646,6 +1579,7 @@ export function buildForestEnvironment(
       quarryScatter.entity.enabled = distQuarry < 180;
       quarryRubbleEntity.enabled = distQuarry < 210;
       quarryWallsEntity.enabled = distQuarry < 260;
+      breakableRocks.setActiveRange(playerX, playerZ);
       bridgeEntity.enabled =
         Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;
       waterfallSys.update(
@@ -1712,6 +1646,7 @@ export function buildForestEnvironment(
       rockChunks.vb.destroy();
       quarryScatter.vb.destroy();
       logs.vb.destroy();
+      breakableRocks.destroy();
       riverMesh.destroy();
       waterfallSys.destroy();
       root.destroy();

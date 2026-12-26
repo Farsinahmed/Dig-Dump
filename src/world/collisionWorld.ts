@@ -186,6 +186,25 @@ export class CollisionWorld {
     this.insertIntoGrid(this.staticGrid, obstacle, true);
   }
 
+  removeStaticObstacle(id: string): boolean {
+    const idx = this.staticObstacles.findIndex((o) => o.id === id);
+    if (idx < 0) return false;
+    this.staticObstacles.splice(idx, 1);
+    for (const bucket of this.staticGrid.values()) {
+      for (let i = bucket.length - 1; i >= 0; i--) {
+        if (bucket[i].obs.id === id) {
+          bucket.splice(i, 1);
+        }
+      }
+    }
+    for (let i = this.globalEntries.length - 1; i >= 0; i--) {
+      if (this.globalEntries[i].obs.id === id) {
+        this.globalEntries.splice(i, 1);
+      }
+    }
+    return true;
+  }
+
   setStreamedObstacles(obstacles: readonly StaticObstacle[]): void {
     this.streamedObstacles = obstacles;
     for (const bucket of this.streamedGrid.values()) {

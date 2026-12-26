@@ -73,6 +73,7 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
 
 export interface LoaderTransferHost {
   tryLoadDumpTruck(worldX: number, worldY: number, worldZ: number, amountM3: number): number;
+  tryScoopBrokenRock?(worldX: number, worldZ: number, radius: number, maxTakeM3: number): number;
 }
 
 /**
@@ -1059,15 +1060,27 @@ export class WheelLoader implements IVehicle {
             LOADER_CAPACITY_M3 - this.bucketM3,
             EXCAVATION_CONFIG.loader.scoopRateM3PerSec * dt,
           );
-          const dug = terrain.digBrush(
-            blade.x + bladeDirX * 0.35,
-            blade.z + bladeDirZ * 0.35,
-            EXCAVATION_CONFIG.loader.scoopRadiusM,
-            takeRoom,
-            protectedFootprints,
-          );
-          if (dug > 0.0005) {
-            this.bucketM3 = clamp(this.bucketM3 + dug, 0, LOADER_CAPACITY_M3);
+          const scoopedChunks =
+            this.transferHost?.tryScoopBrokenRock?.(
+              blade.x + bladeDirX * 0.35,
+              blade.z + bladeDirZ * 0.35,
+              EXCAVATION_CONFIG.loader.scoopRadiusM,
+              takeRoom,
+            ) ?? 0;
+          const remTake = Math.max(0, takeRoom - scoopedChunks);
+          const dug =
+            remTake > 0.005
+              ? terrain.digBrush(
+                  blade.x + bladeDirX * 0.35,
+                  blade.z + bladeDirZ * 0.35,
+                  EXCAVATION_CONFIG.loader.scoopRadiusM,
+                  remTake,
+                  protectedFootprints,
+                )
+              : 0;
+          const gained = scoopedChunks + dug;
+          if (gained > 0.0005) {
+            this.bucketM3 = clamp(this.bucketM3 + gained, 0, LOADER_CAPACITY_M3);
             this.scoopActive = true;
             this.emitDirtSpray(blade.x + bladeDirX * 0.35, terrain.sampleHeight(blade.x, blade.z) + 0.3, blade.z + bladeDirZ * 0.35, dt);
           }

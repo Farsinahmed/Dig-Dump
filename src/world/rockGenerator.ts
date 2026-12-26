@@ -28,6 +28,8 @@ export const ROCK_PALETTE = {
   crackGrey: '#36383B',
   wetDarkGrey: '#2C2F33',
   mossGreen: '#63764D',
+  mineralGold: '#FFA81E',
+  mineralCrackGlow: '#FF4E1A',
 } as const;
 
 export interface RockBuildOptions {
@@ -42,6 +44,10 @@ export interface RockBuildOptions {
   crackAmount?: number;
   /** Darker wet-stone tint [0..1] for splash zones near waterfall & riverbanks. */
   wetAmount?: number;
+  /** Bright mineral vein highlight [0..1] identifying breakable quarry boulders. */
+  breakableVein?: number;
+  /** Damage fraction [0..1] darkens/widens visible fracture lines as breaker hammers rock. */
+  damageAmount?: number;
   /** Mesh detail level ('high' or 'low' for distant/mobile LOD). */
   detailLevel?: 'high' | 'low';
 }
@@ -265,6 +271,8 @@ function appendPolyhedronAsFlatFaces(
   seed: number,
   mossAmount: number,
   wetAmount: number,
+  breakableVein: number,
+  damageAmount: number,
   outPos: number[],
   outNorm: number[],
   outUv: number[],
@@ -278,6 +286,8 @@ function appendPolyhedronAsFlatFaces(
   const cCrack = new Color().fromString(ROCK_PALETTE.crackGrey);
   const cWet = new Color().fromString(ROCK_PALETTE.wetDarkGrey);
   const cMoss = new Color().fromString(ROCK_PALETTE.mossGreen);
+  const cGold = new Color().fromString(ROCK_PALETTE.mineralGold);
+  const cDmg = new Color().fromString(ROCK_PALETTE.mineralCrackGlow);
   const cTmp = new Color();
 
   const cosY = Math.cos(yawRad);
@@ -324,7 +334,9 @@ function appendPolyhedronAsFlatFaces(
     distinctNormals.add(qKey);
 
     const triHash = Math.abs(Math.sin((t + 1) * 12.9898 + seed * 78.233) * 43758.5453) % 1;
+    const centX = (p0[0] + p1[0] + p2[0]) / 3;
     const centY = (p0[1] + p1[1] + p2[1]) / 3;
+    const centZ = (p0[2] + p1[2] + p2[2]) / 3;
     const avgCrack = (crackDepths[i0] + crackDepths[i1] + crackDepths[i2]) / 3;
     const avgAo = (aoFactors[i0] + aoFactors[i1] + aoFactors[i2]) / 3;
 
@@ -343,7 +355,21 @@ function appendPolyhedronAsFlatFaces(
     if (avgCrack > 0.14) {
       cTmp.lerp(cTmp, cCrack, clamp(avgCrack * 0.85, 0, 0.88));
     }
-    const aoMul = clamp(avgAo, 0.45, 1.0);
+    if (breakableVein > 0.02) {
+      // Darker ore matrix + crisp diagonal golden-amber quartz veins make breakable boulders obvious
+      cTmp.lerp(cTmp, cDark, 0.42 * breakableVein);
+      const veinWave = Math.abs(Math.sin(centX * 2.25 + centY * 1.95 - centZ * 1.8 + seed * 0.13));
+      const veinHit = veinWave < 0.34 || avgCrack > 0.12;
+      if (veinHit) {
+        const veinBlend = clamp(breakableVein * (veinWave < 0.24 ? 0.94 : 0.72), 0, 0.96);
+        cTmp.lerp(cTmp, cGold, veinBlend);
+      }
+      if (damageAmount > 0.05) {
+        const dmgBand = veinHit || avgCrack > 0.08 ? 0.95 : 0.38;
+        cTmp.lerp(cTmp, cDmg, clamp(damageAmount * dmgBand, 0, 0.94));
+      }
+    }
+    const aoMul = clamp(avgAo - damageAmount * 0.16, 0.38, 1.0);
     cTmp.r *= aoMul;
     cTmp.g *= aoMul;
     cTmp.b *= aoMul;
@@ -393,6 +419,8 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
   const sz = opts.scaleZ ?? 1;
   const moss = clamp(opts.mossAmount ?? 0, 0, 1);
   const wet = clamp(opts.wetAmount ?? 0, 0, 1);
+  const vein = clamp(opts.breakableVein ?? 0, 0, 1);
+  const damage = clamp(opts.damageAmount ?? 0, 0, 1);
   const detailLow = opts.detailLevel === 'low';
 
   // ~78% of rocks heavily cracked; ~22% kept smoother for natural stone contrast
@@ -452,6 +480,8 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
         seed + s * 43,
         moss,
         wet,
+        vein,
+        damage,
         outPos,
         outNorm,
         outUv,
@@ -491,6 +521,8 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
         seed + r * 19,
         moss,
         wet,
+        vein,
+        damage,
         outPos,
         outNorm,
         outUv,
@@ -591,6 +623,8 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
       seed,
       moss,
       wet,
+      vein,
+      damage,
       outPos,
       outNorm,
       outUv,

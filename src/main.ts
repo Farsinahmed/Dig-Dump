@@ -289,6 +289,23 @@ async function bootstrap(): Promise<void> {
       audio.playDigCrunch();
       saveManager.markDirty();
     },
+    hasBreakableRockNear: (x, z) => Boolean(env.breakableRocks.hasRockNear(x, z, 2.2)),
+    onBreakerStrike: (x, _y, z, dt) => {
+      const res = env.breakableRocks.applyHammerDamage(x, z, 2.4, 0.54 * dt, particles);
+      if (res.hitRock) {
+        audio.playBreakerImpact(res.rockX, res.rockY, res.rockZ);
+        if (res.shattered) {
+          audio.playRockShatter(res.rockX, res.rockY, res.rockZ);
+          saveManager.markDirty();
+        }
+      }
+      return { hitRock: res.hitRock, shattered: res.shattered };
+    },
+    tryScoopBrokenRock: (x, z, radius, maxTakeM3) => {
+      const taken = env.breakableRocks.scoopChunks(x, z, radius, maxTakeM3);
+      if (taken > 0) saveManager.markDirty();
+      return taken;
+    },
   });
 
   haulTruck.setDeliveryHost({
@@ -318,6 +335,14 @@ async function bootstrap(): Promise<void> {
       }
       return added;
     },
+    tryScoopBrokenRock: (x, z, radius, maxTakeM3) => {
+      const taken = env.breakableRocks.scoopChunks(x, z, radius, maxTakeM3);
+      if (taken > 0) {
+        audio.playDigCrunch();
+        saveManager.markDirty();
+      }
+      return taken;
+    },
   });
 
   vehicleManager.register(excavator, false);
@@ -333,6 +358,9 @@ async function bootstrap(): Promise<void> {
     try {
       if (saved.terrain.cellSize === terrain.cellSize && saved.terrain.modifiedChunks) {
         terrain.importModifiedChunks(saved.terrain.modifiedChunks);
+      }
+      if (saved.breakableRocks) {
+        env.breakableRocks.restore(saved.breakableRocks);
       }
       for (const v of vehicleManager.getAll()) {
         const vData = saved.vehicles[v.id];
@@ -451,6 +479,7 @@ async function bootstrap(): Promise<void> {
       dirtMovedM3,
       timeOfDay,
       inventory: { ...inventory },
+      breakableRocks: env.breakableRocks.serialize(),
       settings: {
         quality,
         muted,
@@ -552,6 +581,7 @@ async function bootstrap(): Promise<void> {
     },
     onConfirmResetTerrain: () => {
       terrain.reset();
+      env.breakableRocks.reset();
       trails.clear();
       collision.resetProps(terrain);
       player.resetUpright(terrain);
@@ -566,6 +596,8 @@ async function bootstrap(): Promise<void> {
     },
     onConfirmNewGame: () => {
       terrain.reset();
+      env.breakableRocks.reset();
+      excavator.setAttachment('bucket');
       trails.clear();
       collision.resetProps(terrain);
       player.resetUpright(terrain);
@@ -887,6 +919,7 @@ async function bootstrap(): Promise<void> {
         const haulTf = haulTruck.getTransform();
         let hoverTruckDetected = false;
         let hoverDiggable = true;
+        let hoverBreakableRock = false;
 
         if (stepInput.hasPointer) {
           const pointerMoved =
@@ -925,6 +958,7 @@ async function bootstrap(): Promise<void> {
               haulTf.yaw,
               64,
             );
+            const rockHit = env.breakableRocks.raycast(rayOrigin, rayDir, 64);
             terrain.raycast(rayOrigin, rayDir, 56, cursorHit);
             const terrainDist = cursorHit.hit
               ? Math.hypot(
@@ -934,14 +968,25 @@ async function bootstrap(): Promise<void> {
                 )
               : Infinity;
 
-            if (truckHit.hit && truckHit.distance <= terrainDist + 0.35) {
+            if (truckHit.hit && truckHit.distance <= Math.min(terrainDist, rockHit.distance) + 0.35) {
               hoverTruckDetected = true;
               cursorHit.hit = true;
               cursorHit.x = truckHit.x;
               cursorHit.y = truckHit.y;
               cursorHit.z = truckHit.z;
               cursorHit.normal.set(0, 1, 0);
+            } else if (rockHit.hit && rockHit.distance <= terrainDist + 0.35) {
+              hoverBreakableRock = true;
+              hoverDiggable = excavator.getAttachment() === 'breaker';
+              cursorHit.hit = true;
+              cursorHit.x = rockHit.x;
+              cursorHit.y = rockHit.y;
+              cursorHit.z = rockHit.z;
+              cursorHit.normal.set(0, 1, 0);
             } else if (cursorHit.hit) {
+              hoverBreakableRock = Boolean(
+                env.breakableRocks.hasRockNear(cursorHit.x, cursorHit.z, 1.4),
+              );
               const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
               hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
             }
@@ -953,8 +998,12 @@ async function bootstrap(): Promise<void> {
               haulTf.yaw,
               64,
             );
+            const rockHit = env.breakableRocks.raycast(rayOrigin, rayDir, 64);
             if (truckHit.hit) {
               hoverTruckDetected = true;
+            } else if (rockHit.hit) {
+              hoverBreakableRock = true;
+              hoverDiggable = excavator.getAttachment() === 'breaker';
             } else {
               const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
               hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
@@ -969,6 +1018,7 @@ async function bootstrap(): Promise<void> {
           terrain.sampleNormal(cursorHit.x, cursorHit.z, normalScratch);
           cursorHit.normal.copy(normalScratch);
           cursorHit.hit = true;
+          hoverBreakableRock = Boolean(env.breakableRocks.hasRockNear(cursorHit.x, cursorHit.z, 1.8));
           const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
           hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
         }
@@ -980,6 +1030,7 @@ async function bootstrap(): Promise<void> {
           cursorHit.hit,
           hoverTruckDetected,
           hoverDiggable,
+          hoverBreakableRock,
         );
         const msg = excavator.handleAction(
           FIXED_DT,
@@ -995,12 +1046,17 @@ async function bootstrap(): Promise<void> {
 
         if (cursorHit.hit) {
           const inReach = excavator.isTargetInReach();
+          const att = excavator.getAttachment();
+          const breakerCanHit = att === 'breaker' && hoverBreakableRock && inReach;
+          const bucketCanDigOrLoad =
+            att === 'bucket' &&
+            ((hoverTruckDetected && inReach) || (inReach && hoverDiggable && !hoverBreakableRock));
           const markerTone: CursorMarkerTone =
-            hoverTruckDetected && inReach
+            att === 'bucket' && hoverTruckDetected && inReach
               ? 'blue'
-              : !inReach || !hoverDiggable || hoverTruckDetected
-                ? 'red'
-                : 'green';
+              : breakerCanHit || bucketCanDigOrLoad
+                ? 'green'
+                : 'red';
           if (hoverTruckDetected) {
             haulTruck.getBedWorldCenter(bedCenterScratch);
             cursorRing.updatePose(
@@ -1589,6 +1645,20 @@ async function bootstrap(): Promise<void> {
             (el) => (el as HTMLElement).offsetParent !== null,
           ).length,
           statsVisible: document.getElementById('draw-telemetry')?.style.display !== 'none',
+        };
+      },
+      setExcavatorAttachment(att: 'bucket' | 'breaker') {
+        excavator.setAttachment(att);
+        excavator.updateVisuals();
+      },
+      getStats() {
+        const dc = app.stats.drawCalls;
+        return {
+          totalDc: dc.total,
+          forwardDc: dc.forward,
+          shadowDc: dc.shadow,
+          intactBreakableRocks: env.breakableRocks.getIntactCount(),
+          brokenChunks: env.breakableRocks.getChunkCount(),
         };
       },
       getSceneDebug() {
