@@ -43,6 +43,7 @@ import {
   WATERFALL_POS,
   getClosestRiverPoint,
   getRiverPathPoints,
+  getUpperRiverPathPoints,
   sampleProceduralForest,
 } from './forestTerrain';
 
@@ -54,7 +55,14 @@ export interface ForestEnvironment {
   bridgeCenter: Vec3;
   fordCenter: Vec3;
   waterfallPos: Vec3;
-  update: (timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) => void;
+  update: (
+    timeSec: number,
+    dt: number,
+    playerX: number,
+    playerZ: number,
+    particles?: ParticlePool,
+    rainIntensity?: number,
+  ) => void;
   setWaterLowQuality: (low: boolean) => void;
   getNearestRiverPoint: (x: number, z: number, out?: Vec3) => Vec3;
   destroy: () => void;
@@ -303,89 +311,94 @@ export function buildForestEnvironment(
     });
   }
 
-  // 5. Monotonic Downhill River & Circular Terminal Lake Mesh (depth-colored: pale shallows -> deep blue)
+  // 5. Monotonic Upper Highland Channel + Lower Winding River + Terminal Lake Mesh (shallow green -> deep blue)
   const pts = getRiverPathPoints();
+  const upPts = getUpperRiverPathPoints();
   const LAKE_SEGS = 24;
-  const riverRibbonVerts = pts.length * 3;
-  const riverVerts = riverRibbonVerts + 1 + LAKE_SEGS;
+  const upperRibbonVerts = upPts.length * 3;
+  const lowerRibbonVerts = pts.length * 3;
+  const riverVerts = upperRibbonVerts + lowerRibbonVerts + 1 + LAKE_SEGS;
   const riverPos = new Float32Array(riverVerts * 3);
   const riverNorm = new Float32Array(riverVerts * 3);
   const riverUv = new Float32Array(riverVerts * 2);
   const riverColors = new Uint8Array(riverVerts * 4);
-  const riverIdx = new Uint16Array((pts.length - 1) * 12 + LAKE_SEGS * 3);
+  const riverIdx = new Uint16Array((upPts.length - 1) * 12 + (pts.length - 1) * 12 + LAKE_SEGS * 3);
 
-  const shallowCol = new Color().fromString('#7CEBFF');
-  const midCol = new Color().fromString('#3BC4E2');
-  const deepCol = new Color().fromString('#19759E');
-  const rapidCol = new Color().fromString('#C7F7FF');
+  const shallowCol = new Color().fromString('#489F82');
+  const midCol = new Color().fromString('#247282');
+  const deepCol = new Color().fromString('#15446B');
+  const rapidCol = new Color().fromString('#BFE4EB');
 
-  let distAccum = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    if (i > 0) {
-      distAccum += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+  const writeRibbon = (ribbon: readonly (typeof pts)[number][], baseVertex: number, rOff: number): number => {
+    let distAccum = 0;
+    for (let i = 0; i < ribbon.length; i++) {
+      const p = ribbon[i];
+      if (i > 0) {
+        distAccum += Math.hypot(p.x - ribbon[i - 1].x, p.z - ribbon[i - 1].z);
+      }
+      const rightX = -p.dirZ;
+      const rightZ = p.dirX;
+      const hw = p.halfWidth + 2.3;
+      const coords: Array<[number, number]> = [
+        [p.x - rightX * hw, p.z - rightZ * hw],
+        [p.x, p.z],
+        [p.x + rightX * hw, p.z + rightZ * hw],
+      ];
+      const centerColor =
+        p.flowSpeed > 3.6
+          ? rapidCol
+          : p.bedDepth > 2.2
+            ? deepCol
+            : p.bedDepth < 0.75
+              ? shallowCol
+              : midCol;
+
+      for (let s = 0; s < 3; s++) {
+        const vIdx = baseVertex + i * 3 + s;
+        riverPos[vIdx * 3] = coords[s][0];
+        riverPos[vIdx * 3 + 1] = p.surfaceY;
+        riverPos[vIdx * 3 + 2] = coords[s][1];
+        riverNorm[vIdx * 3 + 1] = 1;
+        riverUv[vIdx * 2] = s * 1.1;
+        riverUv[vIdx * 2 + 1] = distAccum / 14;
+
+        const c = s === 1 ? centerColor : shallowCol;
+        riverColors[vIdx * 4] = Math.round(c.r * 255);
+        riverColors[vIdx * 4 + 1] = Math.round(c.g * 255);
+        riverColors[vIdx * 4 + 2] = Math.round(c.b * 255);
+        riverColors[vIdx * 4 + 3] = s === 1 ? 225 : 145;
+      }
     }
-    const rightX = -p.dirZ;
-    const rightZ = p.dirX;
-    const hw = p.halfWidth + 2.4;
 
-    const coords: Array<[number, number]> = [
-      [p.x - rightX * hw, p.z - rightZ * hw],
-      [p.x, p.z],
-      [p.x + rightX * hw, p.z + rightZ * hw],
-    ];
-    const centerColor =
-      p.flowSpeed > 3.2
-        ? rapidCol
-        : p.bedDepth > 2.2
-          ? deepCol
-          : p.bedDepth < 0.7
-            ? shallowCol
-            : midCol;
+    for (let i = 0; i < ribbon.length - 1; i++) {
+      const a0 = baseVertex + i * 3;
+      const a1 = a0 + 1;
+      const a2 = a0 + 2;
+      const b0 = a0 + 3;
+      const b1 = a0 + 4;
+      const b2 = a0 + 5;
+      riverIdx[rOff++] = a0;
+      riverIdx[rOff++] = a1;
+      riverIdx[rOff++] = b0;
+      riverIdx[rOff++] = a1;
+      riverIdx[rOff++] = b1;
+      riverIdx[rOff++] = b0;
 
-    for (let s = 0; s < 3; s++) {
-      const vIdx = i * 3 + s;
-      riverPos[vIdx * 3] = coords[s][0];
-      riverPos[vIdx * 3 + 1] = p.surfaceY;
-      riverPos[vIdx * 3 + 2] = coords[s][1];
-      riverNorm[vIdx * 3 + 1] = 1;
-      riverUv[vIdx * 2] = s * 1.1;
-      riverUv[vIdx * 2 + 1] = distAccum / 14;
-
-      const c = s === 1 ? centerColor : shallowCol;
-      riverColors[vIdx * 4] = Math.round(c.r * 255);
-      riverColors[vIdx * 4 + 1] = Math.round(c.g * 255);
-      riverColors[vIdx * 4 + 2] = Math.round(c.b * 255);
-      riverColors[vIdx * 4 + 3] = s === 1 ? 225 : 165;
+      riverIdx[rOff++] = a1;
+      riverIdx[rOff++] = a2;
+      riverIdx[rOff++] = b1;
+      riverIdx[rOff++] = a2;
+      riverIdx[rOff++] = b2;
+      riverIdx[rOff++] = b1;
     }
-  }
+    return rOff;
+  };
 
-  let rIi = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a0 = i * 3;
-    const a1 = a0 + 1;
-    const a2 = a0 + 2;
-    const b0 = a0 + 3;
-    const b1 = a0 + 4;
-    const b2 = a0 + 5;
-    // CCW winding with +Y upward front face: edge1=(a1-a0)=-right, edge2=(b0-a0)=+dir -> (-right x dir)=+Y
-    riverIdx[rIi++] = a0;
-    riverIdx[rIi++] = a1;
-    riverIdx[rIi++] = b0;
-    riverIdx[rIi++] = a1;
-    riverIdx[rIi++] = b1;
-    riverIdx[rIi++] = b0;
-
-    riverIdx[rIi++] = a1;
-    riverIdx[rIi++] = a2;
-    riverIdx[rIi++] = b1;
-    riverIdx[rIi++] = a2;
-    riverIdx[rIi++] = b2;
-    riverIdx[rIi++] = b1;
-  }
+  let rIi = writeRibbon(upPts, 0, 0);
+  rIi = writeRibbon(pts, upperRibbonVerts, rIi);
 
   // Add full circular Terminal Lake water disc at (LAKE_CENTER.x, LAKE_CENTER.z)
-  const lakeCenterIdx = riverRibbonVerts;
+  const lakeCenterIdx = upperRibbonVerts + lowerRibbonVerts;
   riverPos[lakeCenterIdx * 3] = LAKE_CENTER.x;
   riverPos[lakeCenterIdx * 3 + 1] = LAKE_CENTER.surfaceY;
   riverPos[lakeCenterIdx * 3 + 2] = LAKE_CENTER.z;
@@ -1264,6 +1277,8 @@ export function buildForestEnvironment(
           if (proc.meadowFactor > 0.72 && hash2d(cx, cz, 99 + i) > 0.35) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
+          terrain.sampleNormal(wx, wz, tmpNorm);
+          if (tmpNorm.y < 0.72) continue;
           const scale = 0.8 + hash2d(cx, cz, 50 + i) * 0.65;
           const yaw = hash2d(cx, cz, 80 + i) * 360;
           const kindRoll = hash2d(cx, cz, 120 + i);
@@ -1337,7 +1352,7 @@ export function buildForestEnvironment(
           const wy = terrain.sampleRawGroundHeight(wx, wz);
           if (wy <= proc.waterSurfaceY + 0.16) continue;
           terrain.sampleNormal(wx, wz, tmpNorm);
-          if (tmpNorm.y < 0.85) continue;
+          if (tmpNorm.y < 0.78) continue;
 
           const scl = 0.75 + hash2d(cx, cz, 260 + i) * 0.6;
           tmpPos.set(wx, wy - 0.14, wz);
@@ -1506,13 +1521,20 @@ export function buildForestEnvironment(
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
       waterfallSys.setLowQuality(low);
     },
-    update(timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) {
-      const scrollMul = lowWaterMode ? 0.55 : 1.0;
+    update(
+      timeSec: number,
+      dt: number,
+      playerX: number,
+      playerZ: number,
+      particles?: ParticlePool,
+      rainIntensity = 0,
+    ) {
+      const scrollMul = (lowWaterMode ? 0.55 : 1.0) * (1 + rainIntensity * 0.52);
       waterOffset.set(0, -timeSec * 0.24 * scrollMul);
       waterMat.diffuseMapOffset = waterOffset;
       waterMat.update();
 
-      waterfallSys.update(timeSec, dt, playerX, playerZ, particles);
+      waterfallSys.update(timeSec, dt, playerX, playerZ, particles, rainIntensity);
 
       const tx = clampTile(playerX);
       const tz = clampTile(playerZ);

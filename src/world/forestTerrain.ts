@@ -44,6 +44,7 @@ export const FOREST_BRIDGE: BridgeBounds = {
 };
 
 export const WATERFALL_POS = { x: -860, z: -880, topY: 46.0, poolY: 16.5 } as const;
+export const WATERFALL_LIP = { x: -869.5, z: -889.5, surfaceY: 45.25 } as const;
 export const LAKE_CENTER = { x: 840, z: 880, surfaceY: -9.5, radius: 78 } as const;
 export const FOREST_FORD_CENTER = { x: 88, z: 70 } as const;
 
@@ -53,6 +54,7 @@ const NEIGHBOR_DIST = [1, 1, 1, 1, Math.SQRT2, Math.SQRT2, Math.SQRT2, Math.SQRT
 
 const COLOR_GRASS_LUSH = new Color().fromString('#55A645');
 const COLOR_GRASS_HIGH = new Color().fromString('#70B54B');
+const COLOR_MOSSY_HIGHLAND = new Color().fromString('#467E39');
 const COLOR_CLEARING = new Color().fromString('#DF964A');
 const COLOR_BANK_GRAVEL = new Color().fromString('#C78446');
 const COLOR_DUG = new Color().fromString('#9E3F18');
@@ -234,20 +236,77 @@ function initRiverTable(): void {
 
 initRiverTable();
 
+const UPPER_RIVER_STEPS = 36;
+const UPPER_RIVER_TABLE: RiverPathPoint[] = [];
+
+function evalUpperRiverXY(t: number): [number, number] {
+  // Flows seamlessly from beyond far NW map corner (-1360, -1360) across elevated forested plateau
+  // down a gentle winding meander straight onto the notched waterfall cliff overflow lip
+  const startX = -1360;
+  const startZ = -1360;
+  const endX = WATERFALL_LIP.x;
+  const endZ = WATERFALL_LIP.z;
+  const meander = Math.sin(t * Math.PI * 2.1) * 34 * (1 - smoothstep(0.65, 1.0, t));
+  const x = lerp(startX, endX, t) - meander * Math.SQRT1_2;
+  const z = lerp(startZ, endZ, t) + meander * Math.SQRT1_2;
+  return [x, z];
+}
+
+function initUpperRiverTable(): void {
+  if (UPPER_RIVER_TABLE.length > 0) return;
+  for (let i = 0; i <= UPPER_RIVER_STEPS; i++) {
+    const t = i / UPPER_RIVER_STEPS;
+    const [x, z] = evalUpperRiverXY(t);
+    const [px, pz] = evalUpperRiverXY(Math.max(0, t - 0.006));
+    const [nx, nz] = evalUpperRiverXY(Math.min(1, t + 0.006));
+    const dx = nx - px;
+    const dz = nz - pz;
+    const len = Math.hypot(dx, dz) || 1;
+    // Monotonically descends from 58.2 m highland stream down to 45.25 m overflow lip,
+    // narrowing cleanly & accelerating toward the cliff edge!
+    const steepTip = smoothstep(0.55, 1.0, t);
+    const surfaceY = lerp(58.2, WATERFALL_LIP.surfaceY, t * 0.72 + steepTip * 0.28);
+    const halfWidth = lerp(12.8, 5.2, smoothstep(0.35, 1.0, t));
+    const bedDepth = lerp(1.65, 0.92, smoothstep(0.65, 1.0, t));
+    const flowSpeed = lerp(1.45, 5.65, steepTip * steepTip);
+    UPPER_RIVER_TABLE.push({
+      t,
+      x,
+      z,
+      dirX: dx / len,
+      dirZ: dz / len,
+      surfaceY,
+      halfWidth,
+      bedDepth,
+      flowSpeed,
+    });
+  }
+}
+
+initUpperRiverTable();
+
+export function getUpperRiverPathPoints(): readonly RiverPathPoint[] {
+  return UPPER_RIVER_TABLE;
+}
+
 export function getRiverPathPoints(): readonly RiverPathPoint[] {
   return RIVER_TABLE;
 }
 
-export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathPoint & { dist: number } {
+function getClosestFromTable(
+  table: readonly RiverPathPoint[],
+  worldX: number,
+  worldZ: number,
+): RiverPathPoint & { dist: number } {
+  const maxStep = table.length - 1;
   let bestSeg = 0;
   let bestS = 0;
   let bestDistSq = Infinity;
 
-  // Coarse scan every 4th node, then test continuous line segments around local window
   let coarseIdx = 0;
   let coarseD2 = Infinity;
-  for (let i = 0; i <= RIVER_STEPS; i += 4) {
-    const p = RIVER_TABLE[i];
+  for (let i = 0; i <= maxStep; i += 3) {
+    const p = table[i];
     const d2 = (worldX - p.x) ** 2 + (worldZ - p.z) ** 2;
     if (d2 < coarseD2) {
       coarseD2 = d2;
@@ -256,10 +315,10 @@ export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathP
   }
 
   const lo = Math.max(0, coarseIdx - 5);
-  const hi = Math.min(RIVER_STEPS - 1, coarseIdx + 5);
+  const hi = Math.min(maxStep - 1, coarseIdx + 5);
   for (let i = lo; i <= hi; i++) {
-    const p0 = RIVER_TABLE[i];
-    const p1 = RIVER_TABLE[i + 1];
+    const p0 = table[i];
+    const p1 = table[i + 1];
     const sx = p1.x - p0.x;
     const sz = p1.z - p0.z;
     const lenSq = sx * sx + sz * sz || 1;
@@ -274,8 +333,8 @@ export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathP
     }
   }
 
-  const a = RIVER_TABLE[bestSeg];
-  const b = RIVER_TABLE[bestSeg + 1];
+  const a = table[bestSeg];
+  const b = table[bestSeg + 1];
   const dirX = lerp(a.dirX, b.dirX, bestS);
   const dirZ = lerp(a.dirZ, b.dirZ, bestS);
   const dLen = Math.hypot(dirX, dirZ) || 1;
@@ -291,6 +350,14 @@ export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathP
     flowSpeed: lerp(a.flowSpeed, b.flowSpeed, bestS),
     dist: Math.sqrt(bestDistSq),
   };
+}
+
+export function getClosestUpperRiverPoint(worldX: number, worldZ: number): RiverPathPoint & { dist: number } {
+  return getClosestFromTable(UPPER_RIVER_TABLE, worldX, worldZ);
+}
+
+export function getClosestRiverPoint(worldX: number, worldZ: number): RiverPathPoint & { dist: number } {
+  return getClosestFromTable(RIVER_TABLE, worldX, worldZ);
 }
 
 export function getRiverCenterX(z: number): number {
@@ -354,25 +421,51 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   const regionalBaseline = lerp(0.25, rv.surfaceY + 2.2, smoothstep(55, 160, baseDist));
   let base = regionalBaseline + hill;
 
-  // Carve river channel (monotonically following rv.surfaceY - rv.bedDepth)
+  // Carve lower river channel (monotonically following rv.surfaceY - rv.bedDepth)
   const riverCarve = 1 - smoothstep(Math.max(2, halfW * 0.35), halfW + 3.5, riverDist);
   const channelFloor = rv.surfaceY - rv.bedDepth;
   const bankShoulder = rv.surfaceY + 1.15;
   base = base * (1 - valleyMask * 0.85) + bankShoulder * (valleyMask * 0.85);
   base = base * (1 - riverCarve) + channelFloor * riverCarve;
 
-  // Towering Waterfall Cliff rising strictly BEHIND plunge pool (-alongDir >= 11m) so plunge pool & falls sit completely unobstructed
-  const cliffDx = x - (WATERFALL_POS.x - 24);
-  const cliffDz = z - (WATERFALL_POS.z - 24);
-  const cliffDist = Math.hypot(cliffDx, cliffDz);
+  // Broad forested NW highland plateau extending cleanly from curved waterfall cliff back edge
+  // past (-1200, -1200) and horizon, carved by the winding upper river channel!
+  const relWfX = x - WATERFALL_POS.x;
+  const relWfZ = z - WATERFALL_POS.z;
+  const alongBack = -(relWfX * Math.SQRT1_2 + relWfZ * Math.SQRT1_2);
+  const latEscarp = -relWfX * Math.SQRT1_2 + relWfZ * Math.SQRT1_2;
   let waterfallBlocked = false;
-  if (cliffDist < 115 && (x < WATERFALL_POS.x + 28 || z < WATERFALL_POS.z + 28)) {
-    const alongBack = -(x - WATERFALL_POS.x) * 0.7071 - (z - WATERFALL_POS.z) * 0.7071;
-    const behindWall = smoothstep(11, 26, alongBack);
-    const cliffPlateau = smoothstep(108, 30, cliffDist) * behindWall;
-    if (cliffPlateau > 0.04) {
-      base = Math.max(base, rv.surfaceY + cliffPlateau * (WATERFALL_POS.topY - rv.surfaceY));
-      waterfallBlocked = cliffPlateau > 0.3;
+  let activeRiverDist = riverDist;
+  let activeRiverHalfW = halfW;
+  let activeWaterY = rv.surfaceY;
+  let isHighlandZone = false;
+
+  // Natural curving gorge wall around falls, broadening smoothly outward into forested foothills
+  // so no boxy mesa wall appears against the skyline
+  const cliffEdgeCurve = 12.0 + Math.sin(latEscarp * 0.055) * 6.5 + Math.cos(latEscarp * 0.13) * 3.0;
+  const slopeSpreadRun = 15.5 + smoothstep(42, 340, Math.abs(latEscarp)) * 125.0;
+  if (alongBack > cliffEdgeCurve - 3) {
+    const behindWall = smoothstep(cliffEdgeCurve - 1.5, cliffEdgeCurve + slopeSpreadRun, alongBack);
+    const broadHighlandMask = smoothstep(1150, 260, Math.abs(latEscarp)) * behindWall;
+    if (broadHighlandMask > 0.015) {
+      isHighlandZone = true;
+      const upRv = getClosestUpperRiverPoint(x, z);
+      const ridgeH =
+        Math.max(0, Math.sin(x * 0.011 + 0.7) * Math.cos(z * 0.009 - 0.3) * 7.8 + 5.2) +
+        Math.sin(x * 0.028 - z * 0.022) * 2.2;
+      const upValleyMask = 1 - smoothstep(upRv.halfWidth + 2.5, upRv.halfWidth + 32, upRv.dist);
+      const plateauHeight = upRv.surfaceY + 2.4 + ridgeH * (1 - upValleyMask * 0.92);
+      const upCarve = 1 - smoothstep(Math.max(1.8, upRv.halfWidth * 0.42), upRv.halfWidth + 3.2, upRv.dist);
+      const upTarget = plateauHeight * (1 - upCarve) + (upRv.surfaceY - upRv.bedDepth) * upCarve;
+
+      base = Math.max(base, lerp(rv.surfaceY, upTarget, broadHighlandMask));
+      // Steep escarpment cliff wall keeps top unreachable naturally
+      waterfallBlocked = behindWall > 0.05 && behindWall < 0.92 && Math.abs(latEscarp) < 120;
+      if (behindWall > 0.45) {
+        activeRiverDist = upRv.dist;
+        activeRiverHalfW = upRv.halfWidth;
+        activeWaterY = upRv.surfaceY;
+      }
     }
   }
 
@@ -435,19 +528,19 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   // Riverbed, bridge abutments, workstation slab, and solid waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
-  const inRiverChannel = riverDist <= halfW + 2.5;
-  const isSolidCliff = waterfallBlocked || (base - rv.surfaceY > 14 && riverDist > 20);
+  const inRiverChannel = activeRiverDist <= activeRiverHalfW + 2.5;
+  const isSolidCliff = waterfallBlocked || isHighlandZone;
 
   return {
     base,
     loose,
     diggable: !nearBridgeAbutment && !inRiverChannel && !isSolidCliff && !nearWorkstation,
     clearingFactor,
-    riverDist,
-    riverHalfW: halfW,
+    riverDist: activeRiverDist,
+    riverHalfW: activeRiverHalfW,
     waterfallBlocked,
     meadowFactor,
-    waterSurfaceY: rv.surfaceY,
+    waterSurfaceY: activeWaterY,
   };
 }
 
@@ -700,7 +793,12 @@ export class ForestTerrain implements TerrainSurface {
   }
 
   sampleWaterState(worldX: number, worldZ: number): WaterSample {
-    const rv = getClosestRiverPoint(worldX, worldZ);
+    const alongBack =
+      -(worldX - WATERFALL_POS.x) * Math.SQRT1_2 - (worldZ - WATERFALL_POS.z) * Math.SQRT1_2;
+    const isUpper = alongBack > 14 && worldX < WATERFALL_POS.x + 80 && worldZ < WATERFALL_POS.z + 80;
+    const rv = isUpper
+      ? getClosestUpperRiverPoint(worldX, worldZ)
+      : getClosestRiverPoint(worldX, worldZ);
     const rainSurfaceRise = this.rainLevelBoost * 0.34;
     const effectiveSurfaceY = rv.surfaceY + rainSurfaceRise;
     const rainFlowBoost = 1 + this.rainLevelBoost * 0.48;
@@ -1383,8 +1481,13 @@ export class ForestTerrain implements TerrainSurface {
           const cxClamped = clamp(wx, -this.halfSize, this.halfSize);
           const czClamped = clamp(wz, -this.halfSize, this.halfSize);
           const baseY = sampleProceduralForest(cxClamped, czClamped).base;
-          // Push outer skirt strictly below nearby active river water & avoid floating spikes
-          const radOffset = rIdx === 1 ? -0.45 : rIdx === 2 ? -0.85 : -1.5;
+          // Push outer lower terrain slightly down below river water while raising distant NW highlands so
+          // mountains and forests blend naturally beyond map borders with zero abrupt drop-off!
+          const nwHighlandGain =
+            wx < -780 && wz < -780
+              ? smoothstep(0, 1200, expand) * (10 + 8 * Math.abs(Math.sin(wx * 0.005 + wz * 0.004)))
+              : 0;
+          const radOffset = (rIdx === 1 ? -0.45 : rIdx === 2 ? -0.85 : -1.5) + nwHighlandGain;
           wy = Math.max(-14.0, baseY + radOffset);
         }
 
@@ -1531,8 +1634,14 @@ export class ForestTerrain implements TerrainSurface {
           lerpColorBytes(COLOR_CLEARING, COLOR_DUG, smoothstep(0.1, 1.0, v.dugDepth), slot.colors, l4);
         } else if (v.loose > 0.2) {
           lerpColorBytes(COLOR_CLEARING, COLOR_LOOSE, smoothstep(0.15, 1.2, v.loose), slot.colors, l4);
-        } else if (proc.waterfallBlocked || !v.diggable) {
-          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_ROCK, smoothstep(0.1, 0.4, slope), slot.colors, l4);
+        } else if (proc.waterfallBlocked) {
+          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_ROCK, smoothstep(0.08, 0.34, slope), slot.colors, l4);
+        } else if (!v.diggable) {
+          if (h > 30 && proc.riverDist > proc.riverHalfW + 2.5 && slope < 0.36) {
+            lerpColorBytes(COLOR_MOSSY_HIGHLAND, COLOR_GRASS_HIGH, clamp((h - 42) / 18, 0, 1), slot.colors, l4);
+          } else {
+            lerpColorBytes(COLOR_MOSSY_HIGHLAND, COLOR_ROCK, smoothstep(0.12, 0.42, slope), slot.colors, l4);
+          }
         } else if (proc.riverDist < proc.riverHalfW + 5) {
           lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_GRASS_LUSH, smoothstep(proc.riverHalfW - 2, proc.riverHalfW + 5, proc.riverDist), slot.colors, l4);
         } else if (proc.clearingFactor > 0.35 || proc.meadowFactor > 0.6) {

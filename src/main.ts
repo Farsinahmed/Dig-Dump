@@ -789,6 +789,7 @@ async function bootstrap(): Promise<void> {
         activeTf.position.x,
         activeTf.position.z,
         quality === 'eco' ? undefined : particles,
+        weather.getState().intensity,
       );
 
       const waterSample = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);

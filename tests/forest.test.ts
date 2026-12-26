@@ -6,8 +6,10 @@ import {
   FOREST_WORLD_SIZE,
   ForestTerrain,
   LAKE_CENTER,
+  WATERFALL_LIP,
   WATERFALL_POS,
   getRiverPathPoints,
+  getUpperRiverPathPoints,
 } from '../src/world/forestTerrain';
 import {
   ALL_ROCK_SHAPES,
@@ -58,6 +60,24 @@ describe('ForestTerrain 2.4km river, waterfall, lake & volume conservation', () 
     const lakeWater = terrain.sampleWaterState(LAKE_CENTER.x, LAKE_CENTER.z);
     expect(lakeWater.depth).toBeGreaterThan(1.8);
     expect(rapidWater.flowSpeed).toBeGreaterThan(lakeWater.flowSpeed * 4);
+
+    // Upper river flows continuously from beyond NW corner across highland terrain down onto waterfall lip,
+    // narrowing and accelerating cleanly toward the lip while rain increases river/upper flow
+    const upPts = getUpperRiverPathPoints();
+    expect(upPts.length).toBeGreaterThan(16);
+    expect(upPts[0].x).toBeLessThan(-1200);
+    expect(upPts[upPts.length - 1].surfaceY).toBeCloseTo(WATERFALL_LIP.surfaceY, 2);
+    expect(upPts[upPts.length - 1].halfWidth).toBeLessThan(upPts[0].halfWidth * 0.6);
+    expect(upPts[upPts.length - 1].flowSpeed).toBeGreaterThan(upPts[0].flowSpeed * 2.5);
+    for (let i = 1; i < upPts.length; i++) {
+      expect(upPts[i].surfaceY).toBeLessThanOrEqual(upPts[i - 1].surfaceY + 1e-6);
+    }
+    const midUp = upPts[Math.floor(upPts.length * 0.5)];
+    const dryUpWater = terrain.sampleWaterState(midUp.x, midUp.z);
+    expect(dryUpWater.depth).toBeGreaterThan(0.5);
+    terrain.setWeatherState(1, 1);
+    const rainUpWater = terrain.sampleWaterState(midUp.x, midUp.z);
+    expect(rainUpWater.flowSpeed).toBeGreaterThan(dryUpWater.flowSpeed);
   });
 
   it('prevents digging the riverbed or waterfall rock cliff, and recovers submerged units to dry bank', () => {

@@ -208,6 +208,7 @@ export class ProceduralAudio {
   private riverGain: GainNode | null = null;
   private waterfallPanner: PannerNode | null = null;
   private waterfallGain: GainNode | null = null;
+  private readonly waterfallPos = { x: -860, y: 16.5, z: -880 };
   private birdTimer = 2.4;
 
   // One-shot cooldowns
@@ -528,6 +529,9 @@ export class ProceduralAudio {
   }
 
   setWaterfallPosition(x: number, y: number, z: number): void {
+    this.waterfallPos.x = x;
+    this.waterfallPos.y = y;
+    this.waterfallPos.z = z;
     if (!this.ctx || !this.waterfallPanner) return;
     const t = this.ctx.currentTime;
     this.waterfallPanner.positionX.setValueAtTime(x, t);
@@ -745,6 +749,19 @@ export class ProceduralAudio {
         const rainVol = clamp(rainIntensity, 0, 1) * (insideShelter ? 0.24 : 0.42);
         this.rainGain.gain.setTargetAtTime(rainVol, t, 0.25);
         this.rainFilter.frequency.setTargetAtTime(insideShelter ? 440 : 1800 + rainIntensity * 2400, t, 0.2);
+      }
+      if (this.waterfallGain) {
+        const wfDist = Math.hypot(
+          tele.vehiclePos.x - this.waterfallPos.x,
+          tele.vehiclePos.z - this.waterfallPos.z,
+        );
+        const proximity = Math.pow(clamp(1 - wfDist / 420, 0, 1), 1.45);
+        const rainFlowGain = 1 + clamp(rainIntensity, 0, 1) * 0.45;
+        this.waterfallGain.gain.setTargetAtTime((0.12 + proximity * 0.92) * rainFlowGain, t, 0.25);
+      }
+      if (this.riverGain) {
+        const rainRiverBoost = 1 + clamp(rainIntensity, 0, 1) * 0.38;
+        this.riverGain.gain.setTargetAtTime(0.42 * rainRiverBoost, t, 0.25);
       }
       if (rainIntensity > 0.45) {
         this.thunderTimer -= dt;
