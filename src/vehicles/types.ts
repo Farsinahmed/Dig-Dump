@@ -2,6 +2,7 @@ import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { GroundContactDebugPoint } from './groundSuspension';
+import type { VehicleLightingState } from './vehicleLighting';
 
 export type VehicleId = 'excavator' | 'haulTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
 
@@ -47,6 +48,8 @@ export interface ControlInput {
   parkingBrakeJustPressed: boolean;
   /** Edge-triggered H / Vehicle air horn press. */
   hornJustPressed?: boolean;
+  /** Edge-triggered L / Toggle vehicle headlights. */
+  headlightsJustPressed?: boolean;
   /** Held bucket/arm lift control [-1..1] (+1 PageUp/ArmUp, -1 PageDown/ArmDown). */
   bucketLiftHeld: number;
   /** Accumulated mouse-wheel bucket lift impulse (+ up, - down) when Shift+wheel is used. */
@@ -148,6 +151,9 @@ export interface IVehicle {
   toggleParkingBrake?(): boolean;
   /** World-space wheel / track contact points for debug visualization & ground tests. */
   getGroundContacts?(): readonly GroundContactDebugPoint[];
+  /** World-space forward headlight beam origin, direction, and brake state. */
+  getHeadlightPose?(): VehicleLightingState;
+  updateLights?(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void;
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };
   getCameraConfig(): CameraTargetConfig;

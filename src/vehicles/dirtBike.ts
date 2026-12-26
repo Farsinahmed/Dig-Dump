@@ -1,4 +1,5 @@
 import {
+  BoxGeometry,
   CylinderGeometry,
   Entity,
   GraphicsDevice,
@@ -39,6 +40,13 @@ import type {
   VehicleHudState,
   VehicleSaveData,
 } from './types';
+import {
+  VehicleLampRig,
+  computeAimedHeadlightPose,
+  computeVehicleForwardAndUp,
+  localOffsetToWorld,
+  type VehicleLightingState,
+} from './vehicleLighting';
 
 const WHEEL_RADIUS = 0.42;
 const WHEEL_WIDTH = 0.24;
@@ -114,7 +122,10 @@ export class DirtBike implements IVehicle {
   private waterDepth = 0;
   private stalledInWater = false;
   private parkingBrake = false;
+  private isBraking = false;
+  private lightsOn = false;
   private nearStand = false;
+  private readonly lampRig: VehicleLampRig;
 
   private readonly standPos: Vec3;
   private readonly camTarget = new Vec3();
@@ -258,30 +269,25 @@ export class DirtBike implements IVehicle {
     }
     this.bikePivot.addChild(trimEntity);
 
-    // Glowing front headlight lens
-    const lampEntity = new Entity('DirtBikeLamp');
-    if (device && materials) {
-      lampEntity.addComponent('render', {
-        meshInstances: [
-          new MeshInstance(
-            mergeGeometries(
-              device,
-              [
-                {
-                  geometry: new CylinderGeometry({ radius: 0.1, height: 0.06, capSegments: 10 }),
-                  transform: trsMatrix(0, 1.12, 0.68, 90, 0, 0),
-                },
-              ],
-              false,
-            ),
-            materials.getGlowingLightMaterial('#FFF4BA', 1.4),
-          ),
-        ],
-        castShadows: false,
-        receiveShadows: false,
-      });
-    }
-    this.bikePivot.addChild(lampEntity);
+    // Glowing front headlight lens + red rear tail/brake light
+    this.lampRig = new VehicleLampRig(device ?? undefined, this.bikePivot, 'DirtBike', {
+      headlightParts: [
+        {
+          geometry: new CylinderGeometry({ radius: 0.1, height: 0.06, capSegments: 10 }),
+          transform: trsMatrix(0, 1.12, 0.68, 90, 0, 0),
+        },
+      ],
+      tailBrakeParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.08, 0.045, 0.03) }),
+          transform: trsMatrix(0, 0.94, -0.78, -12, 0, 0),
+        },
+      ],
+      cheapBeamStartZ: 0.72,
+      cheapBeamReach: 11.5,
+      cheapBeamStartHalfW: 0.45,
+      cheapBeamEndHalfW: 2.2,
+    });
 
     this.wheelSlots = this.wheelBatcher
       ? [
@@ -301,6 +307,35 @@ export class DirtBike implements IVehicle {
 
   getGroundContacts(): readonly GroundContactDebugPoint[] {
     return this.suspState.wheelContacts;
+  }
+
+  getHeadlightPose(): VehicleLightingState {
+    const { forward, up } = computeVehicleForwardAndUp(
+      this.yawDeg,
+      this.pitchDeg,
+      this.leanDeg + this.crashRollDeg,
+    );
+    const origin = localOffsetToWorld(
+      this.pos,
+      this.yawDeg,
+      this.pitchDeg,
+      this.leanDeg + this.crashRollDeg,
+      0,
+      1.15,
+      0.7,
+    );
+    const aimed = computeAimedHeadlightPose(origin, forward, up, 8.5);
+    return {
+      origin: aimed.origin,
+      forward: aimed.beamDir,
+      braking: this.isBraking,
+      lightsOn: this.lightsOn,
+    };
+  }
+
+  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightsOn = lightsOn;
+    this.lampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getVariantId(): BikeVariantId {
@@ -551,6 +586,10 @@ export class DirtBike implements IVehicle {
     otherVehicles: readonly DynamicVehicleCollider[],
     passive: boolean,
   ): void {
+    this.isBraking =
+      this.parkingBrake ||
+      (!passive &&
+        ((throttle < -0.15 && this.speed > 0.35) || (throttle > 0.15 && this.speed < -0.35)));
     this.nearStand =
       Math.hypot(this.pos.x - this.standPos.x, this.pos.z - this.standPos.z) <= 8.5;
 

@@ -33,6 +33,13 @@ import type {
   VehicleHudState,
   VehicleSaveData,
 } from './types';
+import {
+  VehicleLampRig,
+  computeAimedHeadlightPose,
+  computeVehicleForwardAndUp,
+  localOffsetToWorld,
+  type VehicleLightingState,
+} from './vehicleLighting';
 
 export const HAUL_TRUCK_CAPACITY_M3 = 40;
 const WHEEL_RADIUS = 1.02;
@@ -123,8 +130,11 @@ export class MiningHaulTruck implements IVehicle {
   private bedTiltDeg = 0;
   private isDumping = false;
   private activeDumping = false;
+  private isBraking = false;
+  private lightsOn = false;
   private dumpParticleTimer = 0;
   private dustTimer = 0;
+  private readonly lampRig: VehicleLampRig | null = null;
 
   private readonly camTarget = new Vec3();
   private readonly scratchWheelPos = new Vec3();
@@ -232,17 +242,6 @@ export class MiningHaulTruck implements IVehicle {
         colorHex: HAUL_STEEL,
         atlasTile: [0, 1, 2, 2],
       },
-      // Front bumper work lights + amber fog lamps
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.28, 0.14, 0.08) }),
-        transform: trsMatrix(-1.58, 1.24, 3.74),
-        colorHex: '#FFF6CA',
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.28, 0.14, 0.08) }),
-        transform: trsMatrix(1.58, 1.24, 3.74),
-        colorHex: '#FFF6CA',
-      },
       // High-visibility safety stripe trim along radiator side flanks
       {
         geometry: new BoxGeometry({ halfExtents: new Vec3(0.05, 0.22, 0.92) }),
@@ -326,17 +325,6 @@ export class MiningHaulTruck implements IVehicle {
         transform: trsMatrix(1.58, 1.98, 3.55, 0, 0, 28),
         colorHex: HAUL_DARK,
       },
-      // Tail/reverse lamp bar below pivot
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.24, 0.14, 0.06) }),
-        transform: trsMatrix(-1.12, 1.48, -3.4),
-        colorHex: PALETTE.truckRed,
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.24, 0.14, 0.06) }),
-        transform: trsMatrix(1.12, 1.48, -3.4),
-        colorHex: PALETTE.truckRed,
-      },
     ];
 
     // Add grille horizontal slats & ladder rungs & handrail vertical stanchions
@@ -410,6 +398,55 @@ export class MiningHaulTruck implements IVehicle {
         chassisMeshEntity.render.meshInstances[1].castShadow = false;
       }
       this.chassisPivot.addChild(chassisMeshEntity);
+
+      // Bumper headlights + upper deck/cab work lights + rear tail/brake lamps
+      this.lampRig = new VehicleLampRig(device, this.chassisPivot, 'HaulTruck', {
+        headlightParts: [
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.28, 0.14, 0.08) }),
+            transform: trsMatrix(-1.58, 1.24, 3.75),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.28, 0.14, 0.08) }),
+            transform: trsMatrix(1.58, 1.24, 3.75),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.22, 0.11, 0.07) }),
+            transform: trsMatrix(-0.74, 1.24, 3.75),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.22, 0.11, 0.07) }),
+            transform: trsMatrix(0.74, 1.24, 3.75),
+          },
+          // Cab roof & upper catwalk work lights
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, 0.07) }),
+            transform: trsMatrix(-1.46, 4.38, 2.48),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, 0.07) }),
+            transform: trsMatrix(-0.66, 4.38, 2.48),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, 0.07) }),
+            transform: trsMatrix(1.12, 3.04, 3.5),
+          },
+        ],
+        tailBrakeParts: [
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.26, 0.15, 0.06) }),
+            transform: trsMatrix(-1.12, 1.48, -3.42),
+          },
+          {
+            geometry: new BoxGeometry({ halfExtents: new Vec3(0.26, 0.15, 0.06) }),
+            transform: trsMatrix(1.12, 1.48, -3.42),
+          },
+        ],
+        cheapBeamStartZ: 3.8,
+        cheapBeamReach: 17.5,
+        cheapBeamStartHalfW: 1.5,
+        cheapBeamEndHalfW: 4.5,
+      });
 
       const pistonMesh = mergeGeometries(
         device,
@@ -802,6 +839,12 @@ export class MiningHaulTruck implements IVehicle {
 
     this.lastThrottle = throttle;
     this.lastSteer = steerInput;
+    this.isBraking =
+      this.parkingBrake ||
+      (!passive &&
+        (footBrake ||
+          (throttle < -0.15 && this.speed > 0.35) ||
+          (throttle > 0.15 && this.speed < -0.35)));
     if (!passive) {
       this.steerAngleDeg += (-steerInput * 24 - this.steerAngleDeg) * (1 - Math.exp(-8 * dt));
     }
@@ -1053,6 +1096,7 @@ export class MiningHaulTruck implements IVehicle {
       this.bedDirtEntity.setLocalScale(0.92 + fill * 0.14, sy, 0.85 + fill * 0.22);
       this.bedDirtEntity.setLocalPosition(0, 0.35 + sy * 0.46, 2.45);
     }
+    this.pistonPivot.enabled = Math.abs(this.bedTiltDeg) > 0.5;
 
     const chassisRot = this.chassisPivot.getRotation();
     const localOff = new Vec3();
@@ -1081,6 +1125,23 @@ export class MiningHaulTruck implements IVehicle {
         this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
       }
     }
+  }
+
+  getHeadlightPose(): VehicleLightingState {
+    const { forward, up } = computeVehicleForwardAndUp(this.yawDeg, this.pitchDeg, this.rollDeg);
+    const origin = localOffsetToWorld(this.pos, this.yawDeg, this.pitchDeg, this.rollDeg, 0, 2.25, 3.65);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    return {
+      origin: aimed.origin,
+      forward: aimed.beamDir,
+      braking: this.isBraking,
+      lightsOn: this.lightsOn,
+    };
+  }
+
+  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightsOn = lightsOn;
+    this.lampRig?.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {

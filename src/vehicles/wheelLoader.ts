@@ -33,6 +33,13 @@ import type {
   VehicleHudState,
   VehicleSaveData,
 } from './types';
+import {
+  VehicleLampRig,
+  computeAimedHeadlightPose,
+  computeVehicleForwardAndUp,
+  localOffsetToWorld,
+  type VehicleLightingState,
+} from './vehicleLighting';
 
 export const LOADER_CAPACITY_M3 = 3.2;
 const WHEEL_RADIUS = 0.78;
@@ -97,7 +104,11 @@ export class WheelLoader implements IVehicle {
   private verticalVel = 0;
 
   private parkingBrake = false;
+  private isBraking = false;
+  private lightsOn = false;
   private waterDepth = 0;
+  private readonly frontLampRig: VehicleLampRig;
+  private readonly rearLampRig: VehicleLampRig;
 
   /** 0 = ground level push/scoop, 1 = raised high above truck bed. */
   private armHeightNorm = 0.08;
@@ -290,17 +301,6 @@ export class WheelLoader implements IVehicle {
         transform: trsMatrix(0, 1.85, 0.18, -22, 0, 0),
         colorHex: LOADER_DARK,
       },
-      // Rear tail lights
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
-        transform: trsMatrix(-0.88, 1.24, -2.35),
-        colorHex: PALETTE.truckRed,
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
-        transform: trsMatrix(0.88, 1.24, -2.35),
-        colorHex: PALETTE.truckRed,
-      },
     ];
     if (device && materials) {
       const metalMat = materials.getToonMaterial({
@@ -368,17 +368,6 @@ export class WheelLoader implements IVehicle {
         colorHex: LOADER_DARK,
         atlasTile: [1, 0, 2, 2],
       },
-      // Front LED headlights
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
-        transform: trsMatrix(-0.88, 1.54, 1.88),
-        colorHex: '#FFF5CC',
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
-        transform: trsMatrix(0.88, 1.54, 1.88),
-        colorHex: '#FFF5CC',
-      },
     ];
     if (device && materials) {
       const metalMat = materials.getToonMaterial({
@@ -394,6 +383,49 @@ export class WheelLoader implements IVehicle {
         receiveShadows: true,
       });
     }
+
+    // Front fender LEDs on articulating frame + cab roof work lights + red rear tail/brake lamps
+    this.frontLampRig = new VehicleLampRig(device ?? undefined, this.frontFramePivot, 'WheelLoaderFront', {
+      headlightParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
+          transform: trsMatrix(-0.88, 1.54, 1.89),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.05) }),
+          transform: trsMatrix(0.88, 1.54, 1.89),
+        },
+      ],
+      tailBrakeParts: [],
+      cheapBeamStartZ: 1.94,
+      cheapBeamReach: 14.5,
+      cheapBeamStartHalfW: 0.9,
+      cheapBeamEndHalfW: 3.6,
+    });
+    this.rearLampRig = new VehicleLampRig(device ?? undefined, this.rearPivot, 'WheelLoaderCab', {
+      headlightParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.13, 0.07, 0.05) }),
+          transform: trsMatrix(-0.66, 3.01, 0.68),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.13, 0.07, 0.05) }),
+          transform: trsMatrix(0.66, 3.01, 0.68),
+        },
+      ],
+      tailBrakeParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
+          transform: trsMatrix(-0.88, 1.24, -2.36),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.16, 0.08, 0.04) }),
+          transform: trsMatrix(0.88, 1.24, -2.36),
+        },
+      ],
+      cheapBeamStartZ: 0.72,
+      cheapBeamReach: 0.5,
+    });
 
     // Twin Lift Arms + hydraulic cylinder + cross brace
     const liftParts: GeometryPart[] = [
@@ -436,23 +468,13 @@ export class WheelLoader implements IVehicle {
         gloss: 0.3,
         keyTag: textures ? 'veh-atlas-metal' : 'notex',
       });
-      const chromeMat = materials.getToonMaterial({
-        color: '#FFFFFF',
-        vertexColors: true,
-        gloss: 0.72,
-        keyTag: 'loader-chrome',
-      });
       this.liftArmPivot.addComponent('render', {
         meshInstances: [
-          new MeshInstance(mergeGeometries(device, liftParts, true), metalMat),
-          new MeshInstance(mergeGeometries(device, pistonParts, true), chromeMat),
+          new MeshInstance(mergeGeometries(device, [...liftParts, ...pistonParts], true), metalMat),
         ],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
-      if (this.liftArmPivot.render) {
-        this.liftArmPivot.render.meshInstances[1].castShadow = false;
-      }
     }
 
     // Wide serrated front scoop bucket (2.6 m wide)
@@ -515,7 +537,7 @@ export class WheelLoader implements IVehicle {
       });
       this.bucketPivot.addComponent('render', {
         meshInstances: [new MeshInstance(mergeGeometries(device, bucketParts, true), metalMat)],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
 
@@ -781,6 +803,12 @@ export class WheelLoader implements IVehicle {
     otherVehicles: readonly DynamicVehicleCollider[],
     passive: boolean,
   ): void {
+    this.isBraking =
+      this.parkingBrake ||
+      (!passive &&
+        (footBrake ||
+          (throttle < -0.15 && this.speed > 0.35) ||
+          (throttle > 0.15 && this.speed < -0.35)));
     this.pushActive = false;
     this.scoopActive = false;
     this.pourActive = false;
@@ -1159,6 +1187,25 @@ export class WheelLoader implements IVehicle {
         this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
       }
     }
+  }
+
+  getHeadlightPose(): VehicleLightingState {
+    const aimYaw = this.yawDeg + this.articulationDeg * 0.55;
+    const { forward, up } = computeVehicleForwardAndUp(aimYaw, this.pitchDeg, this.rollDeg);
+    const origin = localOffsetToWorld(this.pos, aimYaw, this.pitchDeg, this.rollDeg, 0, 2.35, 1.55);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    return {
+      origin: aimed.origin,
+      forward: aimed.beamDir,
+      braking: this.isBraking,
+      lightsOn: this.lightsOn,
+    };
+  }
+
+  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightsOn = lightsOn;
+    this.frontLampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
+    this.rearLampRig.update(lightsOn, this.isBraking, true, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {

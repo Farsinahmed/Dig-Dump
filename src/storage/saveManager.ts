@@ -29,6 +29,7 @@ export interface SaveStateV1 {
     muted: boolean;
     volumes?: AudioVolumeSettings;
     bloodEffects?: boolean;
+    autoNightLights?: boolean;
   };
 }
 

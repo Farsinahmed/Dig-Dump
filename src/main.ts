@@ -51,6 +51,7 @@ import { WheelLoader } from './vehicles/wheelLoader';
 import { OffRoadJeep } from './vehicles/offRoadJeep';
 import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
+import { CheapBeamBatcher } from './vehicles/vehicleLighting';
 import { HudController, type QualityPreset } from './ui/hud';
 import { SaveManager, type SaveStateV1 } from './storage/saveManager';
 import type { VehicleId, VehicleSaveData } from './vehicles/types';
@@ -181,6 +182,8 @@ async function bootstrap(): Promise<void> {
 
   const wheelBatcher = new WheelBatcher(device, materials, textures);
   app.root.addChild(wheelBatcher.entity);
+  const cheapBeamBatcher = new CheapBeamBatcher(device, 8);
+  app.root.addChild(cheapBeamBatcher.entity);
 
   const cursorRing = new CursorRing(device);
   app.root.addChild(cursorRing.root);
@@ -217,6 +220,9 @@ async function bootstrap(): Promise<void> {
   let timeOfDay = DEFAULT_TIME_OF_DAY;
   let muted = false;
   let bloodEffects = true;
+  let autoNightLights = true;
+  let manualLightsOverride: boolean | null = null;
+  let latestNightBeamStrength = 0;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
 
@@ -329,11 +335,13 @@ async function bootstrap(): Promise<void> {
       dirtMovedM3 = saved.dirtMovedM3;
       if (typeof saved.timeOfDay === 'number') {
         timeOfDay = saved.timeOfDay;
+        latestNightBeamStrength = Math.abs(timeOfDay - 0.5) > 0.24 ? 0.9 : 0;
       }
       Object.assign(inventory, saved.inventory);
       quality = saved.settings.quality;
       muted = saved.settings.muted;
       bloodEffects = saved.settings.bloodEffects ?? true;
+      autoNightLights = saved.settings.autoNightLights ?? true;
       animals.setBloodEffects(bloodEffects);
       if (saved.settings.volumes) {
         audio.setVolumes(saved.settings.volumes);
@@ -427,9 +435,21 @@ async function bootstrap(): Promise<void> {
         quality,
         muted,
         bloodEffects,
+        autoNightLights,
         volumes: audio.getVolumes(),
       },
     };
+  };
+
+  const computeEffectiveLightsOn = (beamStrength: number): boolean => {
+    if (manualLightsOverride !== null) return manualLightsOverride;
+    return autoNightLights && beamStrength > 0.22;
+  };
+
+  const toggleActiveHeadlights = () => {
+    const next = !computeEffectiveLightsOn(latestNightBeamStrength);
+    manualLightsOverride = next;
+    hud.showToast(`Headlights (L): ${next ? 'ON' : 'OFF'}`);
   };
 
   const hud = new HudController(hudRoot, input.isTouchCapable, {
@@ -450,6 +470,13 @@ async function bootstrap(): Promise<void> {
         saveManager.markDirty();
         hud.showToast(`Parking Brake: ${engaged ? 'ON' : 'OFF'}`);
       }
+    },
+    onToggleLights: toggleActiveHeadlights,
+    onToggleAutoNightLights: () => {
+      autoNightLights = !autoNightLights;
+      if (autoNightLights) manualLightsOverride = null;
+      saveManager.markDirty();
+      hud.showToast(`Auto Night Lights: ${autoNightLights ? 'ON' : 'OFF'}`);
     },
     onReturnToBase: () => {
       const a = vehicleManager.getActive();
@@ -697,6 +724,9 @@ async function bootstrap(): Promise<void> {
         if (act.isParkingBrakeOn) {
           hud.showToast(`Parking Brake (B): ${act.isParkingBrakeOn() ? 'OFF' : 'ON'}`);
         }
+      }
+      if (stepInput.headlightsJustPressed && vehicleManager.isVehicleSeated()) {
+        toggleActiveHeadlights();
       }
 
       const prevVariant = dirtBike.getVariantId();
@@ -1006,6 +1036,8 @@ async function bootstrap(): Promise<void> {
     const insideWorkstation = isInsideWorkstationRoof(activeTf.position.x, activeTf.position.z);
 
     const activeWater = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
+    const activeSeated = vehicleManager.isVehicleSeated();
+    const activeLightPose = activeSeated ? (active.getHeadlightPose?.() ?? null) : null;
     const atmoSample = atmosphere.update(
       timeOfDay,
       weatherNow.intensity,
@@ -1014,13 +1046,39 @@ async function bootstrap(): Promise<void> {
       activeTf.position.y,
       activeTf.position.z,
       activeTf.yaw,
-      vehicleManager.isVehicleSeated(),
+      activeSeated,
       activeWater.distToRiver,
       Math.max(8, 12),
       camPosNow.x,
       camPosNow.y,
       camPosNow.z,
+      activeLightPose,
+      computeEffectiveLightsOn(latestNightBeamStrength),
     );
+    latestNightBeamStrength = Math.max(atmoSample.nightFactor, atmoSample.morningFogFactor * 0.85);
+    const activeLightsOn = computeEffectiveLightsOn(latestNightBeamStrength);
+    const parkedAutoOn = autoNightLights && latestNightBeamStrength > 0.22;
+    cheapBeamBatcher.beginFrame(latestNightBeamStrength);
+
+    for (const v of vehicleManager.getAll()) {
+      const isAct = v.id === active.id;
+      const vt = v.getTransform();
+      const dist = Math.hypot(vt.position.x - camPosNow.x, vt.position.z - camPosNow.z);
+      if ('entity' in v && v.entity instanceof Entity) {
+        v.entity.enabled = isAct || dist < 265;
+      }
+      if (v.updateLights) {
+        const vLightsOn = isAct ? activeSeated && activeLightsOn : parkedAutoOn;
+        v.updateLights(vLightsOn, isAct && activeSeated && activeLightsOn, latestNightBeamStrength);
+        if (vLightsOn && !(isAct && activeSeated) && dist < 120 && v.getHeadlightPose) {
+          const pose = v.getHeadlightPose();
+          const reach = v.id === 'haulTruck' ? 16 : v.id === 'dirtBike' ? 10 : 13;
+          const width = v.id === 'haulTruck' ? 4.4 : v.id === 'dirtBike' ? 2.1 : 3.2;
+          cheapBeamBatcher.pushBeam(pose.origin, pose.forward, reach, width);
+        }
+      }
+    }
+    cheapBeamBatcher.flush();
     cameraComp.clearColor = atmoSample.skyHorizon;
     audio.setRiverPosition(riverNear.x, riverNear.y, riverNear.z);
     audio.setWaterfallPosition(env.waterfallPos.x, env.waterfallPos.y, env.waterfallPos.z);
@@ -1190,6 +1248,9 @@ async function bootstrap(): Promise<void> {
             : 'Dig / Load (E)',
         showBrakeBtn: brakeSupported,
         showHornBtn,
+        showLightsBtn: vehicleManager.isVehicleSeated() && active.getHeadlightPose !== undefined,
+        lightsOn: computeEffectiveLightsOn(latestNightBeamStrength),
+        autoNightLights,
         parkingBrakeOn: active.isParkingBrakeOn?.() ?? false,
         showLoaderArmBtns: seatedLoader || seatedExcavator,
         showBikeTypeBtn: showBikeBtn,

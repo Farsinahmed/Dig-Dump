@@ -32,6 +32,13 @@ import type {
   VehicleHudState,
   VehicleSaveData,
 } from './types';
+import {
+  VehicleLampRig,
+  computeAimedHeadlightPose,
+  computeVehicleForwardAndUp,
+  localOffsetToWorld,
+  type VehicleLightingState,
+} from './vehicleLighting';
 
 export const JEEP_CLIMB_CONFIG = {
   smallBumpStepM: 0.56,
@@ -104,8 +111,11 @@ export class OffRoadJeep implements IVehicle {
   private rollVel = 0;
 
   private parkingBrake = false;
+  private isBraking = false;
+  private lightsOn = false;
   private waterDepth = 0;
   private dustTimer = 0;
+  private readonly lampRig: VehicleLampRig;
 
   private readonly camTarget = new Vec3();
   private readonly scratchWheelPos = new Vec3();
@@ -222,28 +232,6 @@ export class OffRoadJeep implements IVehicle {
         transform: trsMatrix(1.05, 1.15, -1.32),
         colorHex: JEEP_DARK,
       },
-      // Headlights & amber trail markers
-      {
-        geometry: new CylinderGeometry({ radius: 0.11, height: 0.06, capSegments: 10 }),
-        transform: trsMatrix(-0.62, 1.18, 1.91, 90, 0, 0),
-        colorHex: '#FFF6CA',
-      },
-      {
-        geometry: new CylinderGeometry({ radius: 0.11, height: 0.06, capSegments: 10 }),
-        transform: trsMatrix(0.62, 1.18, 1.91, 90, 0, 0),
-        colorHex: '#FFF6CA',
-      },
-      // Tail lights
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.04) }),
-        transform: trsMatrix(-0.76, 1.14, -1.89),
-        colorHex: PALETTE.truckRed,
-      },
-      {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.14, 0.09, 0.04) }),
-        transform: trsMatrix(0.76, 1.14, -1.89),
-        colorHex: PALETTE.truckRed,
-      },
       // Air snorkel along right A-pillar (allows deep river crossings)
       {
         geometry: new CylinderGeometry({ radius: 0.065, height: 1.05, capSegments: 8 }),
@@ -303,11 +291,11 @@ export class OffRoadJeep implements IVehicle {
         colorHex: PALETTE.creamWhite,
         atlasTile: [0, 0, 2, 2],
       },
-      // Roof trail lightbar
+      // Roof lightbar dark housing bar
       {
-        geometry: new BoxGeometry({ halfExtents: new Vec3(0.68, 0.08, 0.08) }),
-        transform: trsMatrix(0, 2.1, 0.44),
-        colorHex: '#FFF6C8',
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.68, 0.07, 0.06) }),
+        transform: trsMatrix(0, 2.1, 0.42),
+        colorHex: JEEP_DARK,
       },
       // Bucket seats + dashboard steering wheel
       {
@@ -386,6 +374,39 @@ export class OffRoadJeep implements IVehicle {
         this.chassisPivot.render.meshInstances[1].castShadow = false;
       }
     }
+
+    // Two grille headlights + 4-pod roof light bar + rear red tail/brake lights
+    const roofPodXs = [-0.46, -0.16, 0.16, 0.46];
+    this.lampRig = new VehicleLampRig(device ?? undefined, this.chassisPivot, 'Jeep', {
+      headlightParts: [
+        {
+          geometry: new CylinderGeometry({ radius: 0.11, height: 0.06, capSegments: 10 }),
+          transform: trsMatrix(-0.62, 1.18, 1.92, 90, 0, 0),
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.11, height: 0.06, capSegments: 10 }),
+          transform: trsMatrix(0.62, 1.18, 1.92, 90, 0, 0),
+        },
+        ...roofPodXs.map((px) => ({
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.11, 0.06, 0.05) }),
+          transform: trsMatrix(px, 2.11, 0.46),
+        })),
+      ],
+      tailBrakeParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.15, 0.09, 0.04) }),
+          transform: trsMatrix(-0.76, 1.14, -1.9),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.15, 0.09, 0.04) }),
+          transform: trsMatrix(0.76, 1.14, -1.9),
+        },
+      ],
+      cheapBeamStartZ: 1.95,
+      cheapBeamReach: 14,
+      cheapBeamStartHalfW: 0.85,
+      cheapBeamEndHalfW: 3.4,
+    });
 
     // Allocate 4 off-road wheels in shared WheelBatcher (0 extra draw calls)
     if (this.wheelBatcher) {
@@ -557,6 +578,12 @@ export class OffRoadJeep implements IVehicle {
     otherVehicles: readonly DynamicVehicleCollider[],
     passive: boolean,
   ): void {
+    this.isBraking =
+      this.parkingBrake ||
+      (!passive &&
+        (footBrake ||
+          (throttle < -0.15 && this.speed > 0.35) ||
+          (throttle > 0.15 && this.speed < -0.35)));
     const looseDepth = terrain.sampleLooseDepth(this.pos.x, this.pos.z);
     const water = terrain.sampleWaterState?.(this.pos.x, this.pos.z);
     if (water) {
@@ -774,6 +801,23 @@ export class OffRoadJeep implements IVehicle {
         this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
       }
     }
+  }
+
+  getHeadlightPose(): VehicleLightingState {
+    const { forward, up } = computeVehicleForwardAndUp(this.yawDeg, this.pitchDeg, this.rollDeg);
+    const origin = localOffsetToWorld(this.pos, this.yawDeg, this.pitchDeg, this.rollDeg, 0, 1.38, 1.94);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, 9.5);
+    return {
+      origin: aimed.origin,
+      forward: aimed.beamDir,
+      braking: this.isBraking,
+      lightsOn: this.lightsOn,
+    };
+  }
+
+  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightsOn = lightsOn;
+    this.lampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {

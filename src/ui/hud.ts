@@ -12,6 +12,8 @@ export interface HudCallbacks {
   onSelectVehicle: (id: VehicleId) => void;
   onCycleBike: () => void;
   onToggleParkingBrake: () => void;
+  onToggleLights: () => void;
+  onToggleAutoNightLights: () => void;
   onReturnToBase: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
@@ -41,6 +43,9 @@ export interface HudViewState {
   actionBtnLabel: string;
   showBrakeBtn: boolean;
   showHornBtn?: boolean;
+  showLightsBtn?: boolean;
+  lightsOn?: boolean;
+  autoNightLights?: boolean;
   parkingBrakeOn: boolean;
   showLoaderArmBtns: boolean;
   showBikeTypeBtn: boolean;
@@ -68,9 +73,12 @@ export class HudController {
   private readonly vehButtons: HTMLButtonElement[];
   private readonly btnBike: HTMLButtonElement;
   private readonly btnBrake: HTMLButtonElement;
+  private readonly btnLights: HTMLButtonElement;
+  private readonly btnAutoLights: HTMLButtonElement;
   private readonly tbtnBike: HTMLButtonElement;
   private readonly tbtnBrake: HTMLButtonElement;
   private readonly tbtnHorn: HTMLButtonElement;
+  private readonly tbtnLights: HTMLButtonElement;
   private readonly tbtnArmUp: HTMLButtonElement;
   private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
@@ -144,6 +152,7 @@ export class HudController {
             <button type="button" class="hud-btn" data-veh="jeep">6 Jeep</button>
           </div>
           <button type="button" class="hud-btn" id="btn-brake" style="display:none">Brake (B)</button>
+          <button type="button" class="hud-btn" id="btn-lights" style="display:none">Lights (L)</button>
           <button type="button" class="hud-btn" id="btn-bike-type" style="display:none">Q: Scrambler</button>
           <div class="hud-badge hud-meter" id="hud-load-wrap" style="display:none">
             <span id="hud-load-label">Load 0%</span>
@@ -165,6 +174,7 @@ export class HudController {
               <span id="hud-dc-breakdown">(M:0+S:0/80)</span>
             </div>
             <button type="button" class="hud-btn" id="btn-quality">High</button>
+            <button type="button" class="hud-btn active" id="btn-auto-lights" title="Auto headlights at night">Auto Lights</button>
             <button type="button" class="hud-btn" id="btn-mute">Sound</button>
             <button type="button" class="hud-btn" id="btn-mixer" title="Volume sliders">Mix</button>
             <button type="button" class="hud-btn" id="btn-photo" title="Photo Mode (P)">Photo (P)</button>
@@ -206,6 +216,7 @@ export class HudController {
             <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
             <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
             <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
+            <button type="button" class="touch-btn" id="tbtn-lights" style="display:none">Lights (L)</button>
             <button type="button" class="touch-btn" id="tbtn-horn" style="display:none">Horn (H)</button>
             <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
             <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
@@ -308,8 +319,11 @@ export class HudController {
 
     this.btnBike = document.getElementById('btn-bike-type') as HTMLButtonElement;
     this.btnBrake = document.getElementById('btn-brake') as HTMLButtonElement;
+    this.btnLights = document.getElementById('btn-lights') as HTMLButtonElement;
+    this.btnAutoLights = document.getElementById('btn-auto-lights') as HTMLButtonElement;
     this.tbtnBike = document.getElementById('tbtn-bike') as HTMLButtonElement;
     this.tbtnBrake = document.getElementById('tbtn-brake') as HTMLButtonElement;
+    this.tbtnLights = document.getElementById('tbtn-lights') as HTMLButtonElement;
     this.tbtnHorn = document.getElementById('tbtn-horn') as HTMLButtonElement;
     this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
     this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
@@ -327,6 +341,8 @@ export class HudController {
 
     this.btnBike.addEventListener('click', callbacks.onCycleBike);
     this.btnBrake.addEventListener('click', callbacks.onToggleParkingBrake);
+    this.btnLights.addEventListener('click', callbacks.onToggleLights);
+    this.btnAutoLights.addEventListener('click', callbacks.onToggleAutoNightLights);
     document.getElementById('btn-return-base')!.addEventListener('click', callbacks.onReturnToBase);
     this.btnQuality.addEventListener('click', callbacks.onToggleQuality);
     this.btnMute.addEventListener('click', callbacks.onToggleMute);
@@ -397,6 +413,7 @@ export class HudController {
       btnBikeVariant: this.tbtnBike,
       btnBrake: this.tbtnBrake,
       btnHorn: this.tbtnHorn,
+      btnLights: this.tbtnLights,
       btnArmUp: this.tbtnArmUp,
       btnArmDown: this.tbtnArmDown,
     };
@@ -633,6 +650,17 @@ export class HudController {
     this.tbtnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';
     this.tbtnBrake.classList.toggle('active', state.parkingBrakeOn);
     this.tbtnHorn.style.display = state.showHornBtn ? 'inline-flex' : 'none';
+    const showLights = Boolean(state.showLightsBtn);
+    const lightsOn = Boolean(state.lightsOn);
+    this.btnLights.style.display = showLights ? 'inline-flex' : 'none';
+    this.btnLights.textContent = lightsOn ? 'Lights ON (L)' : 'Lights (L)';
+    this.btnLights.classList.toggle('active', lightsOn);
+    this.tbtnLights.style.display = showLights ? 'inline-flex' : 'none';
+    this.tbtnLights.textContent = lightsOn ? 'Lights ON (L)' : 'Lights (L)';
+    this.tbtnLights.classList.toggle('active', lightsOn);
+    this.btnAutoLights.classList.toggle('active', state.autoNightLights !== false);
+    this.btnAutoLights.textContent =
+      state.autoNightLights !== false ? 'Auto Lights: ON' : 'Auto Lights: OFF';
     this.tbtnArmUp.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnAction.style.display = state.showActionBtn ? 'inline-flex' : 'none';

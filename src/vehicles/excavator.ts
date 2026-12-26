@@ -25,6 +25,13 @@ import type {
   VehicleHudState,
   VehicleSaveData,
 } from './types';
+import {
+  VehicleLampRig,
+  computeAimedHeadlightPose,
+  computeVehicleForwardAndUp,
+  localOffsetToWorld,
+  type VehicleLightingState,
+} from './vehicleLighting';
 
 export const EXCAVATOR_BUCKET_CAPACITY_M3 = 2.5;
 export const EXCAVATOR_MIN_REACH = 2.6;
@@ -301,7 +308,11 @@ export class Excavator implements IVehicle {
   private lastSteer = 0;
   private waterDepth = 0;
   private parkingBrake = false;
+  private isBraking = false;
+  private lightsOn = false;
   private hydAudioRate = 0;
+  private readonly cabLampRig: VehicleLampRig;
+  private readonly boomLampRig: VehicleLampRig;
   private scrapeActive = false;
   private pourActive = false;
   private teethBlockedSolid = false;
@@ -552,40 +563,65 @@ export class Excavator implements IVehicle {
     }
     this.cabPivot.addChild(cabGlassEntity);
 
-    // Glowing work headlights + amber safety beacon
-    const lightParts: GeometryPart[] = [
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
-        transform: trsMatrix(-0.78, 1.78, 0.76),
-      },
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
-        transform: trsMatrix(-0.18, 1.78, 0.76),
-      },
-      {
-        geometry: new CylinderGeometry({ radius: 0.11, height: 0.2, capSegments: 10 }),
-        transform: trsMatrix(-0.48, 1.98, -0.2),
-      },
-    ];
-    const cabLightsEntity = new Entity('ExcavatorLights');
-    if (device && materials) {
-      cabLightsEntity.addComponent('render', {
-        meshInstances: [
-          new MeshInstance(
-            mergeGeometries(device, lightParts, false),
-            materials.getGlowingLightMaterial('#FFD870', 1.4),
-          ),
-        ],
-        castShadows: false,
-        receiveShadows: false,
-      });
-    }
-    this.cabPivot.addChild(cabLightsEntity);
+    // Cab roof beacon + front/roof work lights + counterweight tail/brake lamps (single draw call)
+    this.cabLampRig = new VehicleLampRig(device ?? undefined, this.cabPivot, 'ExcavatorCab', {
+      headlightParts: [
+        // Amber safety beacon on roof
+        {
+          geometry: new CylinderGeometry({ radius: 0.11, height: 0.2, capSegments: 10 }),
+          transform: trsMatrix(-0.48, 1.98, -0.2),
+        },
+        // Cab front lights
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
+          transform: trsMatrix(-0.78, 1.78, 0.76),
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
+          transform: trsMatrix(-0.18, 1.78, 0.76),
+        },
+        // Twin upper cab roof work lights
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.06, 0.06) }),
+          transform: trsMatrix(-0.76, 2.02, 0.68),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.06, 0.06) }),
+          transform: trsMatrix(-0.2, 2.02, 0.68),
+        },
+      ],
+      tailBrakeParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.08, 0.04) }),
+          transform: trsMatrix(-0.68, 1.14, -1.66),
+        },
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.08, 0.04) }),
+          transform: trsMatrix(0.68, 1.14, -1.66),
+        },
+      ],
+      cheapBeamStartZ: 0.85,
+      cheapBeamReach: 15,
+      cheapBeamStartHalfW: 0.9,
+      cheapBeamEndHalfW: 3.6,
+    });
 
-    // 3. Boom Pivot
+    // 3. Boom Pivot + Boom-mounted flood work light
     this.boomPivot = new Entity('ExcavatorBoomPivot');
     this.boomPivot.setLocalPosition(0.45, 0.86, 0.88);
     this.cabPivot.addChild(this.boomPivot);
+
+    this.boomLampRig = new VehicleLampRig(device ?? undefined, this.boomPivot, 'ExcavatorBoom', {
+      headlightParts: [
+        {
+          geometry: new BoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.07) }),
+          transform: trsMatrix(-0.24, 0.24, BOOM_LEN * 0.58),
+        },
+      ],
+      tailBrakeParts: [],
+      cheapBeamStartZ: BOOM_LEN * 0.6,
+      cheapBeamReach: 0.5,
+    });
 
     const boomParts: GeometryPart[] = [
       {
@@ -607,6 +643,12 @@ export class Excavator implements IVehicle {
         colorHex: PALETTE.tyreRubber,
         atlasTile: [0, 1, 2, 2],
       },
+      {
+        geometry: new CylinderGeometry({ radius: 0.048, height: 1.4, capSegments: 8 }),
+        transform: trsMatrix(0, 0.26, BOOM_LEN * 0.72, 90, 0, 0),
+        colorHex: '#DCE3E8',
+        atlasTile: [0, 1, 2, 2],
+      },
     ];
     const boomMeshEntity = new Entity('ExcavatorBoom');
     if (device && vertexMat) {
@@ -617,27 +659,6 @@ export class Excavator implements IVehicle {
       });
     }
     this.boomPivot.addChild(boomMeshEntity);
-
-    // Chrome piston rod highlight on boom
-    const pistonEntity = new Entity('ExcavatorBoomPistonRod');
-    if (device && materials) {
-      const pistonMesh = mergeGeometries(
-        device,
-        [
-          {
-            geometry: new CylinderGeometry({ radius: 0.048, height: 1.4, capSegments: 8 }),
-            transform: trsMatrix(0, 0.26, BOOM_LEN * 0.72, 90, 0, 0),
-          },
-        ],
-        false,
-      );
-      pistonEntity.addComponent('render', {
-        meshInstances: [new MeshInstance(pistonMesh, materials.getChromePistonMaterial())],
-        castShadows: false,
-        receiveShadows: true,
-      });
-    }
-    this.boomPivot.addChild(pistonEntity);
 
     // 4. Stick Pivot at end of Boom
     this.stickPivot = new Entity('ExcavatorStickPivot');
@@ -676,7 +697,7 @@ export class Excavator implements IVehicle {
     if (device && vertexMat) {
       stickMeshEntity.addComponent('render', {
         meshInstances: [new MeshInstance(mergeGeometries(device, stickParts, true), vertexMat)],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
     }
@@ -751,7 +772,7 @@ export class Excavator implements IVehicle {
     if (device && vertexMat) {
       bucketMeshEntity.addComponent('render', {
         meshInstances: [new MeshInstance(mergeGeometries(device, buildRealisticBucketParts(), true), vertexMat)],
-        castShadows: true,
+        castShadows: false,
         receiveShadows: true,
       });
     }
@@ -1064,6 +1085,8 @@ export class Excavator implements IVehicle {
   ): void {
     this.lastThrottle = throttle;
     this.lastSteer = turn;
+    this.isBraking =
+      this.parkingBrake || (!passive && Math.abs(throttle) < 0.05 && Math.abs(this.speed) < 0.15 && Math.abs(turn) < 0.05 ? false : this.parkingBrake || (!passive && ((throttle < -0.15 && this.speed > 0.25) || (throttle > 0.15 && this.speed < -0.25))));
 
     if (!passive && Math.abs(turn) > 0.04) {
       this.yawDeg -= turn * TRACK_TURN_SPEED * dt;
@@ -1773,6 +1796,25 @@ export class Excavator implements IVehicle {
       const s = 0.35 + fill * 0.65;
       this.bucketDirtEntity.setLocalScale(1, s, 1);
     }
+  }
+
+  getHeadlightPose(): VehicleLightingState {
+    const cabWorldYaw = this.yawDeg + this.cabLocalYawDeg;
+    const { forward, up } = computeVehicleForwardAndUp(cabWorldYaw, this.pitchDeg, this.rollDeg);
+    const origin = localOffsetToWorld(this.pos, cabWorldYaw, this.pitchDeg, this.rollDeg, 0, 2.04, 0.82);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    return {
+      origin: aimed.origin,
+      forward: aimed.beamDir,
+      braking: this.isBraking,
+      lightsOn: this.lightsOn,
+    };
+  }
+
+  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightsOn = lightsOn;
+    this.cabLampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
+    this.boomLampRig.update(lightsOn, false, true, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {

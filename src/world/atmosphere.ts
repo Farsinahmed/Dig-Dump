@@ -22,6 +22,7 @@ import {
 } from 'playcanvas';
 import { PALETTE, hexColor } from '../core/palette';
 import type { ToonMaterialFactory } from '../core/toonMaterial';
+import { aimSpotLightEntity, type VehicleLightingState } from '../vehicles/vehicleLighting';
 import { getRiverPathPoints } from './forestTerrain';
 
 /**
@@ -317,14 +318,14 @@ export class AtmosphereController {
     },
     private readonly materials: ToonMaterialFactory,
   ) {
-    // Non-shadow spot beam attached dynamically ahead of active vehicle at night / fog (0 extra shadow passes)
+    // Non-shadow forward-downward spot beam on active vehicle (0 extra shadow passes)
     this.headLightEntity = new Entity('VehicleHeadlightSpot');
     this.headLightEntity.addComponent('light', {
       type: 'spot',
       color: hexColor('#FFF4D2'),
       intensity: 0,
-      range: 48,
-      innerConeAngle: 20,
+      range: 46,
+      innerConeAngle: 22,
       outerConeAngle: 44,
       castShadows: false,
     });
@@ -426,6 +427,8 @@ export class AtmosphereController {
     camX = playerX,
     camY = playerY,
     camZ = playerZ,
+    activeLightPose: VehicleLightingState | null = null,
+    headlightsOn = false,
   ): AtmosphereSample {
     // Thickest morning fog over river & low elevation (y < 3m)
     const nearRiverFactor = 1 - smoothstep(riverHalfW, riverHalfW + 55, riverDist);
@@ -510,13 +513,21 @@ export class AtmosphereController {
       this.wsLampEntity.light.intensity = 0.4 + sample.nightFactor * 2.6;
     }
     if (this.headLightEntity.light) {
-      if (isVehicleSeated && beamStrength > 0.08) {
+      if (isVehicleSeated && headlightsOn && activeLightPose) {
+        aimSpotLightEntity(this.headLightEntity, activeLightPose.origin, activeLightPose.forward);
+        this.headLightEntity.light.intensity = 2.6 + beamStrength * 3.4;
+      } else if (isVehicleSeated && headlightsOn) {
         const yr = (playerYawDeg * Math.PI) / 180;
         const fx = Math.sin(yr);
         const fz = Math.cos(yr);
-        this.headLightEntity.setPosition(playerX + fx * 1.6, playerY + 1.45, playerZ + fz * 1.6);
-        this.headLightEntity.lookAt(playerX + fx * 16, playerY + 0.1, playerZ + fz * 16);
-        this.headLightEntity.light.intensity = beamStrength * 3.8;
+        const fy = -0.17;
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        aimSpotLightEntity(
+          this.headLightEntity,
+          { x: playerX + fx * 1.6, y: playerY + 1.45, z: playerZ + fz * 1.6 },
+          { x: fx / fl, y: fy / fl, z: fz / fl },
+        );
+        this.headLightEntity.light.intensity = 2.6 + beamStrength * 3.4;
       } else {
         this.headLightEntity.light.intensity = 0;
       }

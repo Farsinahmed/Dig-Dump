@@ -1188,7 +1188,7 @@ export function buildForestEnvironment(
       v.mesh,
       fractalTrees.treeMat,
       MAX_NEAR_VARIANT,
-      v.variantIndex < 2,
+      v.variantIndex === 0,
     );
     root.addChild(batch.entity);
     return batch;
@@ -1212,7 +1212,7 @@ export function buildForestEnvironment(
   const bushes = makeInstancedEntity(device, 'ForestBushes', bushMesh, leafTexMat, MAX_BUSHES, false);
   const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, leafTexMat, MAX_GRASS, false);
   const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, leafTexMat, MAX_REEDS, false);
-  const rockBoulders = makeInstancedEntity(device, 'ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_ROCK_BOULDERS, true);
+  const rockBoulders = makeInstancedEntity(device, 'ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_ROCK_BOULDERS, false);
   const rockSlabs = makeInstancedEntity(device, 'ForestRockSlabs', rockSlabMesh, boulderMat, MAX_ROCK_SLABS, false);
   const rockChunks = makeInstancedEntity(device, 'ForestRockChunks', rockChunkMesh, boulderMat, MAX_ROCK_CHUNKS, false);
   const logs = makeInstancedEntity(device, 'ForestLogs', logMesh, treeTexMat, MAX_LOGS, false);
@@ -1262,10 +1262,10 @@ export function buildForestEnvironment(
     farCounts.oak = 0;
     farCounts.birch = 0;
 
-    // Keep quarry clearing crisp and comfortably below 80 DCs even right near the rim
-    const inQuarryZone = Math.hypot(focusX, focusZ) < 95;
-    const nearRadius = lowWaterMode ? 28 : inQuarryZone ? 40 : 54;
-    const midRadius = lowWaterMode ? 72 : 112;
+    // Keep quarry clearing crisp and comfortably below 80 DCs even with all vehicles in view
+    const inQuarryZone = Math.hypot(focusX, focusZ) < 60;
+    const nearRadius = inQuarryZone ? 0 : lowWaterMode ? 24 : 42;
+    const midRadius = lowWaterMode ? 70 : 108;
     const nearRadiusSq = nearRadius * nearRadius;
     const midRadiusSq = midRadius * midRadius;
 
