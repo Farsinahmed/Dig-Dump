@@ -811,7 +811,8 @@ export class Excavator implements IVehicle {
       this.pos.x = res.x;
       this.pos.z = res.z;
       if (res.collided) {
-        this.speed *= 0.4;
+        const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
+        this.speed *= hitDot >= 0.7 ? 0.3 : 0.82;
       }
     }
 

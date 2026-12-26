@@ -264,42 +264,42 @@ export function buildForestEnvironment(
     id: 'bridge-rail-north',
     kind: 'obb',
     x: FOREST_BRIDGE.x,
-    z: FOREST_BRIDGE.z - FOREST_BRIDGE.halfZ - 0.15,
-    halfWidth: FOREST_BRIDGE.halfX + 0.5,
-    halfLength: 0.38,
+    z: FOREST_BRIDGE.z - FOREST_BRIDGE.halfZ + 0.18,
+    halfWidth: FOREST_BRIDGE.halfX - 0.25,
+    halfLength: 0.22,
     yawRad: 0,
-    minY: FOREST_BRIDGE.deckY - 0.5,
-    maxY: FOREST_BRIDGE.deckY + 2.2,
+    minY: FOREST_BRIDGE.deckY + 0.08,
+    maxY: FOREST_BRIDGE.deckY + 1.5,
   });
   collision.addStaticObstacle({
     id: 'bridge-rail-south',
     kind: 'obb',
     x: FOREST_BRIDGE.x,
-    z: FOREST_BRIDGE.z + FOREST_BRIDGE.halfZ + 0.15,
-    halfWidth: FOREST_BRIDGE.halfX + 0.5,
-    halfLength: 0.38,
+    z: FOREST_BRIDGE.z + FOREST_BRIDGE.halfZ - 0.18,
+    halfWidth: FOREST_BRIDGE.halfX - 0.25,
+    halfLength: 0.22,
     yawRad: 0,
-    minY: FOREST_BRIDGE.deckY - 0.5,
-    maxY: FOREST_BRIDGE.deckY + 2.2,
+    minY: FOREST_BRIDGE.deckY + 0.08,
+    maxY: FOREST_BRIDGE.deckY + 1.5,
   });
   for (const px of [-14, -7, 0, 7, 14]) {
     collision.addStaticObstacle({
       id: `bridge-pier-n-${px}`,
       kind: 'circle',
       x: FOREST_BRIDGE.x + px,
-      z: FOREST_BRIDGE.z - (FOREST_BRIDGE.halfZ - 0.8),
-      radius: 0.44,
+      z: FOREST_BRIDGE.z - (FOREST_BRIDGE.halfZ - 1.05),
+      radius: 0.29,
       minY: -3.0,
-      maxY: FOREST_BRIDGE.deckY - 0.25,
+      maxY: FOREST_BRIDGE.deckY - 0.42,
     });
     collision.addStaticObstacle({
       id: `bridge-pier-s-${px}`,
       kind: 'circle',
       x: FOREST_BRIDGE.x + px,
-      z: FOREST_BRIDGE.z + (FOREST_BRIDGE.halfZ - 0.8),
-      radius: 0.44,
+      z: FOREST_BRIDGE.z + (FOREST_BRIDGE.halfZ - 1.05),
+      radius: 0.29,
       minY: -3.0,
-      maxY: FOREST_BRIDGE.deckY - 0.25,
+      maxY: FOREST_BRIDGE.deckY - 0.42,
     });
   }
 
@@ -542,11 +542,11 @@ export function buildForestEnvironment(
       kind: 'obb',
       x: w.x,
       z: w.z,
-      halfWidth: Math.max(1.5, w.sx * 0.88),
-      halfLength: Math.max(1.4, w.sz * 0.86),
+      halfWidth: Math.max(1.25, w.sx * 0.78),
+      halfLength: Math.max(1.15, w.sz * 0.76),
       yawRad: (w.yawDeg * Math.PI) / 180,
       minY: wy - 1.5,
-      maxY: wy + builtHi.height + 0.4,
+      maxY: wy + builtHi.height + 0.3,
     });
   }
 
@@ -613,7 +613,7 @@ export function buildForestEnvironment(
       kind: 'circle',
       x: b.x,
       z: b.z,
-      radius: builtHi.radius * 0.72,
+      radius: builtHi.radius * 0.65,
       minY: by - 1.0,
       maxY: by + builtHi.height + 0.3,
     });
@@ -1236,8 +1236,8 @@ export function buildForestEnvironment(
           const wz = baseWz + rz * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
 
-          if (proc.clearingFactor > 0.25 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
-          if (Math.abs(wz) < 7.5 && wx > 28 && wx < 118) continue;
+          if (proc.clearingFactor > 0.22 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
+          if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
           if (proc.meadowFactor > 0.72 && hash2d(cx, cz, 99 + i) > 0.35) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -1257,9 +1257,9 @@ export function buildForestEnvironment(
               kind: 'circle',
               x: wx,
               z: wz,
-              radius: 0.55 * scale,
+              radius: 0.36 * scale,
               minY: wy,
-              maxY: wy + 9.2 * scale,
+              maxY: wy + 3.8 * scale,
             });
           } else if (kindRoll < 0.76 && nOak < MAX_OAKS) {
             oaks.matrices.set(tmpMat.data, nOak++ * 16);
@@ -1268,9 +1268,9 @@ export function buildForestEnvironment(
               kind: 'circle',
               x: wx,
               z: wz,
-              radius: 0.68 * scale,
+              radius: 0.46 * scale,
               minY: wy,
-              maxY: wy + 6.4 * scale,
+              maxY: wy + 3.6 * scale,
             });
           } else if (nBirch < MAX_BIRCH) {
             birches.matrices.set(tmpMat.data, nBirch++ * 16);
@@ -1279,9 +1279,9 @@ export function buildForestEnvironment(
               kind: 'circle',
               x: wx,
               z: wz,
-              radius: 0.45 * scale,
+              radius: 0.26 * scale,
               minY: wy,
-              maxY: wy + 6.8 * scale,
+              maxY: wy + 4.4 * scale,
             });
           }
         }
@@ -1334,7 +1334,7 @@ export function buildForestEnvironment(
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
           if (proc.clearingFactor > 0.35 || proc.waterfallBlocked) continue;
-          if (Math.abs(wz) < 7 && wx > 30 && wx < 115) continue;
+          if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
           const inWaterEdge = proc.riverDist < proc.riverHalfW + 1.5 && i === 0;
@@ -1354,15 +1354,15 @@ export function buildForestEnvironment(
           let colHeight = 1.6 * sclY;
           if (roll < 0.45 && nRockBoulders < MAX_ROCK_BOULDERS) {
             rockBoulders.matrices.set(tmpMat.data, nRockBoulders++ * 16);
-            colRadius = builtForestBoulder.radius * Math.max(sclX, sclZ) * 0.82;
+            colRadius = builtForestBoulder.radius * Math.max(sclX, sclZ) * 0.66;
             colHeight = builtForestBoulder.height * sclY;
           } else if (roll < 0.72 && nRockSlabs < MAX_ROCK_SLABS) {
             rockSlabs.matrices.set(tmpMat.data, nRockSlabs++ * 16);
-            colRadius = builtForestSlab.radius * Math.max(sclX, sclZ) * 0.82;
+            colRadius = builtForestSlab.radius * Math.max(sclX, sclZ) * 0.66;
             colHeight = builtForestSlab.height * sclY;
           } else if (nRockChunks < MAX_ROCK_CHUNKS) {
             rockChunks.matrices.set(tmpMat.data, nRockChunks++ * 16);
-            colRadius = builtForestChunk.radius * Math.max(sclX, sclZ) * 0.82;
+            colRadius = builtForestChunk.radius * Math.max(sclX, sclZ) * 0.66;
             colHeight = builtForestChunk.height * sclY;
           } else {
             continue;

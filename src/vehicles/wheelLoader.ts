@@ -796,7 +796,13 @@ export class WheelLoader implements IVehicle {
       this.pos.x = res.x;
       this.pos.z = res.z;
       if (res.collided) {
-        this.speed *= 0.25;
+        const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
+        const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.42, 0.62, 0.94);
+        this.speed *= keepFrac;
+        if (hitDot < 0.72 && Math.abs(this.speed) > 0.8) {
+          const cross = afwdX * res.normalZ - afwdZ * res.normalX;
+          this.yawDeg += Math.sign(cross || 1) * 12 * dt;
+        }
       }
     }
 

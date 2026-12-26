@@ -565,6 +565,7 @@ export class WorkerPlayer implements IVehicle {
       this.id,
       this.pos.y,
       this.pos.y + PLAYER_HEIGHT,
+      { vehicleY: this.pos.y, maxStepM: 0.48 },
     );
     this.pos.x = res.x;
     this.pos.z = res.z;
@@ -578,7 +579,13 @@ export class WorkerPlayer implements IVehicle {
     }
 
     this.pos.y += this.vel.y * dt;
-    const groundY = terrain.sampleHeight(this.pos.x, this.pos.z);
+    const groundY = collision.sampleDriveSurfaceHeight(
+      this.pos.x,
+      this.pos.z,
+      terrain.sampleHeight(this.pos.x, this.pos.z),
+      this.pos.y,
+      0.48,
+    );
     if (this.isSwimming && water) {
       if (this.pos.y <= groundY) {
         this.pos.y = groundY;

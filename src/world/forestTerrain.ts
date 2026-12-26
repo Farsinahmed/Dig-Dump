@@ -401,32 +401,21 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     }
   }
 
-  // Timber bridge East & West approach ramps at z = 0 (widened for Giant Mining Haul Truck)
+  // Timber bridge East & West approach ramps at z = 0 (flush abutment into bridge deck ends, gentle side taper)
   const laneDistZ = Math.abs(z);
-  const inBridgeLaneZ = 1 - smoothstep(4.2, 8.8, laneDistZ);
-  const westRampFactor = clamp(
-    inBridgeLaneZ * smoothstep(42, 59.5, x) * (1 - smoothstep(59.6, 62, x)),
-    0,
-    1,
-  );
-  const eastRampFactor = clamp(
-    inBridgeLaneZ * (1 - smoothstep(92.5, 110, x)) * smoothstep(90, 92.4, x),
-    0,
-    1,
-  );
-  const rampSum = westRampFactor + eastRampFactor;
-  if (rampSum > 0.001) {
-    base = Math.max(base, rampSum * FOREST_BRIDGE.deckY);
-  }
-  if (x >= 32 && x <= 59.5 && riverDist > 16 && laneDistZ < 8.8) {
-    const rT = clamp((x - 36) / (59.5 - 36), 0, 1);
-    const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
-    base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
-  }
-  if (x >= 92.5 && x <= 114 && riverDist > 16 && laneDistZ < 8.8) {
-    const rT = clamp((114 - x) / (114 - 92.5), 0, 1);
-    const desiredR = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.25);
-    base = base * (1 - inBridgeLaneZ * 0.88) + desiredR * (inBridgeLaneZ * 0.88);
+  const inBridgeLaneZ = 1 - smoothstep(4.6, 11.4, laneDistZ);
+  if (inBridgeLaneZ > 0.001) {
+    if (x >= 34 && x <= 62.5) {
+      const rT = smoothstep(34, 59.8, x);
+      const rampTarget = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.28);
+      const edgeWeight = x <= 60.2 ? inBridgeLaneZ : inBridgeLaneZ * (1 - smoothstep(60.2, 62.5, x));
+      base = lerp(base, rampTarget, clamp(edgeWeight, 0, 1));
+    } else if (x >= 89.5 && x <= 116) {
+      const rT = 1 - smoothstep(92.2, 116, x);
+      const rampTarget = 0.25 + rT * (FOREST_BRIDGE.deckY - 0.28);
+      const edgeWeight = x >= 91.8 ? inBridgeLaneZ : inBridgeLaneZ * smoothstep(89.5, 91.8, x);
+      base = lerp(base, rampTarget, clamp(edgeWeight, 0, 1));
+    }
   }
 
   // Quarry dirt & gravel stockpiles leaving wide center apron (-18..+18) clear for driving & maneuvering

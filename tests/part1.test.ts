@@ -448,4 +448,46 @@ describe('Part 1 collisions and boarding state machine', () => {
     expect(BIKE_FALL_CONFIG.lowSpeedBumpImmuneMs).toBeLessThan(BIKE_FALL_CONFIG.minHardImpactSpeedMs);
     expect(BIKE_FALL_CONFIG.headOnImpactDotMin).toBeGreaterThan(0.5);
   });
+
+  it('prevents bridge-rail invisible walls beside/below bridge and slides cleanly on glancing trunk contact', () => {
+    const world = new CollisionWorld(120);
+    // Bridge deckY = 2.35 -> rail minY = 2.43 so passing below/beside at y=0..1.8 is completely free!
+    world.addStaticObstacle({
+      id: 'bridge-rail-north',
+      kind: 'obb',
+      x: 76,
+      z: -4.62,
+      halfWidth: 16.25,
+      halfLength: 0.22,
+      yawRad: 0,
+      minY: 2.43,
+      maxY: 3.85,
+    });
+    // Trunk-only thin tree collider (radius 0.36m, not leaf canopy)
+    world.addStaticObstacle({
+      id: 'pine-trunk',
+      kind: 'circle',
+      x: 10,
+      z: 1.18,
+      radius: 0.36,
+      minY: 0,
+      maxY: 3.8,
+    });
+
+    // Moving beside/under bridge at river/approach height y=0.6..2.2 NEVER hits the upper deck rail!
+    const besideBridge = world.resolveSweptObbMotion(60, -5.2, 84, -5.2, 1.14, 2.02, Math.PI * 0.5, 8, 0, [], 'jeep', 0.35, 2.2);
+    expect(besideBridge.collided).toBe(false);
+
+    // On bridge deck (y=2.35), vehicle driving off into rail is properly contained!
+    const onBridgeHitRail = world.resolveSweptObbMotion(74, -3.4, 78, -5.1, 1.14, 2.02, 0.3, 4, -8, [], 'jeep', 2.35, 4.5);
+    expect(onBridgeHitRail.collided).toBe(true);
+    expect(onBridgeHitRail.hitTag).toBe('bridge-rail-north');
+
+    // Grazing a tree trunk laterally slides cleanly past instead of sticking head-on
+    const graze = world.resolveSweptCircleMotion(8, 0, 12, 0.05, 0.88, 12, 0, [], 'dirtBike', 0, 1.65);
+    expect(graze.collided).toBe(true);
+    const hitDot = Math.abs(graze.normalX * 1 + graze.normalZ * 0);
+    expect(hitDot).toBeLessThan(BIKE_FALL_CONFIG.headOnImpactDotMin);
+    expect(graze.x).toBeGreaterThan(10.5);
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  BLEND_NORMAL,
   BoundingBox,
   Color,
   Entity,
@@ -10,13 +11,14 @@ import {
   Vec3,
 } from 'playcanvas';
 import type { CollisionWorld, DynamicVehicleCollider } from './collisionWorld';
+import { FOREST_BRIDGE } from './forestTerrain';
 import type { TerrainSurface } from './terrainTypes';
 
-const MAX_VERTS = 16000;
+const MAX_VERTS = 24000;
 
 /**
- * Single-draw-call `PRIMITIVE_LINES` wireframe debugger (`KeyB` toggle) visualizing
- * every height-bounded static collider (trees, rocks, logs, bridge rails/piers)
+ * Single-draw-call `PRIMITIVE_LINES` wireframe debugger (`KeyV` toggle) visualizing
+ * every height-bounded static collider (trees, rocks, logs, bridge deck/rails/piers)
  * and dynamic vehicle/arm/bucket collider in live world space.
  */
 export class ColliderDebugVisualizer {
@@ -40,9 +42,12 @@ export class ColliderDebugVisualizer {
     mat.useFog = false;
     mat.diffuse = new Color(1, 1, 1);
     mat.diffuseVertexColor = true;
-    mat.emissive = new Color(0.65, 1, 0.65);
+    mat.emissive = new Color(1, 1, 1);
     mat.emissiveVertexColor = true;
+    mat.blendType = BLEND_NORMAL;
+    mat.opacity = 0.96;
     mat.depthWrite = false;
+    mat.depthTest = false;
     mat.update();
 
     this.mesh.setPositions(this.positions);
@@ -115,7 +120,7 @@ export class ColliderDebugVisualizer {
     g: number,
     b: number,
   ): void {
-    const segs = 12;
+    const segs = 10;
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -125,7 +130,7 @@ export class ColliderDebugVisualizer {
       const z1 = cz + Math.sin(a1) * radius;
       this.pushLine(x0, minY, z0, x1, minY, z1, r, g, b);
       this.pushLine(x0, maxY, z0, x1, maxY, z1, r, g, b);
-      if (i % 3 === 0) {
+      if (i % 2 === 0) {
         this.pushLine(x0, minY, z0, x0, maxY, z0, r, g, b);
       }
     }
@@ -169,17 +174,34 @@ export class ColliderDebugVisualizer {
     if (!this.visible) return;
     this.vertCount = 0;
 
-    // 1. Static & streamed obstacles (green)
+    // 1. Static & streamed obstacles (yellow for climbable rocks/ledges, green for solid obstacles)
     for (const obs of collision.getDebugStaticObstacles()) {
       const gy = terrain.sampleHeight(obs.x, obs.z);
       const minY = obs.minY ?? gy - 0.1;
       const maxY = obs.maxY ?? gy + 2.4;
+      const r = obs.climbable ? 255 : 80;
+      const g = obs.climbable ? 220 : 255;
+      const b = obs.climbable ? 60 : 110;
       if (obs.kind === 'circle') {
-        this.pushCircleCylinder(obs.x, obs.z, obs.radius, minY, maxY, 80, 255, 110);
+        this.pushCircleCylinder(obs.x, obs.z, obs.radius, minY, maxY, r, g, b);
       } else {
-        this.pushObbBox(obs.x, obs.z, obs.halfWidth, obs.halfLength, obs.yawRad, minY, maxY, 80, 255, 110);
+        this.pushObbBox(obs.x, obs.z, obs.halfWidth, obs.halfLength, obs.yawRad, minY, maxY, r, g, b);
       }
     }
+
+    // Bridge drivable deck boundary wireframe (cyan)
+    this.pushObbBox(
+      FOREST_BRIDGE.x,
+      FOREST_BRIDGE.z,
+      FOREST_BRIDGE.halfX,
+      FOREST_BRIDGE.halfZ,
+      0,
+      FOREST_BRIDGE.deckY - 0.25,
+      FOREST_BRIDGE.deckY + 0.05,
+      90,
+      245,
+      255,
+    );
 
     // 2. Dynamic vehicle & articulated arm colliders (orange for excavator arm, cyan for bodies)
     for (const d of dynamics) {
