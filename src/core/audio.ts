@@ -427,19 +427,34 @@ export class ProceduralAudio {
     this.riverPanner.connect(this.ambienceBus);
     riverSrc.start();
 
-    // 3D Positional Waterfall Roar Loop (deep thunderous mist cascade near cliff)
-    this.waterfallPanner = this.makePanner(ctx, 26, 230, 0.82);
+    // 3D Positional Waterfall Roar Loop (deep thunderous cascade + airy spray wash near cliff)
+    this.waterfallPanner = this.makePanner(ctx, 36, 340, 0.65);
     const wfSrc = ctx.createBufferSource();
     wfSrc.buffer = this.brownNoise;
     wfSrc.loop = true;
     const wfLp = ctx.createBiquadFilter();
     wfLp.type = 'lowpass';
-    wfLp.frequency.value = 580;
+    wfLp.frequency.value = 680;
     this.waterfallGain = ctx.createGain();
-    this.waterfallGain.gain.value = 0.62;
+    this.waterfallGain.gain.value = 0.88;
     wfSrc.connect(wfLp);
     wfLp.connect(this.waterfallGain);
     this.waterfallGain.connect(this.waterfallPanner);
+
+    const wfSpraySrc = ctx.createBufferSource();
+    wfSpraySrc.buffer = this.pinkNoise;
+    wfSpraySrc.loop = true;
+    const wfSprayBp = ctx.createBiquadFilter();
+    wfSprayBp.type = 'bandpass';
+    wfSprayBp.frequency.value = 1280;
+    wfSprayBp.Q.value = 0.55;
+    const wfSprayGain = ctx.createGain();
+    wfSprayGain.gain.value = 0.34;
+    wfSpraySrc.connect(wfSprayBp);
+    wfSprayBp.connect(wfSprayGain);
+    wfSprayGain.connect(this.waterfallPanner);
+    wfSpraySrc.start();
+
     this.waterfallPanner.connect(this.ambienceBus);
     wfSrc.start();
 

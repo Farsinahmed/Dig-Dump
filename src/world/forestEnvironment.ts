@@ -30,6 +30,7 @@ import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryB
 import type { ParticlePool } from '../core/particlePool';
 import type { CollisionWorld, StaticObstacle } from './collisionWorld';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
+import { buildForestWaterfall } from './waterfallBuilder';
 import {
   FOREST_BRIDGE,
   FOREST_CHUNKS_PER_SIDE,
@@ -449,95 +450,7 @@ export function buildForestEnvironment(
   }
   root.addChild(riverEntity);
 
-  // 6. Towering Waterfall Cliff Sheet & Plunge Foam Apron at (-860, -880) + Natural Rim Boulders
-  const wfDrop = WATERFALL_POS.topY - WATERFALL_POS.poolY;
-  const wfSheetMesh = mergeGeometries(
-    device,
-    [
-      // Main falling curtain
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(8.2, wfDrop * 0.54, 1.3), radius: 0.4 }),
-        transform: trsMatrix(-6, WATERFALL_POS.poolY + wfDrop * 0.5, -8, 12, 42, 0),
-        colorHex: '#BCEFFF',
-        uvScale: 3,
-      },
-      // Side cascade
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(4.5, wfDrop * 0.44, 1.0), radius: 0.3 }),
-        transform: trsMatrix(3.5, WATERFALL_POS.poolY + wfDrop * 0.42, -11, 14, 34, 0),
-        colorHex: '#D8F8FF',
-        uvScale: 2,
-      },
-      // Foaming plunge pool collar
-      {
-        geometry: new CylinderGeometry({ radius: 13.5, height: 0.32, capSegments: 16 }),
-        transform: trsMatrix(1, WATERFALL_POS.poolY + 0.14, 1),
-        colorHex: '#F2FCFF',
-      },
-    ],
-    true,
-  );
-  const waterfallMat = materials.getToonMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    emissive: '#B8F0FF',
-    emissiveIntensity: 0.38,
-    diffuseMap: textures?.waterTex,
-    tiling: [2, 3],
-    opacity: 0.9,
-    depthWrite: false,
-    keyTag: textures ? 'waterfall-sheet-tex' : 'waterfall-sheet',
-  });
-  const waterfallEntity = new Entity('ForestWaterfall');
-  waterfallEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(wfSheetMesh, waterfallMat)],
-    castShadows: false,
-    receiveShadows: false,
-  });
-  waterfallEntity.setPosition(WATERFALL_POS.x, 0, WATERFALL_POS.z);
-  root.addChild(waterfallEntity);
-
-  // Natural fractured cliff boulders blocking top-of-cliff rim naturally (zero cones/pyramids)
-  const wfRimSpecs: Array<{ ox: number; oz: number; sx: number; sy: number; sz: number; kind: RockShapeKind }> = [
-    { ox: -22, oz: -22, sx: 3.6, sy: 4.2, sz: 3.4, kind: 'blockyBoulder' },
-    { ox: -12, oz: -26, sx: 4.0, sy: 4.6, sz: 3.8, kind: 'stackedSlabs' },
-    { ox: 0, oz: -28, sx: 3.8, sy: 4.5, sz: 3.4, kind: 'tallColumn' },
-    { ox: 12, oz: -24, sx: 3.4, sy: 3.8, sz: 3.2, kind: 'blockyBoulder' },
-    { ox: -28, oz: -10, sx: 3.6, sy: 4.0, sz: 3.2, kind: 'wideOutcrop' },
-    { ox: -28, oz: 2, sx: 3.0, sy: 3.2, sz: 2.8, kind: 'sharpChunk' },
-    { ox: -34, oz: -30, sx: 4.8, sy: 5.5, sz: 4.5, kind: 'blockyBoulder' },
-  ];
-  const wfRockParts: GeometryPart[] = [];
-  for (let i = 0; i < wfRimSpecs.length; i++) {
-    const sp = wfRimSpecs[i];
-    const wx = WATERFALL_POS.x + sp.ox;
-    const wz = WATERFALL_POS.z + sp.oz;
-    const wy = terrain.sampleRawGroundHeight(wx, wz);
-    const built = buildFracturedRockGeometry({
-      kind: sp.kind,
-      seed: 1000 + i * 37,
-      scaleX: sp.sx,
-      scaleY: sp.sy,
-      scaleZ: sp.sz,
-      mossAmount: 0,
-      wetAmount: 0.45,
-      crackAmount: 0.92,
-    });
-    const yawDeg = (i * 53) % 360;
-    wfRockParts.push({
-      geometry: built.geometry,
-      transform: trsMatrix(wx, wy - 0.55, wz, 0, yawDeg, 0),
-    });
-    collision.addStaticObstacle({
-      id: `waterfall-cliff-${i}`,
-      kind: 'circle',
-      x: wx,
-      z: wz,
-      radius: built.radius * 0.78,
-      minY: wy - 4,
-      maxY: wy + built.height + 0.8,
-    });
-  }
+  // 6. Stepped Curved Cracked Cliff + Multi-Stream Accelerating Waterfall + Churning Plunge Pool
   const boulderMat = materials.getToonMaterial({
     color: '#FFFFFF',
     flatShading: true,
@@ -550,13 +463,9 @@ export function buildForestEnvironment(
     detailTiling: [3.3, 3.3],
     keyTag: textures ? 'forest-rock-grey-tex' : 'forest-rock-grey',
   });
-  const wfCliffRocksEntity = new Entity('WaterfallCliffRocks');
-  wfCliffRocksEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(mergeGeometries(device, wfRockParts, true), boulderMat)],
-    castShadows: true,
-    receiveShadows: true,
-  });
-  root.addChild(wfCliffRocksEntity);
+  const waterfallSys = buildForestWaterfall(device, materials, terrain, collision, textures, boulderMat);
+  root.addChild(waterfallSys.cliffEntity);
+  root.addChild(waterfallSys.waterEntity);
 
   // 6b. Rugged Displaced Quarry Cliff Walls (no regular cake slices — varied heights, depths & overhangs)
   const quarryWallParts: GeometryPart[] = [];
@@ -1279,7 +1188,6 @@ export function buildForestEnvironment(
   const tmpScl = new Vec3();
   const tmpNorm = new Vec3();
   const waterOffset = new Vec2(0, 0);
-  const wfOffset = new Vec2(0, 0);
   const rapidFoamSpots: Array<{ x: number; y: number; z: number }> = [];
 
   let currentTileX = Number.NaN;
@@ -1557,6 +1465,7 @@ export function buildForestEnvironment(
       waterMat.opacity = low ? 0.9 : 0.84;
       waterMat.update();
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
+      waterfallSys.setLowQuality(low);
     },
     update(timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) {
       const scrollMul = lowWaterMode ? 0.55 : 1.0;
@@ -1564,9 +1473,7 @@ export function buildForestEnvironment(
       waterMat.diffuseMapOffset = waterOffset;
       waterMat.update();
 
-      wfOffset.set(0, -timeSec * 1.45 * scrollMul);
-      waterfallMat.diffuseMapOffset = wfOffset;
-      waterfallMat.update();
+      waterfallSys.update(timeSec, dt, playerX, playerZ, particles);
 
       const tx = clampTile(playerX);
       const tz = clampTile(playerZ);
@@ -1577,41 +1484,24 @@ export function buildForestEnvironment(
         populateNearbyProps(tx, tz);
       }
 
-      // Waterfall mist + river rock foam sprays (throttled in Low water mode)
-      if (particles) {
+      // River rock rapid foam sprays (throttled in Low water mode)
+      if (particles && !lowWaterMode && rapidFoamSpots.length > 0) {
         mistTimer += dt;
-        const interval = lowWaterMode ? 0.32 : 0.1;
-        if (mistTimer >= interval) {
+        if (mistTimer >= 0.12) {
           mistTimer = 0;
-          const wfDist = Math.hypot(playerX - WATERFALL_POS.x, playerZ - WATERFALL_POS.z);
-          if (wfDist < 190) {
+          const sp = rapidFoamSpots[Math.floor(Math.random() * rapidFoamSpots.length)];
+          if (Math.hypot(playerX - sp.x, playerZ - sp.z) < 85) {
             particles.emitSplash(
-              WATERFALL_POS.x + (Math.random() - 0.5) * 14,
-              WATERFALL_POS.poolY + 0.6,
-              WATERFALL_POS.z + (Math.random() - 0.5) * 14,
-              (Math.random() - 0.5) * 2.4,
-              3.1 + Math.random() * 2.6,
-              (Math.random() - 0.5) * 2.4,
-              0.85,
-              2.6,
-              0.8,
+              sp.x + (Math.random() - 0.5) * 1.4,
+              sp.y,
+              sp.z + (Math.random() - 0.5) * 1.4,
+              (Math.random() - 0.5) * 1.2,
+              1.3 + Math.random() * 0.8,
+              (Math.random() - 0.5) * 1.2,
+              0.35,
+              1.15,
+              0.48,
             );
-          }
-          if (!lowWaterMode && rapidFoamSpots.length > 0) {
-            const sp = rapidFoamSpots[Math.floor(Math.random() * rapidFoamSpots.length)];
-            if (Math.hypot(playerX - sp.x, playerZ - sp.z) < 85) {
-              particles.emitSplash(
-                sp.x + (Math.random() - 0.5) * 1.4,
-                sp.y,
-                sp.z + (Math.random() - 0.5) * 1.4,
-                (Math.random() - 0.5) * 1.2,
-                1.3 + Math.random() * 0.8,
-                (Math.random() - 0.5) * 1.2,
-                0.35,
-                1.15,
-                0.48,
-              );
-            }
           }
         }
       }
@@ -1634,6 +1524,7 @@ export function buildForestEnvironment(
       quarryScatter.vb.destroy();
       logs.vb.destroy();
       riverMesh.destroy();
+      waterfallSys.destroy();
       root.destroy();
     },
   };

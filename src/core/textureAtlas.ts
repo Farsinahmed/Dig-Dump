@@ -54,6 +54,7 @@ export class ProceduralTextureBank {
   readonly barkTex: Texture;
   readonly leafTex: Texture;
   readonly waterTex: Texture;
+  readonly waterfallFoamTex: Texture;
 
   private readonly allTextures: Texture[] = [];
   private readonly builders: Array<{ tex: Texture; paint: (size: number) => HTMLCanvasElement }> = [];
@@ -78,6 +79,9 @@ export class ProceduralTextureBank {
     this.leafTex = this.register(texSize, initialQuality, (s) => this.paintLeaves(s));
     this.waterTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
       this.paintWater(s),
+    );
+    this.waterfallFoamTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+      this.paintWaterfallFoam(s),
     );
   }
 
@@ -111,7 +115,10 @@ export class ProceduralTextureBank {
     for (let i = 0; i < this.builders.length; i++) {
       const { tex, paint } = this.builders[i];
       const isCompact =
-        tex === this.groundDetailTex || tex === this.waterTex || tex === this.rockNormalTex;
+        tex === this.groundDetailTex ||
+        tex === this.waterTex ||
+        tex === this.waterfallFoamTex ||
+        tex === this.rockNormalTex;
       const targetSize =
         tex === this.vehicleAtlas
           ? quality === 'eco'
@@ -573,6 +580,47 @@ export class ProceduralTextureBank {
         ctx.beginPath();
         ctx.ellipse(x + ox, y + oy, r * 1.4, r * 0.72, 0.35, 0, Math.PI * 2);
         ctx.stroke();
+      });
+    }
+    return canvas;
+  }
+
+  private paintWaterfallFoam(size: number): HTMLCanvasElement {
+    const [canvas, ctx] = makeCanvas(size);
+    const rng = createDeterministicRng(9917);
+
+    // Translucent aqua base with fast vertical aerated white-water streaks & lacy broken edges
+    ctx.fillStyle = 'rgba(130, 232, 255, 0.42)';
+    ctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 85; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const w = (2.2 + rng() * 6.5) * (size / 256);
+      const h = (18 + rng() * 58) * (size / 256);
+      const alpha = 0.35 + rng() * 0.55;
+      wrapDraw(size, (ox, oy) => {
+        const grad = ctx.createLinearGradient(0, y + oy, 0, y + oy + h);
+        grad.addColorStop(0, 'rgba(255,255,255,0)');
+        grad.addColorStop(0.25, `rgba(248,254,255,${alpha.toFixed(2)})`);
+        grad.addColorStop(0.75, `rgba(232,251,255,${alpha.toFixed(2)})`);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x + ox, y + oy, w, h);
+      });
+    }
+
+    // Churning bright white splash droplets & frothy break lines
+    for (let i = 0; i < 95; i++) {
+      const x = rng() * size;
+      const y = rng() * size;
+      const rx = (2.5 + rng() * 6) * (size / 256);
+      const ry = (4 + rng() * 12) * (size / 256);
+      wrapDraw(size, (ox, oy) => {
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.4 + rng() * 0.45).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(x + ox, y + oy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
       });
     }
     return canvas;
