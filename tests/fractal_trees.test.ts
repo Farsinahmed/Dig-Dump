@@ -3,6 +3,7 @@ import {
   buildFractalTreeRawData,
   type TreeSpecies,
 } from '../src/world/fractalTreeBuilder';
+import { buildAlphaCoverageMipChainFromRgba } from '../src/core/textureAtlas';
 
 describe('Section 4: Procedural 4-level fractal trees & separate leaf cards', () => {
   it('generates 9 distinct seeded variants across 3 species with 4 branching levels, roots, and separate alpha-cutout leaf cards', () => {
@@ -51,5 +52,38 @@ describe('Section 4: Procedural 4-level fractal trees & separate leaf cards', ()
     }
 
     expect(signatures.size).toBe(9);
+  });
+
+  it('generates coverage-preserving alpha mipmap pyramid so cutout leaves do not vanish at distance', () => {
+    // 32x32 checkerboard-like foliage cluster with ~50% solid green leaf texels and transparent edges
+    const size = 32;
+    const rgba = new Uint8Array(size * size * 4);
+    let baseSolid = 0;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4;
+        const solid = ((x % 2 === 0) !== (y % 2 === 0)) || (x >= 10 && x <= 20 && y >= 10 && y <= 20);
+        if (solid) {
+          rgba[i] = 92;
+          rgba[i + 1] = 178;
+          rgba[i + 2] = 68;
+          rgba[i + 3] = 255;
+          baseSolid++;
+        }
+      }
+    }
+    const baseCov = baseSolid / (size * size);
+    const levels = buildAlphaCoverageMipChainFromRgba(rgba, size, 0.42);
+    expect(levels.length).toBe(6); // 32, 16, 8, 4, 2, 1
+    const thresh = Math.round(0.42 * 255);
+    for (let lvl = 1; lvl <= 3; lvl++) {
+      const buf = levels[lvl];
+      let pass = 0;
+      const total = buf.length / 4;
+      for (let i = 0; i < buf.length; i += 4) {
+        if (buf[i + 3] >= thresh) pass++;
+      }
+      expect(pass / total).toBeGreaterThanOrEqual(baseCov * 0.9);
+    }
   });
 });

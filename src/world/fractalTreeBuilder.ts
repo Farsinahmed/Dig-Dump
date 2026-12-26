@@ -295,25 +295,26 @@ function appendLeafCluster(
   const vm = (v0 + v1) * 0.5;
 
   for (let c = 0; c < cardCount; c++) {
-    const yaw = (c / cardCount) * Math.PI * 2 + (rng() - 0.5) * 0.85;
-    const pitch = (rng() - 0.35) * 0.95;
-    const offsetR = cardSize * (0.12 + rng() * 0.34);
+    // 2 to 3 crossed/angled cards intersecting through the cluster center so silhouettes look organic from all 360° angles
+    const yaw = (c / cardCount) * Math.PI + (rng() - 0.5) * 0.42;
+    const pitch = (c % 2 === 0 ? 0.36 : -0.32) + (rng() - 0.5) * 0.35;
+    const offsetR = cardSize * (0.06 + rng() * 0.2);
 
-    const cx = center.x + twigDir.x * cardSize * 0.25 + Math.cos(yaw) * offsetR;
-    const cy = center.y + twigDir.y * cardSize * 0.2 + Math.sin(pitch) * offsetR * 0.55;
-    const cz = center.z + twigDir.z * cardSize * 0.25 + Math.sin(yaw) * offsetR;
+    const cx = center.x + twigDir.x * cardSize * 0.18 + Math.cos(yaw) * offsetR;
+    const cy = center.y + twigDir.y * cardSize * 0.14 + Math.sin(pitch) * offsetR * 0.48;
+    const cz = center.z + twigDir.z * cardSize * 0.18 + Math.sin(yaw) * offsetR;
 
     const dir = vNorm(
       Math.cos(yaw) * Math.cos(pitch),
-      Math.sin(pitch) + 0.15,
+      Math.sin(pitch) + 0.18,
       Math.sin(yaw) * Math.cos(pitch),
     );
-    const frame = buildOrthoFrame(dir, (rng() - 0.5) * 1.4);
+    const frame = buildOrthoFrame(dir, (rng() - 0.5) * 1.15);
     const rx = frame.right;
     const ry = frame.forward;
 
-    const hw = cardSize * (0.58 + rng() * 0.3);
-    const hh = cardSize * (0.56 + rng() * 0.3);
+    const hw = cardSize * (0.64 + rng() * 0.28);
+    const hh = cardSize * (0.62 + rng() * 0.28);
     const cup = cardSize * 0.14;
     const shade = palette.colors[Math.floor(rng() * palette.colors.length)];
     const heightBoost = Math.min(1.16, 0.92 + center.y * 0.025);
@@ -384,8 +385,8 @@ function getSpeciesProfile(species: TreeSpecies): SpeciesProfile {
       lvl2LengthFactor: 0.62,
       lvl3LengthFactor: 0.56,
       branchBendUp: -0.14,
-      leafSize: 1.05,
-      leafCardsPerTwig: 4,
+      leafSize: 1.14,
+      leafCardsPerTwig: 3,
     };
   }
   if (species === 'oak') {
@@ -405,8 +406,8 @@ function getSpeciesProfile(species: TreeSpecies): SpeciesProfile {
       lvl2LengthFactor: 0.62,
       lvl3LengthFactor: 0.58,
       branchBendUp: 0.18,
-      leafSize: 1.25,
-      leafCardsPerTwig: 4,
+      leafSize: 1.32,
+      leafCardsPerTwig: 3,
     };
   }
   return {
@@ -425,8 +426,8 @@ function getSpeciesProfile(species: TreeSpecies): SpeciesProfile {
     lvl2LengthFactor: 0.6,
     lvl3LengthFactor: 0.55,
     branchBendUp: 0.22,
-    leafSize: 1.0,
-    leafCardsPerTwig: 4,
+    leafSize: 1.1,
+    leafCardsPerTwig: 3,
   };
 }
 

@@ -41,6 +41,102 @@ function wrapDraw(
 }
 
 /**
+ * Generates an explicit coverage-preserving RGBA8 mipmap chain from `baseSize` down to `1x1`
+ * so alpha-cutout leaves (`alphaTest = 0.42`) maintain solid canopy density and zero dark edge
+ * halos at mid and far viewing distances instead of thinning out under standard box filtering.
+ */
+export function buildAlphaCoverageMipChainFromRgba(
+  baseRgba: Uint8Array,
+  baseSize: number,
+  alphaTestThreshold = 0.42,
+): Uint8Array[] {
+  const levels: Uint8Array[] = [baseRgba];
+  let prev = baseRgba;
+  let w = baseSize;
+  const threshByte = Math.round(alphaTestThreshold * 255);
+
+  while (w > 1) {
+    const nw = Math.max(1, w >> 1);
+    const next = new Uint8Array(nw * nw * 4);
+    for (let y = 0; y < nw; y++) {
+      const sy0 = y * 2;
+      const sy1 = Math.min(w - 1, sy0 + 1);
+      for (let x = 0; x < nw; x++) {
+        const sx0 = x * 2;
+        const sx1 = Math.min(w - 1, sx0 + 1);
+        const idxs = [
+          (sy0 * w + sx0) * 4,
+          (sy0 * w + sx1) * 4,
+          (sy1 * w + sx0) * 4,
+          (sy1 * w + sx1) * 4,
+        ];
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumW = 0;
+        let sumA = 0;
+        let passCount = 0;
+        let maxA = 0;
+
+        for (let k = 0; k < 4; k++) {
+          const i = idxs[k];
+          const a = prev[i + 3];
+          sumA += a;
+          if (a > maxA) maxA = a;
+          if (a >= threshByte) passCount++;
+          if (a > 12) {
+            sumR += prev[i] * a;
+            sumG += prev[i + 1] * a;
+            sumB += prev[i + 2] * a;
+            sumW += a;
+          }
+        }
+
+        const di = (y * nw + x) * 4;
+        if (sumW > 0) {
+          next[di] = Math.round(sumR / sumW);
+          next[di + 1] = Math.round(sumG / sumW);
+          next[di + 2] = Math.round(sumB / sumW);
+        }
+        // Boost covered alpha slightly when >= 2 sub-samples pass alphaTest to keep foliage dense at distance
+        const avgA = sumA * 0.25;
+        const covAlpha =
+          passCount >= 2 ? Math.max(avgA * 1.38, threshByte + 18) : avgA * 1.18 + maxA * 0.14;
+        next[di + 3] = Math.min(255, Math.round(covAlpha));
+      }
+    }
+    levels.push(next);
+    prev = next;
+    w = nw;
+  }
+
+  return levels;
+}
+
+function buildAlphaCoverageMipChain(
+  canvas: HTMLCanvasElement,
+  alphaTestThreshold = 0.42,
+): HTMLCanvasElement[] {
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const rawLevels = buildAlphaCoverageMipChainFromRgba(
+    new Uint8Array(img.data),
+    canvas.width,
+    alphaTestThreshold,
+  );
+  const outCanvases: HTMLCanvasElement[] = [canvas];
+  let w = canvas.width >> 1;
+  for (let i = 1; i < rawLevels.length; i++) {
+    const [mc, mctx] = makeCanvas(w);
+    const idata = new ImageData(new Uint8ClampedArray(rawLevels[i]), w, w);
+    mctx.putImageData(idata, 0, 0);
+    outCanvases.push(mc);
+    w = Math.max(1, w >> 1);
+  }
+  return outCanvases;
+}
+
+/**
  * Procedural mipmapped Texture Atlas & tileable material map bank.
  * Builds Vehicle Detail Atlas (painted panel seams/bolts/scratches/dirt, tyre treads,
  * metal track links/pistons, safety decals), Ground+Detail anti-tiling maps,
@@ -62,7 +158,11 @@ export class ProceduralTextureBank {
   readonly waterfallPoolAlphaTex: Texture;
 
   private readonly allTextures: Texture[] = [];
-  private readonly builders: Array<{ tex: Texture; paint: (size: number) => HTMLCanvasElement }> = [];
+  private readonly builders: Array<{
+    tex: Texture;
+    paint: (size: number) => HTMLCanvasElement;
+    alphaMipChain?: boolean;
+  }> = [];
 
   constructor(private readonly device: GraphicsDevice, initialQuality: TextureQuality) {
     const texSize = initialQuality === 'eco' ? 256 : 512;
@@ -83,16 +183,18 @@ export class ProceduralTextureBank {
     this.barkTex = this.register(texSize, initialQuality, (s) => this.paintBark(s));
     this.leafTex = this.register(texSize, initialQuality, (s) => this.paintLeaves(s));
     this.leafCardAtlas = this.register(
-      texSize,
+      initialQuality === 'eco' ? 512 : 1024,
       initialQuality,
       (s) => this.paintLeafCardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
+      true,
     );
     this.treeBillboardAtlas = this.register(
       texSize,
       initialQuality,
       (s) => this.paintTreeBillboardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
+      true,
     );
     this.waterTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
       this.paintWater(s),
@@ -116,8 +218,12 @@ export class ProceduralTextureBank {
     quality: TextureQuality,
     paint: (s: number) => HTMLCanvasElement,
     addressMode: number = ADDRESS_REPEAT,
+    alphaMipChain = false,
   ): Texture {
     const canvas = paint(size);
+    const levels: HTMLCanvasElement[] = alphaMipChain
+      ? buildAlphaCoverageMipChain(canvas, 0.42)
+      : [canvas];
     const tex = new Texture(this.device, {
       width: size,
       height: size,
@@ -129,18 +235,23 @@ export class ProceduralTextureBank {
       addressV: addressMode,
       anisotropy: quality === 'eco' ? 1 : 4,
       flipY: false,
-      levels: [canvas],
+      levels,
     });
+    if (alphaMipChain) {
+      for (let lvl = 0; lvl < levels.length; lvl++) {
+        tex.setSource(levels[lvl], lvl);
+      }
+    }
     tex.upload();
     this.allTextures.push(tex);
-    this.builders.push({ tex, paint });
+    this.builders.push({ tex, paint, alphaMipChain });
     return tex;
   }
 
   setQuality(quality: TextureQuality): void {
     const baseSize = quality === 'eco' ? 256 : 512;
     for (let i = 0; i < this.builders.length; i++) {
-      const { tex, paint } = this.builders[i];
+      const { tex, paint, alphaMipChain } = this.builders[i];
       const isCompact =
         tex === this.groundDetailTex ||
         tex === this.waterTex ||
@@ -149,7 +260,7 @@ export class ProceduralTextureBank {
         tex === this.waterfallPoolAlphaTex ||
         tex === this.rockNormalTex;
       const targetSize =
-        tex === this.vehicleAtlas
+        tex === this.vehicleAtlas || tex === this.leafCardAtlas
           ? quality === 'eco'
             ? 512
             : 1024
@@ -158,9 +269,17 @@ export class ProceduralTextureBank {
             : baseSize;
       tex.minFilter = quality === 'eco' ? FILTER_LINEAR_MIPMAP_NEAREST : FILTER_LINEAR_MIPMAP_LINEAR;
       tex.anisotropy = quality === 'eco' ? 1 : 4;
+      if (tex.width === targetSize && tex.height === targetSize) continue;
       const canvas = paint(targetSize);
       tex.resize(targetSize, targetSize);
-      tex.setSource(canvas);
+      if (alphaMipChain) {
+        const chain = buildAlphaCoverageMipChain(canvas, 0.42);
+        for (let lvl = 0; lvl < chain.length; lvl++) {
+          tex.setSource(chain[lvl], lvl);
+        }
+      } else {
+        tex.setSource(canvas);
+      }
       tex.upload();
     }
   }
@@ -617,31 +736,34 @@ export class ProceduralTextureBank {
     const [canvas, ctx] = makeCanvas(size);
     const rng = createDeterministicRng(4049);
     const half = size * 0.5;
+    const pad = half * 0.08;
     ctx.clearRect(0, 0, size, size);
 
-    // Tile (0,0): Scots Pine needle sprigs radiating along fine twigs (alpha cutout)
+    // Tile (0,0): Scots Pine needle sprigs radiating along woody shoots (inset inside tile for 0 square edges)
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, half, half);
+    ctx.rect(pad, pad, half - pad * 2, half - pad * 2);
     ctx.clip();
     const drawTwigSprig = (cx: number, cy: number, ang: number, len: number) => {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(ang);
       ctx.strokeStyle = '#6E4C2E';
-      ctx.lineWidth = Math.max(2, size / 135);
+      ctx.lineWidth = Math.max(2, size / 180);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(0, len * 0.45);
-      ctx.lineTo(0, -len * 0.5);
+      ctx.moveTo(0, len * 0.42);
+      ctx.lineTo(0, -len * 0.48);
       ctx.stroke();
-      const needleCount = 26;
+      const needleCount = 34;
       for (let i = 0; i < needleCount; i++) {
-        const y = len * (0.4 - (i / needleCount) * 0.9);
+        const y = len * (0.38 - (i / needleCount) * 0.85);
         const side = i % 2 === 0 ? -1 : 1;
-        const spread = (0.38 + rng() * 0.52) * side;
-        const nLen = len * (0.28 + rng() * 0.24);
-        ctx.strokeStyle = rng() > 0.45 ? '#DCF2CC' : '#B8DE9E';
-        ctx.lineWidth = Math.max(1.8, size / 120);
+        const spread = (0.42 + rng() * 0.48) * side;
+        const nLen = len * (0.24 + rng() * 0.22);
+        ctx.strokeStyle =
+          rng() > 0.55 ? '#EAF7D8' : rng() > 0.25 ? '#CDEAA8' : '#A9D682';
+        ctx.lineWidth = Math.max(1.8, size / 170);
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(Math.sin(spread) * nLen, y - Math.cos(spread) * nLen);
@@ -649,87 +771,164 @@ export class ProceduralTextureBank {
       }
       ctx.restore();
     };
-    drawTwigSprig(half * 0.5, half * 0.55, 0, half * 0.72);
-    drawTwigSprig(half * 0.34, half * 0.56, -0.58, half * 0.56);
-    drawTwigSprig(half * 0.66, half * 0.56, 0.58, half * 0.56);
+    drawTwigSprig(half * 0.5, half * 0.56, 0, half * 0.64);
+    drawTwigSprig(half * 0.34, half * 0.56, -0.54, half * 0.48);
+    drawTwigSprig(half * 0.66, half * 0.56, 0.54, half * 0.48);
     ctx.restore();
 
-    // Tile (1,0): Broadleaf Oak lobed leaf cluster (alpha cutout)
+    // Tile (1,0): Detailed Oak lobed leaves with central midrib + lateral branching veins
     ctx.save();
     ctx.beginPath();
-    ctx.rect(half, 0, half, half);
+    ctx.rect(half + pad, pad, half - pad * 2, half - pad * 2);
     ctx.clip();
-    const drawLeaf = (
+    const drawLobedOakLeaf = (
       lx: number,
       ly: number,
       ang: number,
       lw: number,
       lh: number,
       fill: string,
-      vein: string,
+      veinCol: string,
+    ) => {
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(ang);
+      // Petiole stem
+      ctx.strokeStyle = '#6A5236';
+      ctx.lineWidth = Math.max(1.5, size / 300);
+      ctx.beginPath();
+      ctx.moveTo(0, lh * 0.58);
+      ctx.lineTo(0, lh * 0.4);
+      ctx.stroke();
+
+      // Lobed silhouette (5-lobe sinuous oak contour)
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      const steps = 32;
+      for (let s = 0; s <= steps; s++) {
+        const t = (s / steps) * Math.PI * 2;
+        const lobeMod = 0.78 + 0.24 * Math.sin(t * 5 - Math.PI * 0.5);
+        const taper = 0.68 + 0.32 * Math.sin(Math.max(0, Math.min(Math.PI, t)));
+        const px = Math.sin(t) * lw * 0.56 * lobeMod * (t > Math.PI ? 1 : 1) * (0.75 + 0.25 * taper);
+        const py = -Math.cos(t) * lh * 0.5;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp midrib + 4 pairs of branching lateral veins
+      ctx.strokeStyle = veinCol;
+      ctx.lineWidth = Math.max(1.4, size / 320);
+      ctx.beginPath();
+      ctx.moveTo(0, lh * 0.46);
+      ctx.lineTo(0, -lh * 0.42);
+      for (let v = -2; v <= 1; v++) {
+        const vy = lh * (0.24 - (v + 2) * 0.16);
+        const vw = lw * (0.34 - Math.abs(v) * 0.04);
+        ctx.moveTo(0, vy);
+        ctx.lineTo(-vw, vy - lh * 0.1);
+        ctx.moveTo(0, vy);
+        ctx.lineTo(vw, vy - lh * 0.1);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+    const oakCx = half * 1.5;
+    const oakCy = half * 0.52;
+    ctx.strokeStyle = '#6B5237';
+    ctx.lineWidth = Math.max(2, size / 240);
+    ctx.beginPath();
+    ctx.moveTo(oakCx, oakCy + half * 0.24);
+    ctx.lineTo(oakCx, oakCy - half * 0.08);
+    ctx.stroke();
+    const oakAngles = [-1.45, -0.82, -0.22, 0.34, 0.92, 1.48, -2.05, 2.08, 0.04];
+    for (let i = 0; i < oakAngles.length; i++) {
+      const a = oakAngles[i];
+      const r = i === 8 ? half * 0.04 : half * (0.17 + (i % 2) * 0.05);
+      drawLobedOakLeaf(
+        oakCx + Math.sin(a) * r,
+        oakCy - Math.cos(a) * r,
+        a * 0.85,
+        half * 0.21,
+        half * 0.32,
+        i % 3 === 0 ? '#EEF9DB' : i % 2 === 0 ? '#D4ECC0' : '#B8DC9E',
+        'rgba(82, 124, 54, 0.72)',
+      );
+    }
+    ctx.restore();
+
+    // Tile (0,1): Silver Birch serrated leaves with visible herringbone veins
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad, half + pad, half - pad * 2, half - pad * 2);
+    ctx.clip();
+    const drawSerratedBirchLeaf = (
+      lx: number,
+      ly: number,
+      ang: number,
+      lw: number,
+      lh: number,
+      fill: string,
+      veinCol: string,
     ) => {
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
       ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.moveTo(0, lh * 0.5);
-      ctx.bezierCurveTo(-lw * 0.7, lh * 0.22, -lw * 0.6, -lh * 0.28, 0, -lh * 0.5);
-      ctx.bezierCurveTo(lw * 0.6, -lh * 0.28, lw * 0.7, lh * 0.22, 0, lh * 0.5);
+      const segs = 28;
+      for (let s = 0; s <= segs; s++) {
+        const u = s / segs;
+        const a = u * Math.PI * 2;
+        const tipSharp = u < 0.1 || u > 0.9 ? 0.65 : 1.0;
+        const tooth = 1 + (s % 2 === 0 ? 0.08 : -0.07);
+        const rx = Math.sin(a) * lw * 0.52 * tooth * tipSharp * (Math.cos(a) < 0 ? 1.1 : 0.86);
+        const ry = -Math.cos(a) * lh * 0.5;
+        if (s === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = vein;
-      ctx.lineWidth = Math.max(1.2, size / 240);
+
+      // Central midrib + herringbone lateral leaf veins
+      ctx.strokeStyle = veinCol;
+      ctx.lineWidth = Math.max(1.2, size / 340);
       ctx.beginPath();
       ctx.moveTo(0, lh * 0.44);
-      ctx.lineTo(0, -lh * 0.38);
+      ctx.lineTo(0, -lh * 0.42);
+      for (let v = 0; v < 4; v++) {
+        const vy = lh * (0.26 - v * 0.16);
+        const vw = lw * (0.34 - v * 0.055);
+        ctx.moveTo(0, vy);
+        ctx.lineTo(-vw, vy - lh * 0.11);
+        ctx.moveTo(0, vy);
+        ctx.lineTo(vw, vy - lh * 0.11);
+      }
       ctx.stroke();
       ctx.restore();
     };
-    const oakCx = half * 1.5;
-    const oakCy = half * 0.5;
-    const oakAngles = [-1.4, -0.8, -0.25, 0.3, 0.85, 1.45, -2.1, 2.15, 0.0];
-    for (let i = 0; i < oakAngles.length; i++) {
-      const a = oakAngles[i];
-      const r = i === 8 ? 0 : half * (0.17 + (i % 2) * 0.05);
-      drawLeaf(
-        oakCx + Math.sin(a) * r,
-        oakCy - Math.cos(a) * r,
-        a * 0.85,
-        half * 0.22,
-        half * 0.36,
-        i % 3 === 0 ? '#E8F6D5' : i % 2 === 0 ? '#D4ECC0' : '#BDDCA5',
-        'rgba(88, 130, 62, 0.55)',
-      );
-    }
-    ctx.restore();
-
-    // Tile (0,1): Silver Birch delicate serrated clusters (alpha cutout)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, half, half, half);
-    ctx.clip();
     const bCx = half * 0.5;
     const bCy = half * 1.5;
     ctx.strokeStyle = '#6D5D4E';
-    ctx.lineWidth = Math.max(1.4, size / 210);
+    ctx.lineWidth = Math.max(1.6, size / 230);
     for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * Math.PI * 2 + (rng() - 0.5) * 0.3;
-      const dist = half * (0.12 + rng() * 0.19);
+      const a = (i / 11) * Math.PI * 2 + (rng() - 0.5) * 0.25;
+      const dist = half * (0.11 + rng() * 0.16);
       const px = bCx + Math.cos(a) * dist;
       const py = bCy + Math.sin(a) * dist;
       ctx.beginPath();
       ctx.moveTo(bCx, bCy + half * 0.06);
       ctx.lineTo(px, py);
       ctx.stroke();
-      drawLeaf(
+      drawSerratedBirchLeaf(
         px,
         py,
         a + Math.PI * 0.5,
-        half * 0.14,
+        half * 0.145,
         half * 0.22,
-        i % 2 === 0 ? '#F2FAD8' : '#DCF0B4',
-        'rgba(105, 138, 62, 0.45)',
+        i % 2 === 0 ? '#F4FBE0' : '#DAEEB4',
+        'rgba(96, 134, 52, 0.7)',
       );
     }
     ctx.restore();
