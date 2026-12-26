@@ -3,6 +3,7 @@ import { Entity, Quat, Vec3 } from 'playcanvas';
 import { TerrainField, DEFAULT_CELL_SIZE, type ProtectedFootprint } from '../src/world/terrain';
 import { CollisionWorld, type DynamicVehicleCollider } from '../src/world/collisionWorld';
 import { VehicleManager } from '../src/vehicles/vehicleManager';
+import { BIKE_FALL_CONFIG } from '../src/vehicles/bikeConfigs';
 import type {
   BoardingMountInfo,
   CameraTargetConfig,
@@ -380,5 +381,71 @@ describe('Part 1 collisions and boarding state machine', () => {
     const underDeck = world.resolveSweptCircleMotion(18, 0, 22, 0, 0.9, 10, 0, [], 'dirtBike', -0.5, 1.1);
     expect(underDeck.collided).toBe(true);
     expect(underDeck.hitTag).toBe('bridge-pier');
+  });
+
+  it('rides over small rocks, climbs medium climbable ledges cleanly, and respects configurable bike fall limits', () => {
+    const world = new CollisionWorld(100);
+    world.addStaticObstacle({
+      id: 'small-rock',
+      kind: 'circle',
+      x: 0,
+      z: 4,
+      radius: 1.0,
+      minY: 0,
+      maxY: 0.42,
+      climbable: true,
+      topY: 0.4,
+    });
+    world.addStaticObstacle({
+      id: 'med-ledge',
+      kind: 'circle',
+      x: 0,
+      z: 9,
+      radius: 1.4,
+      minY: 0,
+      maxY: 1.02,
+      climbable: true,
+      topY: 0.95,
+    });
+    world.addStaticObstacle({
+      id: 'tall-boulder',
+      kind: 'circle',
+      x: 0,
+      z: 15,
+      radius: 1.4,
+      minY: 0,
+      maxY: 2.8,
+      climbable: false,
+    });
+
+    // Small bump passes without blocking even with smallBumpStepM
+    const smallPass = world.resolveSweptCircleMotion(0, 2.5, 0, 4.0, 0.88, 0, 5, [], 'dirtBike', 0, 1.65, {
+      vehicleY: 0,
+      maxStepM: BIKE_FALL_CONFIG.smallBumpStepM,
+    });
+    expect(smallPass.collided).toBe(false);
+    expect(world.sampleDriveSurfaceHeight(0, 4.0, 0, 0, BIKE_FALL_CONFIG.smallBumpStepM)).toBeCloseTo(0.4, 2);
+
+    // Medium rock blocks when moving too slowly / without throttle climb allowance, climbs when throttling
+    const medBlocked = world.resolveSweptCircleMotion(0, 7.0, 0, 9.0, 0.88, 0, 2, [], 'dirtBike', 0, 1.65, {
+      vehicleY: 0,
+      maxStepM: BIKE_FALL_CONFIG.smallBumpStepM,
+    });
+    expect(medBlocked.collided).toBe(true);
+    const medClimb = world.resolveSweptCircleMotion(0, 7.0, 0, 9.0, 0.88, 0, 8, [], 'dirtBike', 0, 1.65, {
+      vehicleY: 0,
+      maxStepM: BIKE_FALL_CONFIG.maxMediumClimbStepM,
+    });
+    expect(medClimb.collided).toBe(false);
+    expect(world.sampleDriveSurfaceHeight(0, 9.0, 0, 0, BIKE_FALL_CONFIG.maxMediumClimbStepM)).toBeCloseTo(0.95, 2);
+
+    // Tall un-climbable boulder always blocks horizontally & fall config bounds stay valid
+    const tallBlocked = world.resolveSweptCircleMotion(0, 13.0, 0, 15.0, 0.88, 0, 18, [], 'dirtBike', 0, 1.65, {
+      vehicleY: 0,
+      maxStepM: BIKE_FALL_CONFIG.maxMediumClimbStepM,
+    });
+    expect(tallBlocked.collided).toBe(true);
+    expect(BIKE_FALL_CONFIG.lowSpeedBumpImmuneMs).toBeLessThan(BIKE_FALL_CONFIG.minHardImpactSpeedMs);
+    expect(BIKE_FALL_CONFIG.headOnImpactDotMin).toBeGreaterThan(0.5);
   });
 });

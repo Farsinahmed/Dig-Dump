@@ -25,6 +25,13 @@ import type {
   VehicleSaveData,
 } from './types';
 
+export const JEEP_CLIMB_CONFIG = {
+  smallBumpStepM: 0.56,
+  maxMediumClimbStepM: 1.32,
+  rollBodyScale: 1.18,
+  gripClimbRetention: 0.85,
+} as const;
+
 const WHEEL_RADIUS = 0.56;
 const WHEEL_WIDTH = 0.38;
 const WHEEL_OFFSETS: readonly [number, number][] = [
@@ -563,6 +570,11 @@ export class OffRoadJeep implements IVehicle {
       vz += water.flowZ * water.flowSpeed * flowWeight;
     }
 
+    const climbStepM =
+      !passive && (Math.abs(throttle) > 0.15 || Math.abs(this.speed) > 2.8)
+        ? JEEP_CLIMB_CONFIG.maxMediumClimbStepM
+        : JEEP_CLIMB_CONFIG.smallBumpStepM;
+
     if (Math.hypot(vx, vz) > 0.03) {
       const prevX = this.pos.x;
       const prevZ = this.pos.z;
@@ -571,8 +583,8 @@ export class OffRoadJeep implements IVehicle {
         prevZ,
         prevX + vx * dt,
         prevZ + vz * dt,
-        1.18,
-        2.08,
+        1.14,
+        2.02,
         activeYawRad,
         vx,
         vz,
@@ -580,24 +592,39 @@ export class OffRoadJeep implements IVehicle {
         this.id,
         this.pos.y,
         this.pos.y + 2.2,
+        { vehicleY: this.pos.y, maxStepM: climbStepM },
       );
       this.pos.x = res.x;
       this.pos.z = res.z;
       if (res.collided) {
-        this.speed *= 0.3;
+        const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
+        const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.45, 0.58, 0.92);
+        this.speed *= keepFrac;
+        if (hitDot < 0.72 && Math.abs(this.speed) > 1.2) {
+          const cross = afwdX * res.normalZ - afwdZ * res.normalX;
+          this.yawDeg += Math.sign(cross || 1) * 14 * dt;
+        }
       }
     }
 
     this.speedKmh = Math.abs(this.speed) * 3.6;
 
-    // 4-corner long-travel off-road coil spring suspension
+    // 4-corner long-travel off-road coil spring suspension tracking both terrain & climbable rocks
     const rightX = Math.cos(activeYawRad);
     const rightZ = -Math.sin(activeYawRad);
-    const hFL = terrain.sampleHeight(this.pos.x + afwdX * 1.38 - rightX * 1.08, this.pos.z + afwdZ * 1.38 - rightZ * 1.08);
-    const hFR = terrain.sampleHeight(this.pos.x + afwdX * 1.38 + rightX * 1.08, this.pos.z + afwdZ * 1.38 + rightZ * 1.08);
-    const hRL = terrain.sampleHeight(this.pos.x - afwdX * 1.32 - rightX * 1.08, this.pos.z - afwdZ * 1.32 - rightZ * 1.08);
-    const hRR = terrain.sampleHeight(this.pos.x - afwdX * 1.32 + rightX * 1.08, this.pos.z - afwdZ * 1.32 + rightZ * 1.08);
-    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
+    const sampleCorner = (wx: number, wz: number) =>
+      collision.sampleDriveSurfaceHeight(
+        wx,
+        wz,
+        terrain.sampleHeight(wx, wz),
+        this.pos.y,
+        climbStepM,
+      );
+    const hFL = sampleCorner(this.pos.x + afwdX * 1.38 - rightX * 1.08, this.pos.z + afwdZ * 1.38 - rightZ * 1.08);
+    const hFR = sampleCorner(this.pos.x + afwdX * 1.38 + rightX * 1.08, this.pos.z + afwdZ * 1.38 + rightZ * 1.08);
+    const hRL = sampleCorner(this.pos.x - afwdX * 1.32 - rightX * 1.08, this.pos.z - afwdZ * 1.32 - rightZ * 1.08);
+    const hRR = sampleCorner(this.pos.x - afwdX * 1.32 + rightX * 1.08, this.pos.z - afwdZ * 1.32 + rightZ * 1.08);
+    const centerY = sampleCorner(this.pos.x, this.pos.z);
 
     const targetGroundY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerY - 0.12);
     if (this.pos.y > targetGroundY + 0.12) {
@@ -618,8 +645,12 @@ export class OffRoadJeep implements IVehicle {
     const leftY = (hFL + hRL) * 0.5;
     const rightY = (hFR + hRR) * 0.5;
 
-    const targetPitch = clamp((Math.atan2(rearY - frontY, 2.7) * 180) / Math.PI, -38, 38);
-    const targetRoll = clamp((Math.atan2(rightY - leftY, 2.16) * 180) / Math.PI, -30, 30);
+    const targetPitch = clamp((Math.atan2(rearY - frontY, 2.7) * 180) / Math.PI, -40, 40);
+    const targetRoll = clamp(
+      ((Math.atan2(rightY - leftY, 2.16) * 180) / Math.PI) * JEEP_CLIMB_CONFIG.rollBodyScale,
+      -34,
+      34,
+    );
 
     this.pitchVel += ((targetPitch - this.pitchDeg) * 52 - this.pitchVel * 9.0) * dt;
     this.rollVel += ((targetRoll - this.rollDeg) * 52 - this.rollVel * 9.0) * dt;

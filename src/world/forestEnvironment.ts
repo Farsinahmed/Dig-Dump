@@ -661,6 +661,17 @@ export function buildForestEnvironment(
       geometry: built.geometry,
       transform: trsMatrix(rx, ry - 0.16, rz, 0, rYaw, 0),
     });
+    collision.addStaticObstacle({
+      id: `quarry-rubble-${i}`,
+      kind: 'circle',
+      x: rx,
+      z: rz,
+      radius: built.radius * 0.72,
+      minY: ry - 0.16,
+      maxY: ry + Math.min(0.62, built.height),
+      climbable: true,
+      topY: ry + Math.min(0.55, built.height * 0.72),
+    });
   }
 
   // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, clear of bays/paths/dig piles)
@@ -712,15 +723,17 @@ export function buildForestEnvironment(
     quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
 
     const estH = quarryScatterBase.height * sy * 0.85;
-    if (estH >= 0.32) {
+    if (estH >= 0.22) {
       collision.addStaticObstacle({
         id: `quarry-scatter-${nQuarryScatter}`,
         kind: 'circle',
         x: wx,
         z: wz,
-        radius: quarryScatterBase.radius * Math.max(sx, sz) * 0.72,
-        minY: wy - 0.5,
+        radius: quarryScatterBase.radius * Math.max(sx, sz) * 0.7,
+        minY: wy - 0.12 * sy,
         maxY: wy + estH,
+        climbable: estH <= 1.28,
+        topY: wy + estH * 0.85,
       });
     }
   }
@@ -1365,8 +1378,10 @@ export function buildForestEnvironment(
             x: wx,
             z: wz,
             radius: Math.max(0.65, colRadius),
-            minY: wy - 0.5,
+            minY: wy - 0.24,
             maxY: wy + colHeight,
+            climbable: colHeight <= 1.28,
+            topY: wy + Math.max(0.24, colHeight * 0.78),
           });
         }
 

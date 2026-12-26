@@ -21,15 +21,24 @@ export interface StaticCircleObstacle extends CircleFootprint {
   id: string;
   minY?: number;
   maxY?: number;
+  climbable?: boolean;
+  topY?: number;
 }
 
 export interface StaticObbObstacle extends ObbFootprint {
   id: string;
   minY?: number;
   maxY?: number;
+  climbable?: boolean;
+  topY?: number;
 }
 
 export type StaticObstacle = StaticCircleObstacle | StaticObbObstacle;
+
+export interface ClimbAllowance {
+  vehicleY: number;
+  maxStepM: number;
+}
 
 export type KnockOverKind = 'cone' | 'barrel' | 'log';
 
@@ -371,6 +380,59 @@ export class CollisionWorld {
   }
 
   /**
+   * Samples driveable ground elevation including small & medium climbable rocks/ledges
+   * so individual vehicle wheels follow stone contours and trigger suspension compression.
+   */
+  sampleDriveSurfaceHeight(
+    x: number,
+    z: number,
+    baseGroundY: number,
+    vehicleY = baseGroundY,
+    maxStepM = 1.25,
+  ): number {
+    let bestY = baseGroundY;
+    for (const list of [this.staticObstacles, this.streamedObstacles]) {
+      for (let i = 0; i < list.length; i++) {
+        const obs = list[i];
+        if (!obs.climbable) continue;
+        const baseY = obs.minY ?? baseGroundY;
+        const topY = obs.topY ?? obs.maxY ?? baseGroundY;
+        if (topY - vehicleY > maxStepM + 0.25) continue;
+
+        if (obs.kind === 'circle') {
+          const dx = x - obs.x;
+          const dz = z - obs.z;
+          const r2 = obs.radius * obs.radius;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= r2) continue;
+          const t = Math.sqrt(d2) / obs.radius;
+          const dome = Math.sqrt(Math.max(0.05, 1 - 0.72 * t * t));
+          const surfY = Math.max(baseGroundY, baseY + Math.max(0, topY - baseY) * dome);
+          if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
+            bestY = surfY;
+          }
+        } else {
+          const dx = x - obs.x;
+          const dz = z - obs.z;
+          const cos = Math.cos(-obs.yawRad);
+          const sin = Math.sin(-obs.yawRad);
+          const lx = Math.abs(dx * cos - dz * sin);
+          const lz = Math.abs(dx * sin + dz * cos);
+          if (lx >= obs.halfWidth || lz >= obs.halfLength) continue;
+          const edgeX = clamp((obs.halfWidth - lx) / 0.35, 0, 1);
+          const edgeZ = clamp((obs.halfLength - lz) / 0.35, 0, 1);
+          const ramp = Math.min(edgeX, edgeZ);
+          const surfY = Math.max(baseGroundY, baseGroundY + Math.max(0, topY - baseGroundY) * ramp);
+          if (surfY > bestY && surfY - vehicleY <= maxStepM + 0.25) {
+            bestY = surfY;
+          }
+        }
+      }
+    }
+    return bestY;
+  }
+
+  /**
    * Single-step circle resolution with vertical overlap check.
    */
   resolveCircleMotion(
@@ -383,6 +445,7 @@ export class CollisionWorld {
     selfId = '',
     minY = -10,
     maxY = 20,
+    climbAllowance?: ClimbAllowance,
   ): CollisionResolution {
     let rx = x;
     let rz = z;
@@ -419,6 +482,12 @@ export class CollisionWorld {
       for (let i = 0; i < list.length; i++) {
         const obs = list[i];
         if (!overlapsY(minY, maxY, obs.minY, obs.maxY)) continue;
+        if (climbAllowance && obs.climbable) {
+          const rockTop = obs.topY ?? obs.maxY ?? (climbAllowance.vehicleY + 1);
+          if (rockTop - climbAllowance.vehicleY <= climbAllowance.maxStepM) {
+            continue;
+          }
+        }
         const res = this.pushOutFromFootprint(rx, rz, radius, obs);
         if (res.hit) {
           rx = res.x;
@@ -467,6 +536,7 @@ export class CollisionWorld {
     selfId = '',
     minY = -10,
     maxY = 20,
+    climbAllowance?: ClimbAllowance,
   ): CollisionResolution {
     const dx = endX - startX;
     const dz = endZ - startZ;
@@ -495,6 +565,7 @@ export class CollisionWorld {
         selfId,
         minY,
         maxY,
+        climbAllowance,
       );
       curX = res.x;
       curZ = res.z;
@@ -533,6 +604,7 @@ export class CollisionWorld {
     selfId = '',
     minY = -10,
     maxY = 20,
+    climbAllowance?: ClimbAllowance,
   ): CollisionResolution {
     const dx = endX - startX;
     const dz = endZ - startZ;
@@ -571,6 +643,7 @@ export class CollisionWorld {
           selfId,
           minY,
           maxY,
+          climbAllowance,
         );
         if (res.collided) {
           cx += res.x - sx;

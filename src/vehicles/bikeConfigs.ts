@@ -2,6 +2,24 @@ import { PALETTE } from '../core/palette';
 
 export type BikeVariantId = 'scrambler' | 'trail' | 'motocross';
 
+/** Configurable thresholds for Dirt Bike climbing, bump immunity & crash/fall limits. */
+export const BIKE_FALL_CONFIG = {
+  /** Minimum horizontal speed (m/s) for a head-on obstacle collision to knock the bike down. */
+  minHardImpactSpeedMs: 17.5,
+  /** Below this speed (m/s), bumps and obstacle scrapes never cause a fall. */
+  lowSpeedBumpImmuneMs: 8.5,
+  /** Impact normal alignment |v · n| separating glancing slides (<) from head-on hits (>=). */
+  headOnImpactDotMin: 0.68,
+  /** Downward velocity (m/s, negative) that forces a fall on severe flat drop. */
+  hardLandingVelMs: -17.5,
+  /** Combined bad-pitch downward impact velocity threshold (m/s, negative). */
+  badLandingVelMs: -6.2,
+  /** Max small-rock bump height (m) rideable without throttle climb boost. */
+  smallBumpStepM: 0.48,
+  /** Max medium rock/ledge climb height (m) with throttle & suitable approach angle. */
+  maxMediumClimbStepM: 1.08,
+} as const;
+
 export interface BikeConfig {
   readonly id: BikeVariantId;
   readonly name: string;

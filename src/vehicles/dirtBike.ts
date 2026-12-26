@@ -18,6 +18,7 @@ import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionW
 import type { WheelBatcher } from './wheelBatcher';
 import {
   BIKE_CONFIGS,
+  BIKE_FALL_CONFIG,
   getBikeConfigById,
   type BikeConfig,
   type BikeVariantId,
@@ -665,46 +666,89 @@ export class DirtBike implements IVehicle {
       this.speed *= 0.42;
     }
 
-    // Swept collision resolution: prevents high-speed tunneling past arm/bed/trees
+    // Swept collision with climbable small/medium rock override & glancing slide
     const prevX = this.pos.x;
     const prevZ = this.pos.z;
     const preHitSpeed = Math.abs(this.speed);
+    const hasClimbThrottle =
+      !passive && (Math.abs(activeThrottle) > 0.25 || preHitSpeed > 4.2);
+    const climbLimitM = hasClimbThrottle
+      ? BIKE_FALL_CONFIG.maxMediumClimbStepM
+      : BIKE_FALL_CONFIG.smallBumpStepM;
+
     const res = collision.resolveSweptCircleMotion(
       prevX,
       prevZ,
       prevX + vx * dt,
       prevZ + vz * dt,
-      0.95,
+      0.88,
       vx,
       vz,
       otherVehicles,
       this.id,
       this.pos.y,
       this.pos.y + 1.65,
+      { vehicleY: this.pos.y, maxStepM: climbLimitM },
     );
     this.pos.x = res.x;
     this.pos.z = res.z;
     if (res.collided) {
-      if (!passive && preHitSpeed > 15.5) {
+      const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
+      const isHeadOn = hitDot >= BIKE_FALL_CONFIG.headOnImpactDotMin;
+      if (
+        !passive &&
+        isHeadOn &&
+        preHitSpeed >= BIKE_FALL_CONFIG.minHardImpactSpeedMs &&
+        preHitSpeed >= BIKE_FALL_CONFIG.lowSpeedBumpImmuneMs
+      ) {
         this.triggerCrash(preHitSpeed, this.lastSteer >= 0 ? 1 : -1);
         return;
-      } else {
-        this.speed *= 0.3;
+      }
+      // Glancing contact slides cleanly keeping most forward speed; head-on rebounds smoothly
+      const keepFrac = isHeadOn ? 0.24 : clamp(1 - hitDot * 0.48, 0.55, 0.92);
+      this.speed *= keepFrac;
+      if (!isHeadOn && Math.abs(this.speed) > 1.2) {
+        const cross = fwdX * res.normalZ - fwdZ * res.normalX;
+        this.yawDeg += Math.sign(cross || 1) * 18 * dt;
       }
     }
 
-    // 2-wheel height sampling
-    const frontY = terrain.sampleHeight(
-      this.pos.x + fwdX * WHEEL_BASE_HALF,
-      this.pos.z + fwdZ * WHEEL_BASE_HALF,
+    // 2-wheel height sampling across terrain + climbable rocks & ledges
+    const fx = this.pos.x + fwdX * WHEEL_BASE_HALF;
+    const fz = this.pos.z + fwdZ * WHEEL_BASE_HALF;
+    const rx = this.pos.x - fwdX * WHEEL_BASE_HALF;
+    const rz = this.pos.z - fwdZ * WHEEL_BASE_HALF;
+    const frontY = collision.sampleDriveSurfaceHeight(
+      fx,
+      fz,
+      terrain.sampleHeight(fx, fz),
+      this.pos.y,
+      climbLimitM,
     );
-    const rearY = terrain.sampleHeight(
-      this.pos.x - fwdX * WHEEL_BASE_HALF,
-      this.pos.z - fwdZ * WHEEL_BASE_HALF,
+    const rearY = collision.sampleDriveSurfaceHeight(
+      rx,
+      rz,
+      terrain.sampleHeight(rx, rz),
+      this.pos.y,
+      climbLimitM,
     );
-    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
+    const centerY = collision.sampleDriveSurfaceHeight(
+      this.pos.x,
+      this.pos.z,
+      terrain.sampleHeight(this.pos.x, this.pos.z),
+      this.pos.y,
+      climbLimitM,
+    );
     const wheelGroundY = Math.max((frontY + rearY) * 0.5, centerY - 0.08);
     const terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
+
+    // Rider weight-shift / standing up on pegs when climbing ledges/rocks or jumping
+    const climbingEffort = clamp((frontY - rearY) * 1.4, 0, 1);
+    const standTarget = !this.grounded ? 1.0 : climbingEffort > 0.2 ? climbingEffort : 0;
+    const seatLift = standTarget * 0.22;
+    const seatShiftZ = standTarget * 0.16;
+    this.seatAnchor.setLocalPosition(0, 0.78 + seatLift, -0.18 + seatShiftZ);
+    this.seatAnchor.setLocalEulerAngles(-standTarget * 15, 0, 0);
 
     if (this.grounded) {
       const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
@@ -725,19 +769,27 @@ export class DirtBike implements IVehicle {
         const impactVel = this.verticalVel;
         this.pos.y = wheelGroundY;
         const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
-        if (!passive && ((badLanding && impactVel < -5.5) || impactVel < -16.5)) {
+        if (
+          !passive &&
+          ((badLanding && impactVel < BIKE_FALL_CONFIG.badLandingVelMs) ||
+            impactVel < BIKE_FALL_CONFIG.hardLandingVelMs)
+        ) {
           this.suspensionSquat = -0.22;
           this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
           return;
         }
         // Absorb jump compression in bike suspension
-        this.suspensionVel = clamp(impactVel * 0.28, -3.5, 0);
+        this.suspensionVel = clamp(impactVel * 0.34, -4.0, 0);
         this.verticalVel = 0;
         this.grounded = true;
         this.airPitchOffsetDeg = 0;
       }
       this.pitchDeg += (terrainPitchDeg + this.airPitchOffsetDeg - this.pitchDeg) * (1 - Math.exp(-8 * dt));
     } else {
+      const stepDelta = wheelGroundY - this.pos.y;
+      if (stepDelta > 0.04) {
+        this.suspensionVel -= Math.min(4.2, stepDelta * 12);
+      }
       this.pos.y = wheelGroundY;
       this.verticalVel = 0;
       this.pitchDeg += (terrainPitchDeg + this.wheelieDeg - this.pitchDeg) * (1 - Math.exp(-15 * dt));
