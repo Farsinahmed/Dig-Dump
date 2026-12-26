@@ -710,20 +710,31 @@ export function buildForestEnvironment(
     });
   }
 
-  // Scattered low flat slabs, chipped rubble & floor gravel clusters along wall feet & gravel zone (non-blocking)
+  // Scattered low flat slabs, embedded rock ledges, chipped rubble & floor stones across quarry base
   const quarryRubbleSpots: Array<[number, number, number, RockShapeKind, number]> = [
-    [-29.5, -10.5, 1.1, 'flatSlab', 18],
-    [-29, 2.5, 1.2, 'rubbleCluster', 85],
-    [-27.5, 12, 1.0, 'rubbleCluster', 140],
-    [-24, 24.5, 1.25, 'flatSlab', 220],
-    [-19, 26, 1.15, 'rubbleCluster', 40],
-    [-3.5, 27, 1.2, 'flatSlab', 110],
-    [14.5, 23.5, 1.05, 'rubbleCluster', 290],
-    [17, -18, 1.1, 'rubbleCluster', 65],
-    [22.5, -17, 1.2, 'flatSlab', 155],
-    [-13, -27.5, 1.05, 'rubbleCluster', 250],
+    [-29.5, -10.5, 1.15, 'flatSlab', 18],
+    [-29, 2.5, 1.25, 'rubbleCluster', 85],
+    [-27.5, 12, 1.1, 'rubbleCluster', 140],
+    [-24, 24.5, 1.35, 'flatSlab', 220],
+    [-19, 26, 1.2, 'rubbleCluster', 40],
+    [-3.5, 27, 1.25, 'flatSlab', 110],
+    [14.5, 23.5, 1.1, 'rubbleCluster', 290],
+    [17, -18, 1.15, 'rubbleCluster', 65],
+    [22.5, -17, 1.25, 'flatSlab', 155],
+    [-13, -27.5, 1.1, 'rubbleCluster', 250],
     [-28.5, -15, 0.95, 'sharpChunk', 310],
-    [-21, 9, 0.9, 'rubbleCluster', 75],
+    [-21, 9, 0.95, 'rubbleCluster', 75],
+    [-24.5, -2.5, 1.35, 'flatSlab', 105],
+    [-26.2, 6.2, 1.2, 'flatSlab', 240],
+    [-22.5, -10.0, 0.9, 'rubbleCluster', 35],
+    [-16.5, 22.8, 1.15, 'flatSlab', 62],
+    [-5.0, 23.5, 1.2, 'rubbleCluster', 148],
+    [4.2, 22.0, 1.3, 'flatSlab', 185],
+    [21.8, 16.5, 1.1, 'rubbleCluster', 274],
+    [24.5, -10.2, 1.25, 'flatSlab', 330],
+    [12.0, -25.8, 1.1, 'rubbleCluster', 92],
+    [-4.5, -26.2, 1.15, 'flatSlab', 12],
+    [-29.0, -20.5, 1.0, 'rubbleCluster', 202],
   ];
   for (let i = 0; i < quarryRubbleSpots.length; i++) {
     const [rx, rz, rs, rKind, rYaw] = quarryRubbleSpots[i];
@@ -732,16 +743,80 @@ export function buildForestEnvironment(
       kind: rKind,
       seed: 4400 + i * 29,
       scaleX: rs,
-      scaleY: rs * 0.55,
+      scaleY: rs * 0.48,
       scaleZ: rs,
       mossAmount: 0,
       crackAmount: 0.9,
     });
     quarryRubbleParts.push({
       geometry: built.geometry,
-      transform: trsMatrix(rx, ry - 0.14, rz, 0, rYaw, 0),
+      transform: trsMatrix(rx, ry - 0.16, rz, 0, rYaw, 0),
     });
   }
+
+  // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, clear of bays/paths/dig piles)
+  const quarryScatterBase = buildFracturedRockGeometry({
+    kind: 'sharpChunk',
+    seed: 5511,
+    scaleX: 0.72,
+    scaleY: 0.56,
+    scaleZ: 0.68,
+    mossAmount: 0,
+    crackAmount: 0.94,
+  });
+  const quarryScatterMesh = mergeGeometries(device, [{ geometry: quarryScatterBase.geometry }], true);
+  const MAX_QUARRY_SCATTER = 72;
+  const quarryScatter = makeInstancedEntity(
+    device,
+    'QuarryScatteredRocks',
+    quarryScatterMesh,
+    boulderMat,
+    MAX_QUARRY_SCATTER,
+    false,
+  );
+  const qsPos = new Vec3();
+  const qsRot = new Quat();
+  const qsScl = new Vec3();
+  const qsMat = new Mat4();
+  let nQuarryScatter = 0;
+  for (let i = 0; i < 120 && nQuarryScatter < MAX_QUARRY_SCATTER; i++) {
+    const ang = hash2d(i, 19, 1) * Math.PI * 2;
+    const rad = 18.5 + hash2d(i, 23, 2) * 19.5;
+    const wx = Math.cos(ang) * rad;
+    const wz = Math.sin(ang) * rad;
+    // Keep vehicle parking bays, workstation doorway, east bridge road, SE ramp, and dig stockpiles clear
+    if (wx >= -21 && wx <= 13 && wz >= -27 && wz <= 5) continue;
+    if (Math.hypot(wx + 24, wz + 19.5) < 7.2) continue;
+    if (wx > 10 && Math.abs(wz) < 10.2) continue;
+    if (wx > 3 && wz > 9.5 && wz < 27) continue;
+    if (Math.hypot(wx + 14, wz - 14) < 9.2 || Math.hypot(wx - 14, wz - 18) < 8.8 || Math.hypot(wx - 12, wz + 24) < 8.2) continue;
+
+    const wy = terrain.sampleRawGroundHeight(wx, wz);
+    const sRoll = hash2d(i, 41, 3);
+    const sx = 0.52 + sRoll * 1.15;
+    const sy = 0.36 + hash2d(i, 43, 4) * 0.92;
+    const sz = 0.52 + hash2d(i, 47, 5) * 1.1;
+    qsPos.set(wx, wy - 0.12 * sy, wz);
+    qsRot.setFromEulerAngles((hash2d(i, 53, 6) - 0.5) * 18, hash2d(i, 59, 7) * 360, (hash2d(i, 61, 8) - 0.5) * 16);
+    qsScl.set(sx, sy, sz);
+    qsMat.setTRS(qsPos, qsRot, qsScl);
+    quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
+
+    const estH = quarryScatterBase.height * sy * 0.85;
+    if (estH >= 0.32) {
+      collision.addStaticObstacle({
+        id: `quarry-scatter-${nQuarryScatter}`,
+        kind: 'circle',
+        x: wx,
+        z: wz,
+        radius: quarryScatterBase.radius * Math.max(sx, sz) * 0.72,
+        minY: wy - 0.5,
+        maxY: wy + estH,
+      });
+    }
+  }
+  uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter);
+  root.addChild(quarryScatter.entity);
 
   const quarryWallMeshHi = mergeGeometries(device, quarryWallParts, true);
   const quarryWallMeshLo = mergeGeometries(device, quarryWallLowParts, true);
@@ -1556,6 +1631,7 @@ export function buildForestEnvironment(
       rockBoulders.vb.destroy();
       rockSlabs.vb.destroy();
       rockChunks.vb.destroy();
+      quarryScatter.vb.destroy();
       logs.vb.destroy();
       riverMesh.destroy();
       root.destroy();

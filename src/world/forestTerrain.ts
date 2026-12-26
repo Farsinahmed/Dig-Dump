@@ -375,19 +375,28 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     }
   }
 
-  // Construction yard flat leveling (y = 0.25) + stepped quarry terraces along West/North-West/South-West rim
-  base = base * (1 - clearingFactor) + 0.25 * clearingFactor;
+  // Construction yard quarry floor leveling + subtle uneven fractured stone undulations
+  const isWorkstationPad = Math.hypot(x + 24, z + 20) < 6.4;
+  const isVehicleBayApron = x >= -20 && x <= 12 && z >= -26 && z <= 4;
+  const quarryMicro =
+    clearingFactor > 0.2 && !isWorkstationPad && !isVehicleBayApron
+      ? (Math.sin(x * 0.44 + z * 0.21) * Math.cos(z * 0.41 - x * 0.17) * 0.09 +
+          Math.cos(x * 0.92 - z * 0.85) * 0.045) *
+        clearingFactor
+      : 0;
+  base = base * (1 - clearingFactor) + (0.25 + quarryMicro) * clearingFactor;
 
   const isEastBridgeRoad = x > 14 && Math.abs(z) < 10.5;
   const nearWorkstation = Math.hypot(x + 24, z + 20) < 6.2;
   const onQuarryArc = (x < 16 || Math.abs(z) > 13) && !isEastBridgeRoad && !nearWorkstation;
   if (onQuarryArc && baseDist > 24 && baseDist < 48) {
-    // 2 stepped quarry rock terraces with accessible south-east drive ramp (z > 10 && x > 6)
+    // Irregular broken quarry bench ledges (varied heights with natural rock shelves)
     const isRampGap = x > 4 && z > 12 && z < 26;
     if (!isRampGap) {
+      const shelfWave = 0.82 + 0.34 * Math.sin(x * 0.19 - z * 0.17);
       const bench1 = smoothstep(25.5, 29.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
       const bench2 = smoothstep(32.5, 36.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
-      base = Math.max(base, 0.25 + bench1 * 1.9 + bench2 * 2.15);
+      base = Math.max(base, 0.25 + (bench1 * 1.9 + bench2 * 2.15) * shelfWave);
     }
   }
 
@@ -1539,10 +1548,20 @@ export class ForestTerrain implements TerrainSurface {
         } else if (proc.clearingFactor > 0.35 || proc.meadowFactor > 0.6) {
           const factor = Math.max(proc.clearingFactor, proc.meadowFactor * 0.7);
           const dBase = Math.hypot(wx, wz);
-          if (proc.clearingFactor > 0.35 && slope > 0.14) {
-            lerpColorBytes(COLOR_QUARRY_GRAVEL, COLOR_ROCK, smoothstep(0.14, 0.36, slope), slot.colors, l4);
-          } else if (proc.clearingFactor > 0.25 && dBase > 21) {
-            lerpColorBytes(COLOR_CLEARING, COLOR_QUARRY_GRAVEL, smoothstep(21, 31, dBase), slot.colors, l4);
+          if (proc.clearingFactor > 0.32 && dBase < 42) {
+            // Rocky crushed-stone & gravel quarry floor with darker stone seams and dusty haul paths
+            const gravelPatch =
+              0.5 + 0.5 * Math.sin(wx * 0.28 + Math.cos(wz * 0.23) * 1.4);
+            const isMainHaulLane =
+              (wx >= -12 && wx <= 42 && Math.abs(wz + 6) < 6.5) ||
+              (wx >= -20 && wx <= 10 && wz >= -24 && wz <= 0);
+            if (slope > 0.14) {
+              lerpColorBytes(COLOR_QUARRY_GRAVEL, COLOR_ROCK, smoothstep(0.14, 0.36, slope), slot.colors, l4);
+            } else if (isMainHaulLane && gravelPatch < 0.65) {
+              lerpColorBytes(COLOR_QUARRY_GRAVEL, COLOR_BANK_GRAVEL, 0.38 * gravelPatch, slot.colors, l4);
+            } else {
+              lerpColorBytes(COLOR_ROCK, COLOR_QUARRY_GRAVEL, 0.35 + gravelPatch * 0.65, slot.colors, l4);
+            }
           } else {
             lerpColorBytes(COLOR_GRASS_LUSH, COLOR_CLEARING, smoothstep(0.3, 0.9, factor), slot.colors, l4);
           }
