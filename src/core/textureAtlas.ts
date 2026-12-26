@@ -363,48 +363,84 @@ export class ProceduralTextureBank {
     const rng = createDeterministicRng(5150);
 
     // Cool neutral granite stone base so stone vertex colors (#A7A8A6/#7D7F80/#55585B) stay crisp grey
-    ctx.fillStyle = '#E6E7E5';
+    ctx.fillStyle = '#E0E1DF';
     ctx.fillRect(0, 0, size, size);
 
-    // Horizontal fractured bedding strata
-    for (let y = 0; y < size; y += Math.max(4, size / 22)) {
-      const shade = rng() > 0.5 ? 'rgba(255,255,255,0.2)' : 'rgba(62,65,70,0.18)';
-      ctx.fillStyle = shade;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      const amp = size * 0.018;
-      for (let x = 0; x <= size; x += size / 8) {
-        ctx.lineTo(x, y + Math.sin((x / size) * Math.PI * 2 + y * 0.14) * amp);
-      }
-      ctx.lineTo(size, y + size / 18);
-      ctx.lineTo(0, y + size / 18);
-      ctx.closePath();
-      ctx.fill();
+    // Irregular angular mineral patches & multi-angle fractured rock cells (zero horizontal marble lines!)
+    for (let i = 0; i < 64; i++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const rad = (0.06 + rng() * 0.14) * size;
+      const ang = rng() * Math.PI * 2;
+      const sides = 5 + Math.floor(rng() * 3);
+      const tone =
+        rng() > 0.55
+          ? 'rgba(255,255,255,0.16)'
+          : rng() > 0.25
+            ? 'rgba(84,88,92,0.17)'
+            : 'rgba(54,57,61,0.22)';
+      wrapDraw(size, (ox, oy) => {
+        ctx.fillStyle = tone;
+        ctx.beginPath();
+        for (let k = 0; k < sides; k++) {
+          const a = ang + (k / sides) * Math.PI * 2;
+          const rr = rad * (0.62 + (((k * 37 + i) % 10) / 10) * 0.55);
+          const px = cx + ox + Math.cos(a) * rr;
+          const py = cy + oy + Math.sin(a) * rr;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      });
     }
 
-    // Dark mineral cracks & chipped flecks
-    ctx.strokeStyle = 'rgba(34, 37, 42, 0.42)';
-    ctx.lineWidth = Math.max(1.2, size / 210);
-    for (let i = 0; i < 24; i++) {
-      const x = rng() * size;
-      const y = rng() * size;
+    // Deep branching irregular cracks in random directions + brighter chipped edge highlight alongside
+    for (let i = 0; i < 34; i++) {
+      const sx = rng() * size;
+      const sy = rng() * size;
+      const baseAng = rng() * Math.PI * 2;
+      const segs = 3 + Math.floor(rng() * 3);
+      const pts: Array<[number, number]> = [[sx, sy]];
+      let cx = sx;
+      let cy = sy;
+      let ang = baseAng;
+      for (let s = 0; s < segs; s++) {
+        ang += (rng() - 0.5) * 1.1;
+        const stepLen = (0.04 + rng() * 0.085) * size;
+        cx += Math.cos(ang) * stepLen;
+        cy += Math.sin(ang) * stepLen;
+        pts.push([cx, cy]);
+      }
+
       wrapDraw(size, (ox, oy) => {
+        ctx.strokeStyle = 'rgba(24, 26, 29, 0.58)';
+        ctx.lineWidth = Math.max(1.4, size / 145);
         ctx.beginPath();
-        ctx.moveTo(x + ox, y + oy);
-        const mx = x + ox + (rng() - 0.5) * size * 0.12;
-        const my = y + oy + (0.04 + rng() * 0.1) * size;
-        ctx.lineTo(mx, my);
-        ctx.lineTo(mx + (rng() - 0.5) * size * 0.14, my + (0.03 + rng() * 0.09) * size);
+        ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+        for (let k = 1; k < pts.length; k++) {
+          ctx.lineTo(pts[k][0] + ox, pts[k][1] + oy);
+        }
+        ctx.stroke();
+
+        // Subtle sunlit fracture rim beside deep crack
+        ctx.strokeStyle = 'rgba(245, 246, 244, 0.24)';
+        ctx.lineWidth = Math.max(0.8, size / 240);
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0] + ox + 1.5, pts[0][1] + oy - 1.2);
+        for (let k = 1; k < pts.length; k++) {
+          ctx.lineTo(pts[k][0] + ox + 1.5, pts[k][1] + oy - 1.2);
+        }
         ctx.stroke();
       });
     }
 
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 140; i++) {
       const fx = rng() * size;
       const fy = rng() * size;
-      const r = (1.4 + rng() * 3.2) * (size / 256);
-      ctx.fillStyle = rng() > 0.45 ? 'rgba(46,49,54,0.22)' : 'rgba(255,255,255,0.22)';
-      ctx.fillRect(fx, fy, r, r * 0.8);
+      const r = (1.2 + rng() * 3.0) * (size / 256);
+      ctx.fillStyle = rng() > 0.48 ? 'rgba(42,45,49,0.24)' : 'rgba(255,255,255,0.24)';
+      ctx.fillRect(fx, fy, r, r * 0.85);
     }
 
     return canvas;
@@ -413,32 +449,45 @@ export class ProceduralTextureBank {
   private paintRockNormal(size: number): HTMLCanvasElement {
     const [canvas, ctx] = makeCanvas(size);
     const rng = createDeterministicRng(5190);
-    // Flat tangent-space neutral normal (128, 128, 255)
     ctx.fillStyle = 'rgb(128, 128, 255)';
     ctx.fillRect(0, 0, size, size);
 
-    // Chiseled ridge facets & crack grooves encoded into RG normal offsets
-    for (let i = 0; i < 36; i++) {
+    // Chiseled angled rock facets & diagonal ridges encoded into RG normal offsets
+    for (let i = 0; i < 52; i++) {
       const x = rng() * size;
       const y = rng() * size;
-      const w = (10 + rng() * 28) * (size / 256);
-      const h = (5 + rng() * 16) * (size / 256);
-      const nr = Math.round(100 + rng() * 56);
-      const ng = Math.round(100 + rng() * 56);
+      const w = (8 + rng() * 24) * (size / 256);
+      const h = (7 + rng() * 22) * (size / 256);
+      const ang = rng() * Math.PI;
+      const nr = Math.round(92 + rng() * 72);
+      const ng = Math.round(92 + rng() * 72);
       wrapDraw(size, (ox, oy) => {
-        ctx.fillStyle = `rgb(${nr}, ${ng}, 235)`;
-        ctx.fillRect(x + ox, y + oy, w, h);
+        ctx.save();
+        ctx.translate(x + ox, y + oy);
+        ctx.rotate(ang);
+        ctx.fillStyle = `rgb(${nr}, ${ng}, 228)`;
+        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+        ctx.restore();
       });
     }
-    ctx.strokeStyle = 'rgb(88, 118, 210)';
-    ctx.lineWidth = Math.max(1.5, size / 128);
-    for (let i = 0; i < 18; i++) {
+    ctx.strokeStyle = 'rgb(74, 102, 198)';
+    ctx.lineWidth = Math.max(1.8, size / 110);
+    for (let i = 0; i < 28; i++) {
       const x = rng() * size;
       const y = rng() * size;
+      const ang = rng() * Math.PI * 2;
+      const len = (0.07 + rng() * 0.14) * size;
       wrapDraw(size, (ox, oy) => {
         ctx.beginPath();
         ctx.moveTo(x + ox, y + oy);
-        ctx.lineTo(x + ox + (rng() - 0.5) * size * 0.16, y + oy + size * 0.14);
+        ctx.lineTo(
+          x + ox + Math.cos(ang) * len * 0.55,
+          y + oy + Math.sin(ang) * len * 0.55,
+        );
+        ctx.lineTo(
+          x + ox + Math.cos(ang + 0.45) * len,
+          y + oy + Math.sin(ang + 0.45) * len,
+        );
         ctx.stroke();
       });
     }

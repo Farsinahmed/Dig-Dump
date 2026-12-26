@@ -25,7 +25,8 @@ export const ROCK_PALETTE = {
   lightGrey: '#A7A8A6',
   midGrey: '#7D7F80',
   darkGrey: '#55585B',
-  crackGrey: '#3E4144',
+  crackGrey: '#36383B',
+  wetDarkGrey: '#2C2F33',
   mossGreen: '#63764D',
 } as const;
 
@@ -37,6 +38,12 @@ export interface RockBuildOptions {
   scaleZ?: number;
   /** Moss tint [0..1] applied ONLY on forest rocks near damp/shaded forest terrain. */
   mossAmount?: number;
+  /** Fraction [0..1] controlling deep multi-directional fracture carving (~75% heavy, ~25% smoother contrast). */
+  crackAmount?: number;
+  /** Darker wet-stone tint [0..1] for splash zones near waterfall & riverbanks. */
+  wetAmount?: number;
+  /** Mesh detail level ('high' or 'low' for distant/mobile LOD). */
+  detailLevel?: 'high' | 'low';
 }
 
 export interface FracturedRockResult {
@@ -66,29 +73,83 @@ interface CutPlane {
   d: number;
 }
 
-function buildSubdividedCubeData(
+/**
+ * Deterministic 3-scale 3D rock height & irregular multi-directional fissure displacement field:
+ * - Scale 1: macro angular bulges and eroded concave hollows
+ * - Scale 2: medium broken granite chunks & protruding ledges
+ * - Scale 3: deep multi-directional V-shaped fracture cracks + ambient occlusion factor
+ */
+function sample3DRockField(
+  x: number,
+  y: number,
+  z: number,
+  seed: number,
+  crackWeight: number,
+): { disp: number; crackDepth: number; ao: number } {
+  const s1 = seed * 0.173;
+  const s2 = seed * 0.317;
+  const s3 = seed * 0.521;
+
+  // Domain warp coordinates slightly so fissures twist organically instead of forming straight lines
+  const warpX = x + Math.sin(y * 2.1 + z * 1.9 + s1) * 0.24;
+  const warpY = y + Math.cos(z * 2.3 - x * 1.8 + s2) * 0.22;
+  const warpZ = z + Math.sin(x * 2.0 + y * 2.2 - s3) * 0.24;
+
+  // Scale 1: Macro bulges & deep hollows
+  const macro =
+    Math.sin(warpX * 1.85 + s1) * Math.cos(warpY * 1.65 - s2) * 0.55 +
+    Math.cos(warpZ * 1.95 + warpX * 1.1 + s3) * 0.45;
+
+  // Scale 2: Medium angular rock chunks (sharp ridged waves)
+  const ridgeA = 1 - Math.abs(Math.sin(warpX * 3.9 + warpZ * 2.4 + s2));
+  const ridgeB = 1 - Math.abs(Math.cos(warpY * 4.2 - warpX * 2.7 + s1));
+  const chunk = (ridgeA * ridgeB - 0.32) * 0.9;
+
+  // Scale 3: Deep irregular cracks running across oblique/steep directions (never uniform grid slices)
+  const f1 = warpX * 3.4 + warpY * 2.1 - warpZ * 2.9 + s1 * 2.1;
+  const f2 = warpX * 2.3 - warpY * 3.8 + warpZ * 3.1 - s2 * 1.7;
+  const f3 = -warpX * 2.8 + warpY * 1.9 + warpZ * 3.6 + s3 * 1.4;
+  const c1 = clamp(1 - Math.abs(Math.sin(f1)) * 5.2, 0, 1);
+  const c2 = clamp(1 - Math.abs(Math.sin(f2)) * 5.6, 0, 1);
+  const c3 = clamp(1 - Math.abs(Math.sin(f3)) * 6.0, 0, 1);
+  const crackDepth = clamp(Math.max(c1, Math.max(c2, c3)) * crackWeight, 0, 1);
+
+  const disp = macro * 0.2 + chunk * 0.16 - crackDepth * 0.22;
+  const hollowOcc = macro < -0.15 ? clamp((-macro - 0.15) * 0.55, 0, 0.3) : 0;
+  const ao = clamp(1.0 - crackDepth * 0.58 - hollowOcc, 0.32, 1.0);
+
+  return { disp, crackDepth, ao };
+}
+
+function buildDisplacedRockData(
   subdiv: number,
   sx: number,
   sy: number,
   sz: number,
   cuts: readonly CutPlane[],
   noiseAmp: number,
+  crackWeight: number,
+  overhangBias: number,
   seed: number,
-): { verts: Float32Array; indices: number[] } {
+): { verts: Float32Array; crackDepths: Float32Array; aoFactors: Float32Array; indices: number[] } {
   const step = subdiv + 1;
   const rawPts: number[] = [];
+  const crackDepths: number[] = [];
+  const aoFactors: number[] = [];
   const indices: number[] = [];
 
-  // 6 cube faces projected smoothly onto an angular-ellipsoid shell
   const axes: Array<[number, number, number, number, number, number, number, number, number]> = [
-    // [normalX, normalY, normalZ, uAxisX, uAxisY, uAxisZ, vAxisX, vAxisY, vAxisZ]
-    [0, 1, 0, 1, 0, 0, 0, 0, -1], // +Y
-    [0, -1, 0, 1, 0, 0, 0, 0, 1], // -Y
-    [1, 0, 0, 0, 0, -1, 0, 1, 0], // +X
-    [-1, 0, 0, 0, 0, 1, 0, 1, 0], // -X
-    [0, 0, 1, 1, 0, 0, 0, 1, 0], // +Z
-    [0, 0, -1, -1, 0, 0, 0, 1, 0], // -Z
+    [0, 1, 0, 1, 0, 0, 0, 0, -1],
+    [0, -1, 0, 1, 0, 0, 0, 0, 1],
+    [1, 0, 0, 0, 0, -1, 0, 1, 0],
+    [-1, 0, 0, 0, 0, 1, 0, 1, 0],
+    [0, 0, 1, 1, 0, 0, 0, 1, 0],
+    [0, 0, -1, -1, 0, 0, 0, 1, 0],
   ];
+
+  const oAng = ((seed * 47) % 360) * (Math.PI / 180);
+  const oDirX = Math.cos(oAng);
+  const oDirZ = Math.sin(oAng);
 
   for (let f = 0; f < 6; f++) {
     const [fnx, fny, fnz, ux, uy, uz, vx, vy, vz] = axes[f];
@@ -102,23 +163,34 @@ function buildSubdividedCubeData(
         let y = fny + u * uy + v * vy;
         let z = fnz + u * uz + v * vz;
 
-        // Soft spherify (0.58 blends blocky box corners with faceted rock shell — never pyramidal!)
+        // Spherified shell (consistent along shared cube edges so zero cracks/gaps split faces apart)
         const len = Math.hypot(x, y, z) || 1;
-        x = x * 0.42 + (x / len) * 0.58;
-        y = y * 0.42 + (y / len) * 0.58;
-        z = z * 0.42 + (z / len) * 0.58;
+        const nx = x / len;
+        const ny = y / len;
+        const nz = z / len;
 
-        // Seeded multi-frequency angular rock perturbation (deterministic per spatial coordinate!)
-        const n1 =
-          Math.sin(x * 3.7 + seed * 1.1) * Math.cos(y * 4.3 - seed * 0.7) * Math.sin(z * 3.9 + 0.5);
-        const n2 = Math.cos(x * 7.1 - z * 6.3 + seed * 2.3) * 0.45;
-        const disp = 1 + (n1 + n2) * noiseAmp;
+        // Blend rounded shell with blocky angular facets
+        x = x * 0.34 + nx * 0.66;
+        y = y * 0.34 + ny * 0.66;
+        z = z * 0.34 + nz * 0.66;
 
-        x *= sx * disp;
-        y *= sy * disp;
-        z *= sz * disp;
+        // 3-scale normal displacement (same continuous 3D lookup -> identical on shared edges!)
+        const field = sample3DRockField(nx, ny, nz, seed, crackWeight);
+        const radialPush = field.disp * noiseAmp;
 
-        // Apply planar fracture slices (`n · p > d` clipped flat!)
+        x = (x + nx * radialPush) * sx;
+        y = (y + ny * radialPush) * sy;
+        z = (z + nz * radialPush) * sz;
+
+        // Optional asymmetric upper cliff overhang bulge
+        if (overhangBias > 0.01 && ny > 0.12) {
+          const outProj = Math.max(0, nx * oDirX + nz * oDirZ);
+          const shelf = (ny - 0.12) * overhangBias * (0.4 + 0.6 * outProj);
+          x += oDirX * shelf * sx;
+          z += oDirZ * shelf * sz;
+        }
+
+        // Crisp planar cleavage fracture cuts (`n · p > d`)
         for (let c = 0; c < cuts.length; c++) {
           const cut = cuts[c];
           const proj = x * cut.nx + y * cut.ny + z * cut.nz;
@@ -130,11 +202,13 @@ function buildSubdividedCubeData(
           }
         }
 
-        // Flat-chipped underside so sunken base seats solidly on hills without floating spikes
-        const bottomClip = -sy * 0.68;
+        // Flat-seated base underside so sunk rocks seat naturally on uneven ground
+        const bottomClip = -sy * 0.64;
         if (y < bottomClip) y = bottomClip;
 
         rawPts.push(x, y, z);
+        crackDepths.push(field.crackDepth);
+        aoFactors.push(field.ao);
       }
     }
 
@@ -149,21 +223,27 @@ function buildSubdividedCubeData(
     }
   }
 
-  // Shift vertically so rock base sits near y = 0 (with a slight belly below 0 to sink into terrain)
   let minY = Infinity;
   for (let i = 1; i < rawPts.length; i += 3) {
     if (rawPts[i] < minY) minY = rawPts[i];
   }
-  const shiftY = -minY - sy * 0.14;
+  const shiftY = -minY - sy * 0.16;
   for (let i = 1; i < rawPts.length; i += 3) {
     rawPts[i] += shiftY;
   }
 
-  return { verts: new Float32Array(rawPts), indices };
+  return {
+    verts: new Float32Array(rawPts),
+    crackDepths: new Float32Array(crackDepths),
+    aoFactors: new Float32Array(aoFactors),
+    indices,
+  };
 }
 
 function appendPolyhedronAsFlatFaces(
   verts: Float32Array,
+  crackDepths: Float32Array,
+  aoFactors: Float32Array,
   indices: number[],
   offsetX: number,
   offsetY: number,
@@ -172,6 +252,7 @@ function appendPolyhedronAsFlatFaces(
   tiltRad: number,
   seed: number,
   mossAmount: number,
+  wetAmount: number,
   outPos: number[],
   outNorm: number[],
   outUv: number[],
@@ -183,6 +264,7 @@ function appendPolyhedronAsFlatFaces(
   const cLight = new Color().fromString(ROCK_PALETTE.lightGrey);
   const cDark = new Color().fromString(ROCK_PALETTE.darkGrey);
   const cCrack = new Color().fromString(ROCK_PALETTE.crackGrey);
+  const cWet = new Color().fromString(ROCK_PALETTE.wetDarkGrey);
   const cMoss = new Color().fromString(ROCK_PALETTE.mossGreen);
   const cTmp = new Color();
 
@@ -203,9 +285,12 @@ function appendPolyhedronAsFlatFaces(
   };
 
   for (let t = 0; t < indices.length; t += 3) {
-    const p0 = transformPt(indices[t]);
-    const p1 = transformPt(indices[t + 1]);
-    const p2 = transformPt(indices[t + 2]);
+    const i0 = indices[t];
+    const i1 = indices[t + 1];
+    const i2 = indices[t + 2];
+    const p0 = transformPt(i0);
+    const p1 = transformPt(i1);
+    const p2 = transformPt(i2);
 
     const e1x = p1[0] - p0[0];
     const e1y = p1[1] - p0[1];
@@ -228,25 +313,41 @@ function appendPolyhedronAsFlatFaces(
 
     const triHash = Math.abs(Math.sin((t + 1) * 12.9898 + seed * 78.233) * 43758.5453) % 1;
     const centY = (p0[1] + p1[1] + p2[1]) / 3;
+    const avgCrack = (crackDepths[i0] + crackDepths[i1] + crackDepths[i2]) / 3;
+    const avgAo = (aoFactors[i0] + aoFactors[i1] + aoFactors[i2]) / 3;
 
-    // Color stone grey: lighter weathered upper ledges, mid grey fracture faces, darker undersides & crack seams
-    if (ny < -0.25 || (centY < 0.2 && ny < 0.25)) {
-      cTmp.lerp(cCrack, cDark, triHash * 0.7);
-    } else if (ny > 0.55) {
-      cTmp.lerp(cMid, cLight, 0.35 + triHash * 0.65);
-      if (mossAmount > 0 && triHash > 0.42 && ny > 0.68 && centY > 0.3) {
-        cTmp.lerp(cTmp, cMoss, mossAmount * (0.45 + triHash * 0.45));
+    if (ny < -0.22 || (centY < 0.2 && ny < 0.22)) {
+      cTmp.lerp(cCrack, cDark, triHash * 0.65);
+    } else if (ny > 0.56) {
+      cTmp.lerp(cMid, cLight, 0.28 + triHash * 0.68);
+      if (mossAmount > 0 && triHash > 0.44 && ny > 0.66 && centY > 0.28) {
+        cTmp.lerp(cTmp, cMoss, mossAmount * (0.4 + triHash * 0.42));
       }
-    } else if (triHash < 0.16) {
-      // Darker crack / shadow crevice planes
-      cTmp.lerp(cDark, cCrack, 0.55);
     } else {
-      cTmp.lerp(cDark, cLight, 0.25 + triHash * 0.58);
+      cTmp.lerp(cDark, cLight, 0.22 + triHash * 0.54);
+    }
+
+    // Darken deep displaced fissures and apply crevice ambient occlusion
+    if (avgCrack > 0.14) {
+      cTmp.lerp(cTmp, cCrack, clamp(avgCrack * 0.85, 0, 0.88));
+    }
+    const aoMul = clamp(avgAo, 0.45, 1.0);
+    cTmp.r *= aoMul;
+    cTmp.g *= aoMul;
+    cTmp.b *= aoMul;
+
+    if (wetAmount > 0.02) {
+      cTmp.lerp(cTmp, cWet, clamp(wetAmount * 0.7, 0, 0.78));
     }
 
     const r = Math.round(clamp(cTmp.r, 0, 1) * 255);
     const g = Math.round(clamp(cTmp.g, 0, 1) * 255);
     const b = Math.round(clamp(cTmp.b, 0, 1) * 255);
+
+    // Triplanar projection UV so steep cliff faces & overhangs never stretch vertically
+    const ax = Math.abs(nx);
+    const ay = Math.abs(ny);
+    const az = Math.abs(nz);
 
     const baseV = outPos.length / 3;
     const triPts = [p0, p1, p2];
@@ -254,13 +355,12 @@ function appendPolyhedronAsFlatFaces(
       const p = triPts[k];
       outPos.push(p[0], p[1], p[2]);
       outNorm.push(nx, ny, nz);
-      // Triplanar projection UV so fractures & strata wrap naturally without stretching
-      if (Math.abs(ny) > 0.65) {
-        outUv.push(p[0] * 0.38, p[2] * 0.38);
-      } else if (Math.abs(nx) > Math.abs(nz)) {
-        outUv.push(p[2] * 0.38, p[1] * 0.38);
+      if (ay >= ax && ay >= az) {
+        outUv.push(p[0] * 0.34, p[2] * 0.34);
+      } else if (ax >= az) {
+        outUv.push(p[2] * 0.34, p[1] * 0.34);
       } else {
-        outUv.push(p[0] * 0.38, p[1] * 0.38);
+        outUv.push(p[0] * 0.34, p[1] * 0.34);
       }
       outCol.push(r, g, b, 255);
     }
@@ -269,8 +369,9 @@ function appendPolyhedronAsFlatFaces(
 }
 
 /**
- * Generates irregular, flat-fractured grey stone geometry (12+ uneven faces, flat fracture planes,
- * chipped edges, zero pyramids/cones/smooth domes). Works identically in browser and Vitest.
+ * Generates irregular, displacement-mapped cracked grey rock geometry (12+ faces,
+ * 3-scale noise displacement along normals, irregular fissures + AO crevices, triplanar UVs,
+ * zero parallel cake lines or pyramids/cones).
  */
 export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRockResult {
   const seed = opts.seed ?? 101;
@@ -279,6 +380,12 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
   const sy = opts.scaleY ?? 1;
   const sz = opts.scaleZ ?? 1;
   const moss = clamp(opts.mossAmount ?? 0, 0, 1);
+  const wet = clamp(opts.wetAmount ?? 0, 0, 1);
+  const detailLow = opts.detailLevel === 'low';
+
+  // ~78% of rocks heavily cracked; ~22% kept smoother for natural stone contrast
+  const defaultCrack = ((seed * 31) % 100) < 78 ? 0.88 + rng() * 0.22 : 0.22;
+  const crackWeight = opts.crackAmount ?? defaultCrack;
 
   const outPos: number[] = [];
   const outNorm: number[] = [];
@@ -300,32 +407,39 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
   };
 
   if (opts.kind === 'stackedSlabs') {
-    for (let s = 0; s < 3; s++) {
-      const tierS = 1 - s * 0.16;
+    // Stepped irregular craggy buttress cluster (varying heights, angles & overhangs — no uniform cake layers)
+    const count = detailLow ? 2 : 3;
+    for (let s = 0; s < count; s++) {
+      const tierS = 1 - s * (0.14 + rng() * 0.14);
       const cuts = [
-        { nx: 0.12, ny: 0.98, nz: -0.1, d: 0.32 * sy },
-        randomCut(0.75 * sx * tierS, 1.05 * sx * tierS, 0.1),
-        randomCut(0.75 * sx * tierS, 1.05 * sx * tierS, -0.1),
+        randomCut(0.45 * sy, 0.82 * sy, 0.65),
+        randomCut(0.7 * sx * tierS, 1.05 * sx * tierS, 0.15),
+        randomCut(0.65 * sz * tierS, 1.0 * sz * tierS, -0.15),
       ];
-      const slab = buildSubdividedCubeData(
-        1,
-        1.45 * sx * tierS,
-        0.34 * sy,
-        1.1 * sz * tierS,
+      const slab = buildDisplacedRockData(
+        detailLow ? 2 : 3,
+        1.42 * sx * tierS * (0.86 + rng() * 0.28),
+        (0.55 + rng() * 0.35) * sy,
+        1.15 * sz * tierS * (0.84 + rng() * 0.32),
         cuts,
-        0.16,
-        seed + s * 31,
+        1.05,
+        crackWeight,
+        0.22,
+        seed + s * 43,
       );
       appendPolyhedronAsFlatFaces(
         slab.verts,
+        slab.crackDepths,
+        slab.aoFactors,
         slab.indices,
-        (rng() - 0.5) * 0.35 * sx,
-        s * 0.5 * sy,
-        (rng() - 0.5) * 0.3 * sz,
-        rng() * 0.9,
-        (rng() - 0.5) * 0.16,
-        seed + s * 31,
+        (rng() - 0.5) * 0.72 * sx,
+        s * (0.42 + rng() * 0.24) * sy,
+        (rng() - 0.5) * 0.68 * sz,
+        rng() * Math.PI * 1.4,
+        (rng() - 0.5) * 0.28,
+        seed + s * 43,
         moss,
+        wet,
         outPos,
         outNorm,
         outUv,
@@ -335,31 +449,36 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
       );
     }
   } else if (opts.kind === 'rubbleCluster') {
-    const count = 5;
+    const count = detailLow ? 3 : 5;
     for (let r = 0; r < count; r++) {
-      const ang = (r / count) * Math.PI * 2 + rng() * 0.6;
-      const radDist = r === 0 ? 0.1 : (0.55 + rng() * 0.65) * Math.max(sx, sz);
-      const rScale = (0.36 + rng() * 0.28);
-      const cuts = [randomCut(0.28, 0.48, 0.35), randomCut(0.28, 0.48, -0.1)];
-      const piece = buildSubdividedCubeData(
-        1,
-        rScale * sx * (0.9 + rng() * 0.4),
-        rScale * sy * (0.65 + rng() * 0.45),
-        rScale * sz * (0.85 + rng() * 0.4),
+      const ang = (r / count) * Math.PI * 2 + rng() * 0.7;
+      const radDist = r === 0 ? 0.1 : (0.5 + rng() * 0.68) * Math.max(sx, sz);
+      const rScale = 0.34 + rng() * 0.34;
+      const cuts = [randomCut(0.26, 0.48, 0.3), randomCut(0.26, 0.46, -0.15)];
+      const piece = buildDisplacedRockData(
+        detailLow ? 1 : 2,
+        rScale * sx * (0.85 + rng() * 0.45),
+        rScale * sy * (0.62 + rng() * 0.5),
+        rScale * sz * (0.85 + rng() * 0.45),
         cuts,
-        0.24,
-        seed + r * 17,
+        0.95,
+        crackWeight,
+        0.08,
+        seed + r * 19,
       );
       appendPolyhedronAsFlatFaces(
         piece.verts,
+        piece.crackDepths,
+        piece.aoFactors,
         piece.indices,
         Math.cos(ang) * radDist,
         0,
         Math.sin(ang) * radDist,
-        rng() * Math.PI,
-        (rng() - 0.5) * 0.3,
-        seed + r * 17,
+        rng() * Math.PI * 2,
+        (rng() - 0.5) * 0.34,
+        seed + r * 19,
         moss,
+        wet,
         outPos,
         outNorm,
         outUv,
@@ -369,84 +488,97 @@ export function buildFracturedRockGeometry(opts: RockBuildOptions): FracturedRoc
       );
     }
   } else {
-    let subdiv = 2;
-    let bx = 1.25 * sx;
-    let by = 1.0 * sy;
-    let bz = 1.15 * sz;
-    let noiseAmp = 0.2;
+    let subdiv = detailLow ? 2 : 4;
+    let bx = 1.28 * sx;
+    let by = 1.05 * sy;
+    let bz = 1.18 * sz;
+    let noiseAmp = 1.05;
+    let overhang = 0.18;
     const cuts: CutPlane[] = [];
 
     if (opts.kind === 'blockyBoulder') {
-      bx = 1.35 * sx;
-      by = 1.12 * sy;
-      bz = 1.25 * sz;
-      noiseAmp = 0.18;
-      // Clip broad angular quarry shelf faces so top stays flat/tabled, never conical
-      cuts.push({ nx: 0.16, ny: 0.96, nz: -0.18, d: 0.95 * by });
-      cuts.push(randomCut(0.85 * bx, 1.15 * bx, 0.15));
-      cuts.push(randomCut(0.85 * bz, 1.15 * bz, -0.1));
-      cuts.push(randomCut(0.82 * bx, 1.18 * bx, 0.2));
+      bx = 1.38 * sx;
+      by = 1.15 * sy;
+      bz = 1.28 * sz;
+      noiseAmp = 1.12;
+      overhang = 0.24;
+      cuts.push({ nx: (rng() - 0.5) * 0.4, ny: 0.92, nz: (rng() - 0.5) * 0.4, d: 0.92 * by });
+      cuts.push(randomCut(0.78 * bx, 1.12 * bx, 0.18));
+      cuts.push(randomCut(0.78 * bz, 1.12 * bz, -0.15));
+      cuts.push(randomCut(0.76 * bx, 1.15 * bx, 0.2));
     } else if (opts.kind === 'flatSlab') {
-      subdiv = 2;
+      subdiv = detailLow ? 2 : 3;
       bx = 1.75 * sx;
-      by = 0.36 * sy;
+      by = 0.42 * sy;
       bz = 1.35 * sz;
-      noiseAmp = 0.14;
-      cuts.push({ nx: 0.08, ny: 0.99, nz: 0.06, d: 0.3 * by });
-      cuts.push(randomCut(1.15 * bx, 1.5 * bx, 0.05));
+      noiseAmp = 0.92;
+      overhang = 0.12;
+      cuts.push({ nx: 0.14, ny: 0.96, nz: -0.12, d: 0.36 * by });
+      cuts.push(randomCut(1.05 * bx, 1.48 * bx, 0.08));
     } else if (opts.kind === 'tallColumn') {
-      subdiv = 2;
-      bx = 0.9 * sx;
-      by = 1.85 * sy;
-      bz = 0.88 * sz;
-      noiseAmp = 0.16;
-      // Flat broken basalt plateau top — NOT pointed like a cone!
-      cuts.push({ nx: -0.22, ny: 0.95, nz: 0.18, d: 0.72 * by });
-      cuts.push(randomCut(0.68 * bx, 0.88 * bx, 0.05));
-      cuts.push(randomCut(0.68 * bx, 0.88 * bx, -0.05));
-      cuts.push(randomCut(0.68 * bz, 0.88 * bz, 0.02));
+      bx = 0.96 * sx;
+      by = 1.92 * sy;
+      bz = 0.92 * sz;
+      noiseAmp = 1.18;
+      overhang = 0.28;
+      cuts.push({ nx: -0.28, ny: 0.9, nz: 0.24, d: 0.78 * by });
+      cuts.push(randomCut(0.66 * bx, 0.92 * bx, 0.1));
+      cuts.push(randomCut(0.66 * bx, 0.92 * bx, -0.1));
+      cuts.push(randomCut(0.66 * bz, 0.92 * bz, 0.05));
     } else if (opts.kind === 'wideOutcrop') {
-      subdiv = 2;
-      bx = 2.05 * sx;
-      by = 0.68 * sy;
-      bz = 1.25 * sz;
-      noiseAmp = 0.22;
-      cuts.push({ nx: 0.14, ny: 0.94, nz: -0.26, d: 0.52 * by });
-      cuts.push(randomCut(1.2 * bx, 1.65 * bx, 0.2));
-      cuts.push(randomCut(0.85 * bz, 1.15 * bz, -0.1));
+      bx = 2.08 * sx;
+      by = 0.85 * sy;
+      bz = 1.32 * sz;
+      noiseAmp = 1.15;
+      overhang = 0.32;
+      cuts.push({ nx: 0.2, ny: 0.9, nz: -0.32, d: 0.65 * by });
+      cuts.push(randomCut(1.1 * bx, 1.55 * bx, 0.22));
+      cuts.push(randomCut(0.8 * bz, 1.15 * bz, -0.15));
     } else if (opts.kind === 'weatheredBoulder') {
-      subdiv = 3;
-      bx = 1.28 * sx;
-      by = 0.96 * sy;
-      bz = 1.2 * sz;
-      noiseAmp = 0.14;
-      cuts.push({ nx: -0.12, ny: 0.98, nz: 0.12, d: 0.82 * by });
-      cuts.push(randomCut(0.95 * bx, 1.2 * bx, 0.15));
+      bx = 1.3 * sx;
+      by = 0.98 * sy;
+      bz = 1.22 * sz;
+      noiseAmp = 0.78;
+      overhang = 0.1;
+      cuts.push({ nx: -0.14, ny: 0.96, nz: 0.14, d: 0.84 * by });
+      cuts.push(randomCut(0.92 * bx, 1.18 * bx, 0.15));
     } else if (opts.kind === 'sharpChunk') {
-      subdiv = 2;
-      bx = 1.15 * sx;
-      by = 0.92 * sy;
-      bz = 0.95 * sz;
-      noiseAmp = 0.22;
-      // 5 crisp planar cleavage slices
-      cuts.push({ nx: 0.42, ny: 0.88, nz: -0.2, d: 0.62 * by });
-      cuts.push({ nx: -0.65, ny: 0.62, nz: 0.42, d: 0.7 * bx });
-      cuts.push(randomCut(0.62 * bx, 0.95 * bx, 0.15));
-      cuts.push(randomCut(0.62 * bz, 0.95 * bz, -0.15));
-      cuts.push(randomCut(0.68 * bx, 0.98 * bx, 0.0));
+      bx = 1.18 * sx;
+      by = 0.96 * sy;
+      bz = 0.98 * sz;
+      noiseAmp = 1.2;
+      overhang = 0.25;
+      cuts.push({ nx: 0.44, ny: 0.86, nz: -0.22, d: 0.64 * by });
+      cuts.push({ nx: -0.62, ny: 0.6, nz: 0.45, d: 0.68 * bx });
+      cuts.push(randomCut(0.58 * bx, 0.92 * bx, 0.15));
+      cuts.push(randomCut(0.58 * bz, 0.92 * bz, -0.15));
+      cuts.push(randomCut(0.66 * bx, 0.96 * bx, 0.0));
     }
 
-    const poly = buildSubdividedCubeData(subdiv, bx, by, bz, cuts, noiseAmp, seed);
+    const poly = buildDisplacedRockData(
+      subdiv,
+      bx,
+      by,
+      bz,
+      cuts,
+      noiseAmp,
+      crackWeight,
+      overhang,
+      seed,
+    );
     appendPolyhedronAsFlatFaces(
       poly.verts,
+      poly.crackDepths,
+      poly.aoFactors,
       poly.indices,
       0,
       0,
       0,
-      rng() * 0.4,
-      (rng() - 0.5) * 0.08,
+      rng() * 0.5,
+      (rng() - 0.5) * 0.14,
       seed,
       moss,
+      wet,
       outPos,
       outNorm,
       outUv,

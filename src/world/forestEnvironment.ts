@@ -520,6 +520,8 @@ export function buildForestEnvironment(
       scaleY: sp.sy,
       scaleZ: sp.sz,
       mossAmount: 0,
+      wetAmount: 0.45,
+      crackAmount: 0.92,
     });
     const yawDeg = (i * 53) % 360;
     wfRockParts.push({
@@ -531,9 +533,9 @@ export function buildForestEnvironment(
       kind: 'circle',
       x: wx,
       z: wz,
-      radius: built.radius * 0.85,
+      radius: built.radius * 0.78,
       minY: wy - 4,
-      maxY: wy + built.height + 1.0,
+      maxY: wy + built.height + 0.8,
     });
   }
   const boulderMat = materials.getToonMaterial({
@@ -542,7 +544,7 @@ export function buildForestEnvironment(
     vertexColors: true,
     diffuseMap: textures?.rockTex,
     normalMap: textures?.rockNormalTex,
-    bumpiness: 0.72,
+    bumpiness: 0.88,
     diffuseDetailMap: textures?.groundDetailTex,
     tiling: [2, 2],
     detailTiling: [3.3, 3.3],
@@ -556,103 +558,155 @@ export function buildForestEnvironment(
   });
   root.addChild(wfCliffRocksEntity);
 
-  // 6b. Quarry Layered Rock Walls, Horizontal Ledges, Foot Boulders, Scattered Slabs & Gravel/Rubble
+  // 6b. Rugged Displaced Quarry Cliff Walls (no regular cake slices — varied heights, depths & overhangs)
   const quarryWallParts: GeometryPart[] = [];
+  const quarryWallLowParts: GeometryPart[] = [];
   const quarryRubbleParts: GeometryPart[] = [];
 
-  // Tall layered grey rock cliff faces curving behind West / North / South-West rim with horizontal ledges
+  // Overlapping asymmetrical crags, buttresses & broken rock shelves framing West / NW / SW quarry arc
   const quarryWalls: Array<{
     x: number;
     z: number;
     yawDeg: number;
+    pitchDeg: number;
     sx: number;
     sy: number;
     sz: number;
     kind: RockShapeKind;
+    crack: number;
   }> = [
-    // Back West quarry rock face + stepped horizontal shelf ledges
-    { x: -34, z: -27, yawDeg: 40, sx: 3.4, sy: 4.0, sz: 2.4, kind: 'blockyBoulder' },
-    { x: -36.5, z: -15, yawDeg: 78, sx: 3.2, sy: 4.4, sz: 2.5, kind: 'stackedSlabs' },
-    { x: -37.5, z: -2, yawDeg: 92, sx: 3.6, sy: 4.8, sz: 2.6, kind: 'wideOutcrop' },
-    { x: -36.5, z: 12, yawDeg: 108, sx: 3.5, sy: 4.5, sz: 2.5, kind: 'blockyBoulder' },
-    { x: -31, z: 25, yawDeg: 140, sx: 3.3, sy: 4.1, sz: 2.4, kind: 'stackedSlabs' },
-    // Second upper bench ledge behind West wall for authentic layered quarry silhouette
-    { x: -41, z: -8, yawDeg: 85, sx: 3.4, sy: 5.0, sz: 2.8, kind: 'tallColumn' },
-    { x: -40, z: 8, yawDeg: 100, sx: 3.5, sy: 4.6, sz: 2.6, kind: 'wideOutcrop' },
-    // South & North quarry rock framing (leaving East bridge road & SE drive ramp wide open)
-    { x: -18, z: 33, yawDeg: 175, sx: 3.6, sy: 4.2, sz: 2.4, kind: 'wideOutcrop' },
-    { x: -3, z: 34.5, yawDeg: 192, sx: 3.3, sy: 3.9, sz: 2.3, kind: 'stackedSlabs' },
-    { x: -15, z: -33.5, yawDeg: 8, sx: 3.5, sy: 4.2, sz: 2.3, kind: 'blockyBoulder' },
-    { x: 1, z: -33, yawDeg: -10, sx: 3.2, sy: 3.8, sz: 2.2, kind: 'stackedSlabs' },
-    { x: 20, z: -28.5, yawDeg: -36, sx: 3.0, sy: 3.5, sz: 2.1, kind: 'tallColumn' },
+    { x: -34.2, z: -26.5, yawDeg: 32, pitchDeg: 4, sx: 3.9, sy: 4.9, sz: 2.7, kind: 'blockyBoulder', crack: 0.95 },
+    { x: -37.2, z: -20.5, yawDeg: 64, pitchDeg: -6, sx: 3.1, sy: 6.4, sz: 2.9, kind: 'tallColumn', crack: 0.92 },
+    { x: -35.8, z: -13.0, yawDeg: 82, pitchDeg: 5, sx: 4.3, sy: 4.2, sz: 3.1, kind: 'wideOutcrop', crack: 0.88 },
+    { x: -40.4, z: -10.5, yawDeg: 71, pitchDeg: -4, sx: 3.8, sy: 7.4, sz: 3.2, kind: 'blockyBoulder', crack: 0.98 },
+    { x: -36.8, z: -4.2, yawDeg: 103, pitchDeg: 6, sx: 3.5, sy: 5.8, sz: 2.8, kind: 'stackedSlabs', crack: 0.25 },
+    { x: -41.2, z: 0.5, yawDeg: 89, pitchDeg: -5, sx: 4.2, sy: 8.1, sz: 3.4, kind: 'tallColumn', crack: 0.96 },
+    { x: -35.5, z: 5.8, yawDeg: 112, pitchDeg: 3, sx: 4.0, sy: 4.7, sz: 2.9, kind: 'sharpChunk', crack: 0.9 },
+    { x: -39.5, z: 10.4, yawDeg: 108, pitchDeg: -7, sx: 3.6, sy: 6.9, sz: 3.1, kind: 'wideOutcrop', crack: 0.94 },
+    { x: -35.4, z: 15.6, yawDeg: 124, pitchDeg: 4, sx: 3.2, sy: 5.2, sz: 2.6, kind: 'weatheredBoulder', crack: 0.24 },
+    { x: -31.8, z: 22.8, yawDeg: 148, pitchDeg: -4, sx: 4.1, sy: 5.6, sz: 2.8, kind: 'stackedSlabs', crack: 0.92 },
+    { x: -25.2, z: 29.6, yawDeg: 162, pitchDeg: 5, sx: 3.5, sy: 4.5, sz: 2.5, kind: 'blockyBoulder', crack: 0.96 },
+    { x: -17.4, z: 32.8, yawDeg: 179, pitchDeg: -5, sx: 4.4, sy: 5.2, sz: 2.7, kind: 'wideOutcrop', crack: 0.88 },
+    { x: -9.5, z: 34.4, yawDeg: 194, pitchDeg: 6, sx: 3.1, sy: 6.1, sz: 2.6, kind: 'tallColumn', crack: 0.95 },
+    { x: -1.8, z: 33.8, yawDeg: 205, pitchDeg: -4, sx: 3.7, sy: 3.9, sz: 2.4, kind: 'sharpChunk', crack: 0.22 },
+    { x: -23.0, z: -31.5, yawDeg: 18, pitchDeg: 5, sx: 3.9, sy: 5.4, sz: 2.7, kind: 'wideOutcrop', crack: 0.93 },
+    { x: -14.2, z: -33.2, yawDeg: 4, pitchDeg: -6, sx: 3.5, sy: 6.3, sz: 2.6, kind: 'blockyBoulder', crack: 0.96 },
+    { x: -5.4, z: -33.4, yawDeg: -14, pitchDeg: 4, sx: 4.1, sy: 4.4, sz: 2.5, kind: 'stackedSlabs', crack: 0.9 },
+    { x: 3.2, z: -31.8, yawDeg: -28, pitchDeg: -5, sx: 3.0, sy: 4.8, sz: 2.4, kind: 'weatheredBoulder', crack: 0.24 },
+    { x: 14.5, z: -29.2, yawDeg: -42, pitchDeg: 4, sx: 3.6, sy: 4.1, sz: 2.3, kind: 'sharpChunk', crack: 0.94 },
+    { x: 21.2, z: -26.4, yawDeg: -55, pitchDeg: -5, sx: 3.1, sy: 3.6, sz: 2.2, kind: 'tallColumn', crack: 0.92 },
   ];
 
   for (let i = 0; i < quarryWalls.length; i++) {
     const w = quarryWalls[i];
     const wy = terrain.sampleRawGroundHeight(w.x, w.z);
-    const built = buildFracturedRockGeometry({
+    const builtHi = buildFracturedRockGeometry({
       kind: w.kind,
-      seed: 2100 + i * 59,
+      seed: 2100 + i * 71,
       scaleX: w.sx,
       scaleY: w.sy,
       scaleZ: w.sz,
       mossAmount: 0,
+      crackAmount: w.crack,
+      detailLevel: 'high',
+    });
+    const builtLo = buildFracturedRockGeometry({
+      kind: w.kind,
+      seed: 2100 + i * 71,
+      scaleX: w.sx,
+      scaleY: w.sy,
+      scaleZ: w.sz,
+      mossAmount: 0,
+      crackAmount: w.crack,
+      detailLevel: 'low',
     });
     quarryWallParts.push({
-      geometry: built.geometry,
-      transform: trsMatrix(w.x, wy - 0.5, w.z, 0, w.yawDeg, 0),
+      geometry: builtHi.geometry,
+      transform: trsMatrix(w.x, wy - 0.75, w.z, w.pitchDeg, w.yawDeg, 0),
+    });
+    quarryWallLowParts.push({
+      geometry: builtLo.geometry,
+      transform: trsMatrix(w.x, wy - 0.75, w.z, w.pitchDeg, w.yawDeg, 0),
     });
     collision.addStaticObstacle({
       id: `quarry-wall-${i}`,
       kind: 'obb',
       x: w.x,
       z: w.z,
-      halfWidth: Math.max(1.8, w.sx * 1.15),
-      halfLength: Math.max(1.6, w.sz * 1.05),
+      halfWidth: Math.max(1.5, w.sx * 0.88),
+      halfLength: Math.max(1.4, w.sz * 0.86),
       yawRad: (w.yawDeg * Math.PI) / 180,
       minY: wy - 1.5,
-      maxY: wy + built.height + 0.5,
+      maxY: wy + builtHi.height + 0.4,
     });
   }
 
-  // Boulder piles at the feet of quarry walls & tall fractured pillars (clear of driving bays & dig zone)
-  const quarryBoulders: Array<{ x: number; z: number; sx: number; sy: number; sz: number; yaw: number; kind: RockShapeKind }> = [
-    { x: -31.5, z: -7, sx: 1.55, sy: 1.35, sz: 1.45, yaw: 28, kind: 'blockyBoulder' },
-    { x: -30.5, z: -3, sx: 1.2, sy: 1.05, sz: 1.15, yaw: 112, kind: 'sharpChunk' },
-    { x: -30.8, z: 16.5, sx: 1.65, sy: 1.3, sz: 1.5, yaw: 52, kind: 'weatheredBoulder' },
-    { x: -29.2, z: 20, sx: 1.15, sy: 1.1, sz: 1.1, yaw: 195, kind: 'sharpChunk' },
-    { x: -11, z: 28.5, sx: 1.7, sy: 1.1, sz: 1.4, yaw: 80, kind: 'flatSlab' },
-    { x: -7.5, z: 29.2, sx: 1.25, sy: 1.45, sz: 1.15, yaw: 140, kind: 'tallColumn' },
-    { x: 18, z: 25.5, sx: 1.75, sy: 1.4, sz: 1.55, yaw: 35, kind: 'blockyBoulder' },
-    { x: 20.5, z: 23, sx: 1.15, sy: 0.9, sz: 1.1, yaw: 210, kind: 'sharpChunk' },
-    { x: 21, z: -21, sx: 1.55, sy: 1.2, sz: 1.45, yaw: 68, kind: 'wideOutcrop' },
-    { x: 18.5, z: -23.5, sx: 1.15, sy: 1.3, sz: 1.1, yaw: 160, kind: 'blockyBoulder' },
-    { x: -17, z: -28.5, sx: 1.4, sy: 1.15, sz: 1.3, yaw: 245, kind: 'weatheredBoulder' },
+  // Irregular fallen boulder piles & angular chunks at cliff feet (clear of bays, routes & workstation)
+  const quarryBoulders: Array<{
+    x: number;
+    z: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    yaw: number;
+    kind: RockShapeKind;
+    crack: number;
+  }> = [
+    { x: -31.8, z: -7.5, sx: 1.7, sy: 1.45, sz: 1.5, yaw: 28, kind: 'blockyBoulder', crack: 0.94 },
+    { x: -30.2, z: -3.2, sx: 1.25, sy: 1.15, sz: 1.15, yaw: 112, kind: 'sharpChunk', crack: 0.98 },
+    { x: -31.0, z: 16.5, sx: 1.65, sy: 1.35, sz: 1.45, yaw: 52, kind: 'weatheredBoulder', crack: 0.24 },
+    { x: -29.0, z: 19.8, sx: 1.2, sy: 1.25, sz: 1.1, yaw: 195, kind: 'sharpChunk', crack: 0.92 },
+    { x: -11.5, z: 28.4, sx: 1.7, sy: 1.05, sz: 1.35, yaw: 80, kind: 'flatSlab', crack: 0.85 },
+    { x: -7.5, z: 29.0, sx: 1.28, sy: 1.55, sz: 1.15, yaw: 140, kind: 'tallColumn', crack: 0.96 },
+    { x: 18.0, z: 25.4, sx: 1.7, sy: 1.38, sz: 1.48, yaw: 35, kind: 'blockyBoulder', crack: 0.9 },
+    { x: 20.6, z: 22.8, sx: 1.18, sy: 0.95, sz: 1.1, yaw: 210, kind: 'sharpChunk', crack: 0.94 },
+    { x: 20.8, z: -21.2, sx: 1.52, sy: 1.25, sz: 1.4, yaw: 68, kind: 'wideOutcrop', crack: 0.25 },
+    { x: 18.2, z: -23.6, sx: 1.18, sy: 1.32, sz: 1.12, yaw: 160, kind: 'blockyBoulder', crack: 0.95 },
+    { x: -17.0, z: -28.4, sx: 1.45, sy: 1.2, sz: 1.3, yaw: 245, kind: 'weatheredBoulder', crack: 0.88 },
+    { x: -29.2, z: -23.5, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95 },
+    { x: -28.5, z: 11.2, sx: 1.32, sy: 1.18, sz: 1.22, yaw: 132, kind: 'blockyBoulder', crack: 0.92 },
+    { x: 4.5, z: -27.6, sx: 1.45, sy: 1.1, sz: 1.28, yaw: 302, kind: 'flatSlab', crack: 0.88 },
   ];
 
   for (let i = 0; i < quarryBoulders.length; i++) {
     const b = quarryBoulders[i];
     const by = terrain.sampleRawGroundHeight(b.x, b.z);
-    const built = buildFracturedRockGeometry({
+    const builtHi = buildFracturedRockGeometry({
       kind: b.kind,
       seed: 3300 + i * 43,
       scaleX: b.sx,
       scaleY: b.sy,
       scaleZ: b.sz,
       mossAmount: 0,
+      crackAmount: b.crack,
+      detailLevel: 'high',
+    });
+    const builtLo = buildFracturedRockGeometry({
+      kind: b.kind,
+      seed: 3300 + i * 43,
+      scaleX: b.sx,
+      scaleY: b.sy,
+      scaleZ: b.sz,
+      mossAmount: 0,
+      crackAmount: b.crack,
+      detailLevel: 'low',
     });
     quarryWallParts.push({
-      geometry: built.geometry,
-      transform: trsMatrix(b.x, by - 0.25, b.z, 0, b.yaw, 0),
+      geometry: builtHi.geometry,
+      transform: trsMatrix(b.x, by - 0.3, b.z, 0, b.yaw, 0),
+    });
+    quarryWallLowParts.push({
+      geometry: builtLo.geometry,
+      transform: trsMatrix(b.x, by - 0.3, b.z, 0, b.yaw, 0),
     });
     collision.addStaticObstacle({
       id: `quarry-boulder-${i}`,
       kind: 'circle',
       x: b.x,
       z: b.z,
-      radius: built.radius * 0.84,
+      radius: builtHi.radius * 0.72,
       minY: by - 1.0,
-      maxY: by + built.height + 0.4,
+      maxY: by + builtHi.height + 0.3,
     });
   }
 
@@ -681,6 +735,7 @@ export function buildForestEnvironment(
       scaleY: rs * 0.55,
       scaleZ: rs,
       mossAmount: 0,
+      crackAmount: 0.9,
     });
     quarryRubbleParts.push({
       geometry: built.geometry,
@@ -688,9 +743,12 @@ export function buildForestEnvironment(
     });
   }
 
+  const quarryWallMeshHi = mergeGeometries(device, quarryWallParts, true);
+  const quarryWallMeshLo = mergeGeometries(device, quarryWallLowParts, true);
+  const quarryWallMi = new MeshInstance(quarryWallMeshHi, boulderMat);
   const quarryWallsEntity = new Entity('QuarryWallsAndBoulders');
   quarryWallsEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(mergeGeometries(device, quarryWallParts, true), boulderMat)],
+    meshInstances: [quarryWallMi],
     castShadows: true,
     receiveShadows: true,
   });
@@ -1423,6 +1481,7 @@ export function buildForestEnvironment(
       waterMat.gloss = low ? 0.35 : 0.92;
       waterMat.opacity = low ? 0.9 : 0.84;
       waterMat.update();
+      quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
     },
     update(timeSec: number, dt: number, playerX: number, playerZ: number, particles?: ParticlePool) {
       const scrollMul = lowWaterMode ? 0.55 : 1.0;
