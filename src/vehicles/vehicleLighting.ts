@@ -27,11 +27,36 @@ export interface Vec3Like {
   z: number;
 }
 
+export type LightMode = 'off' | 'dim' | 'bright';
+
+export function cycleLightMode(mode: LightMode): LightMode {
+  if (mode === 'off') return 'dim';
+  if (mode === 'dim') return 'bright';
+  return 'off';
+}
+
+export function formatLightModeLabel(mode: LightMode): string {
+  if (mode === 'dim') return 'Dim';
+  if (mode === 'bright') return 'Bright';
+  return 'Off';
+}
+
+export interface HeadlightBeamProfile {
+  range: number;
+  innerConeDeg: number;
+  outerConeDeg: number;
+  intensityMult: number;
+  cheapReach: number;
+  cheapHalfW: number;
+}
+
 export interface VehicleLightingState {
   origin: Vec3Like;
   forward: Vec3Like;
   braking: boolean;
   lightsOn: boolean;
+  lightMode?: LightMode;
+  beamProfile?: HeadlightBeamProfile;
 }
 
 const tmpQuat = new Quat();
@@ -144,6 +169,8 @@ function createCombinedLampMaterial(): StandardMaterial {
 
 export interface VehicleLampRigOptions {
   headlightParts: GeometryPart[];
+  /** Optional secondary high-beam pods (Jeep roof bar, Haul Truck deck floods) lit only in Bright mode. */
+  highBeamParts?: GeometryPart[];
   tailBrakeParts: GeometryPart[];
   cheapBeamStartZ: number;
   cheapBeamReach?: number;
@@ -154,12 +181,14 @@ export interface VehicleLampRigOptions {
 
 /**
  * Per-vehicle lighting rig combining front headlights/worklights + red tail/brake lights
- * into a single vertex-colored emissive draw call (`1` MI per rig instead of `3`),
- * while delegating parked ground beam pools to the shared `CheapBeamBatcher`.
+ * into a single vertex-colored emissive draw call (`1` MI per rig, plus optional high-beam pods
+ * active only when switched to `bright`), delegating parked ground beam pools to `CheapBeamBatcher`.
  */
 export class VehicleLampRig {
   readonly lampMat: StandardMaterial | null = null;
   readonly lampEntity: Entity | null = null;
+  readonly highBeamMat: StandardMaterial | null = null;
+  readonly highBeamEntity: Entity | null = null;
   private lastEmissive = -1;
 
   constructor(
@@ -177,27 +206,55 @@ export class VehicleLampRig {
     for (const p of opts.tailBrakeParts) {
       mergedParts.push({ ...p, colorHex: '#FF2A32' });
     }
-    if (mergedParts.length === 0) return;
+    if (mergedParts.length > 0) {
+      this.lampMat = createCombinedLampMaterial();
+      this.lampEntity = new Entity(`${namePrefix}Lamps`);
+      this.lampEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, mergedParts, true), this.lampMat)],
+        castShadows: false,
+        receiveShadows: false,
+      });
+      parentPivot.addChild(this.lampEntity);
+    }
 
-    this.lampMat = createCombinedLampMaterial();
-    this.lampEntity = new Entity(`${namePrefix}Lamps`);
-    this.lampEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, mergedParts, true), this.lampMat)],
-      castShadows: false,
-      receiveShadows: false,
-    });
-    parentPivot.addChild(this.lampEntity);
+    if (opts.highBeamParts && opts.highBeamParts.length > 0) {
+      const hbParts: GeometryPart[] = opts.highBeamParts.map((p) => ({
+        ...p,
+        colorHex: '#FFF9DE',
+      }));
+      this.highBeamMat = createCombinedLampMaterial();
+      this.highBeamMat.emissiveIntensity = 2.6;
+      this.highBeamMat.update();
+      this.highBeamEntity = new Entity(`${namePrefix}HighBeamLamps`);
+      this.highBeamEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, hbParts, true), this.highBeamMat)],
+        castShadows: false,
+        receiveShadows: false,
+      });
+      this.highBeamEntity.enabled = false;
+      parentPivot.addChild(this.highBeamEntity);
+    }
   }
 
   update(
-    lightsOn: boolean,
+    mode: LightMode | boolean,
     braking: boolean,
     _isRealLightActive: boolean,
     ambientBeamStrength: number,
   ): void {
+    const resolved: LightMode =
+      typeof mode === 'boolean' ? (mode ? 'bright' : 'off') : mode;
+    if (this.highBeamEntity) {
+      this.highBeamEntity.enabled = resolved === 'bright';
+    }
     if (!this.lampMat || !this.lampEntity) return;
-    const base = lightsOn ? 1.55 + ambientBeamStrength * 0.85 : 0.16;
-    const intensity = braking ? Math.max(base, 2.25) : base;
+    const base =
+      resolved === 'bright'
+        ? 2.25 + ambientBeamStrength * 0.9
+        : resolved === 'dim'
+          ? 1.15 + ambientBeamStrength * 0.45
+          : 0.16;
+    const intensity = braking ? Math.max(base, 2.35) : base;
     if (Math.abs(intensity - this.lastEmissive) > 0.04) {
       this.lampMat.emissiveIntensity = intensity;
       this.lampMat.update();

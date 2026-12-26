@@ -515,7 +515,14 @@ export class AtmosphereController {
     if (this.headLightEntity.light) {
       if (isVehicleSeated && headlightsOn && activeLightPose) {
         aimSpotLightEntity(this.headLightEntity, activeLightPose.origin, activeLightPose.forward);
-        this.headLightEntity.light.intensity = 2.6 + beamStrength * 3.4;
+        const bp = activeLightPose.beamProfile;
+        if (bp) {
+          this.headLightEntity.light.range = bp.range;
+          this.headLightEntity.light.innerConeAngle = bp.innerConeDeg;
+          this.headLightEntity.light.outerConeAngle = bp.outerConeDeg;
+        }
+        const mult = bp?.intensityMult ?? 1.0;
+        this.headLightEntity.light.intensity = (2.2 + beamStrength * 3.2) * mult;
       } else if (isVehicleSeated && headlightsOn) {
         const yr = (playerYawDeg * Math.PI) / 180;
         const fx = Math.sin(yr);

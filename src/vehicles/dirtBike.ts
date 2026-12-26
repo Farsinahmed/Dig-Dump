@@ -45,7 +45,9 @@ import {
   VehicleLampRig,
   computeAimedHeadlightPose,
   computeVehicleForwardAndUp,
+  cycleLightMode,
   localOffsetToWorld,
+  type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
 
@@ -127,7 +129,7 @@ export class DirtBike implements IVehicle {
   private recentRampVy = 0;
   private parkingBrake = false;
   private isBraking = false;
-  private lightsOn = false;
+  private lightMode: LightMode = 'off';
   private nearStand = false;
   private readonly lampRig: VehicleLampRig;
 
@@ -313,7 +315,22 @@ export class DirtBike implements IVehicle {
     return this.suspState.wheelContacts;
   }
 
+  getLightMode(): LightMode {
+    return this.lightMode;
+  }
+
+  setLightMode(mode: LightMode): void {
+    this.lightMode = mode;
+    this.lampRig.update(mode, this.isBraking, mode !== 'off', 0.5);
+  }
+
+  cycleLightMode(): LightMode {
+    this.lightMode = cycleLightMode(this.lightMode);
+    return this.lightMode;
+  }
+
   getHeadlightPose(): VehicleLightingState {
+    const tilt = this.lightMode === 'dim' ? 12.5 : 8.0;
     const { forward, up } = computeVehicleForwardAndUp(
       this.yawDeg,
       this.pitchDeg,
@@ -328,18 +345,23 @@ export class DirtBike implements IVehicle {
       1.15,
       0.7,
     );
-    const aimed = computeAimedHeadlightPose(origin, forward, up, 8.5);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, tilt);
     return {
       origin: aimed.origin,
       forward: aimed.beamDir,
       braking: this.isBraking,
-      lightsOn: this.lightsOn,
+      lightsOn: this.lightMode !== 'off',
+      lightMode: this.lightMode,
+      beamProfile:
+        this.lightMode === 'bright'
+          ? { range: 46, innerConeDeg: 12, outerConeDeg: 28, intensityMult: 1.45, cheapReach: 17, cheapHalfW: 2.3 }
+          : { range: 22, innerConeDeg: 18, outerConeDeg: 38, intensityMult: 0.7, cheapReach: 9.5, cheapHalfW: 1.9 },
     };
   }
 
-  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
-    this.lightsOn = lightsOn;
-    this.lampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
+  updateLights(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightMode = mode;
+    this.lampRig.update(mode, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getVariantId(): BikeVariantId {
@@ -1105,6 +1127,7 @@ export class DirtBike implements IVehicle {
       extra: {
         variant: this.config.id,
         parkingBrake: this.parkingBrake,
+        lightMode: this.lightMode,
       },
     };
   }
@@ -1116,6 +1139,8 @@ export class DirtBike implements IVehicle {
       this.setVariant(data.extra.variant as BikeVariantId);
     }
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    const lm = data.extra?.lightMode;
+    this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     this.stalledInWater = false;
     this.speed = 0;
     this.verticalVel = 0;

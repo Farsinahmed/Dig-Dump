@@ -38,7 +38,9 @@ import {
   VehicleLampRig,
   computeAimedHeadlightPose,
   computeVehicleForwardAndUp,
+  cycleLightMode,
   localOffsetToWorld,
+  type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
 
@@ -107,7 +109,7 @@ export class WheelLoader implements IVehicle {
 
   private parkingBrake = false;
   private isBraking = false;
-  private lightsOn = false;
+  private lightMode: LightMode = 'off';
   private waterDepth = 0;
   private readonly frontLampRig: VehicleLampRig;
   private readonly rearLampRig: VehicleLampRig;
@@ -1192,23 +1194,44 @@ export class WheelLoader implements IVehicle {
     }
   }
 
+  getLightMode(): LightMode {
+    return this.lightMode;
+  }
+
+  setLightMode(mode: LightMode): void {
+    this.lightMode = mode;
+    this.frontLampRig.update(mode, this.isBraking, mode !== 'off', 0.5);
+    this.rearLampRig.update(mode, this.isBraking, true, 0.5);
+  }
+
+  cycleLightMode(): LightMode {
+    this.lightMode = cycleLightMode(this.lightMode);
+    return this.lightMode;
+  }
+
   getHeadlightPose(): VehicleLightingState {
     const aimYaw = this.yawDeg + this.articulationDeg * 0.55;
+    const tilt = this.lightMode === 'dim' ? 13.5 : 9.0;
     const { forward, up } = computeVehicleForwardAndUp(aimYaw, this.pitchDeg, this.rollDeg);
     const origin = localOffsetToWorld(this.pos, aimYaw, this.pitchDeg, this.rollDeg, 0, 2.35, 1.55);
-    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, tilt);
     return {
       origin: aimed.origin,
       forward: aimed.beamDir,
       braking: this.isBraking,
-      lightsOn: this.lightsOn,
+      lightsOn: this.lightMode !== 'off',
+      lightMode: this.lightMode,
+      beamProfile:
+        this.lightMode === 'bright'
+          ? { range: 52, innerConeDeg: 22, outerConeDeg: 46, intensityMult: 1.45, cheapReach: 19, cheapHalfW: 4.6 }
+          : { range: 26, innerConeDeg: 32, outerConeDeg: 60, intensityMult: 0.72, cheapReach: 11, cheapHalfW: 3.8 },
     };
   }
 
-  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
-    this.lightsOn = lightsOn;
-    this.frontLampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
-    this.rearLampRig.update(lightsOn, this.isBraking, true, ambientBeamStrength);
+  updateLights(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightMode = mode;
+    this.frontLampRig.update(mode, this.isBraking, isRealLightActive, ambientBeamStrength);
+    this.rearLampRig.update(mode, this.isBraking, true, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
@@ -1263,6 +1286,7 @@ export class WheelLoader implements IVehicle {
         bucketM3: this.bucketM3,
         armHeightNorm: this.armHeightNorm,
         parkingBrake: this.parkingBrake,
+        lightMode: this.lightMode,
       },
     };
   }
@@ -1275,6 +1299,8 @@ export class WheelLoader implements IVehicle {
       this.armHeightNorm = clamp(data.extra.armHeightNorm, 0, 1);
     }
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    const lm = data.extra?.lightMode;
+    this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     this.speed = 0;
     this.updateVisuals();
   }

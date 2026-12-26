@@ -33,7 +33,9 @@ import {
   VehicleLampRig,
   computeAimedHeadlightPose,
   computeVehicleForwardAndUp,
+  cycleLightMode,
   localOffsetToWorld,
+  type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
 
@@ -333,7 +335,7 @@ export class Excavator implements IVehicle {
   private waterDepth = 0;
   private parkingBrake = false;
   private isBraking = false;
-  private lightsOn = false;
+  private lightMode: LightMode = 'off';
   private hydAudioRate = 0;
   private readonly cabLampRig: VehicleLampRig;
   private readonly boomLampRig: VehicleLampRig;
@@ -613,7 +615,9 @@ export class Excavator implements IVehicle {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.04), radius: 0.02 }),
           transform: trsMatrix(-0.18, 1.78, 0.76),
         },
-        // Twin upper cab roof work lights
+      ],
+      // Twin upper cab roof work lights active in Bright mode
+      highBeamParts: [
         {
           geometry: new BoxGeometry({ halfExtents: new Vec3(0.12, 0.06, 0.06) }),
           transform: trsMatrix(-0.76, 2.02, 0.68),
@@ -2112,23 +2116,44 @@ export class Excavator implements IVehicle {
     }
   }
 
+  getLightMode(): LightMode {
+    return this.lightMode;
+  }
+
+  setLightMode(mode: LightMode): void {
+    this.lightMode = mode;
+    this.cabLampRig.update(mode, this.isBraking, mode !== 'off', 0.5);
+    this.boomLampRig.update(mode, false, true, 0.5);
+  }
+
+  cycleLightMode(): LightMode {
+    this.lightMode = cycleLightMode(this.lightMode);
+    return this.lightMode;
+  }
+
   getHeadlightPose(): VehicleLightingState {
     const cabWorldYaw = this.yawDeg + this.cabLocalYawDeg;
+    const tilt = this.lightMode === 'dim' ? 13.5 : 9.0;
     const { forward, up } = computeVehicleForwardAndUp(cabWorldYaw, this.pitchDeg, this.rollDeg);
     const origin = localOffsetToWorld(this.pos, cabWorldYaw, this.pitchDeg, this.rollDeg, 0, 2.04, 0.82);
-    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, tilt);
     return {
       origin: aimed.origin,
       forward: aimed.beamDir,
       braking: this.isBraking,
-      lightsOn: this.lightsOn,
+      lightsOn: this.lightMode !== 'off',
+      lightMode: this.lightMode,
+      beamProfile:
+        this.lightMode === 'bright'
+          ? { range: 52, innerConeDeg: 22, outerConeDeg: 46, intensityMult: 1.5, cheapReach: 19, cheapHalfW: 4.6 }
+          : { range: 24, innerConeDeg: 30, outerConeDeg: 58, intensityMult: 0.72, cheapReach: 11, cheapHalfW: 3.8 },
     };
   }
 
-  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
-    this.lightsOn = lightsOn;
-    this.cabLampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
-    this.boomLampRig.update(lightsOn, false, true, ambientBeamStrength);
+  updateLights(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightMode = mode;
+    this.cabLampRig.update(mode, this.isBraking, isRealLightActive, ambientBeamStrength);
+    this.boomLampRig.update(mode, false, true, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
@@ -2179,6 +2204,7 @@ export class Excavator implements IVehicle {
         cabYaw: this.cabLocalYawDeg,
         bucketM3: this.bucketM3,
         parkingBrake: this.parkingBrake,
+        lightMode: this.lightMode,
       },
     };
   }
@@ -2189,6 +2215,8 @@ export class Excavator implements IVehicle {
     if (typeof data.extra?.cabYaw === 'number') this.cabLocalYawDeg = data.extra.cabYaw;
     if (typeof data.extra?.bucketM3 === 'number') this.setBucketM3(data.extra.bucketM3);
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    const lm = data.extra?.lightMode;
+    this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     this.cyclePhase = 'idleAim';
     this.updateVisuals();
   }

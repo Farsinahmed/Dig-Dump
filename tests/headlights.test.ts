@@ -155,4 +155,62 @@ describe('Section 5: Vehicle forward headlights, pitch/cab tracking, and brake l
       exStateBefore.forward.z * exStateAfter.forward.z;
     expect(Math.abs(dot90)).toBeLessThan(0.15);
   });
+
+  it('cycles Off -> Dim -> Bright -> Off per vehicle independently, with Dim short/wide, Bright long/strong, and save persistence', () => {
+    const terrain = new FlatTestTerrain();
+    const jeep = new OffRoadJeep(null, null, terrain, null, null);
+    const bike = new DirtBike(null, null, terrain, null, null, new Vec3(-18, 0, -13));
+    const truck = new MiningHaulTruck(null, null, terrain, null, null);
+    const loader = new WheelLoader(null, null, terrain, null, null);
+    const excavator = new Excavator(null, null, terrain, null);
+    const vehicles = [jeep, bike, truck, loader, excavator];
+
+    // All vehicles start OFF — nothing turns on by itself
+    for (const v of vehicles) {
+      expect(v.getLightMode()).toBe('off');
+      expect(v.getHeadlightPose().lightsOn).toBe(false);
+    }
+
+    // Cycling Jeep only touches Jeep; others stay OFF
+    expect(jeep.cycleLightMode()).toBe('dim');
+    const jeepDim = jeep.getHeadlightPose().beamProfile!;
+    expect(jeep.getHeadlightPose().lightsOn).toBe(true);
+    expect(bike.getLightMode()).toBe('off');
+    expect(truck.getLightMode()).toBe('off');
+
+    expect(jeep.cycleLightMode()).toBe('bright');
+    const jeepBright = jeep.getHeadlightPose().beamProfile!;
+    expect(jeepBright.range).toBeGreaterThan(jeepDim.range + 15);
+    expect(jeepBright.intensityMult).toBeGreaterThan(jeepDim.intensityMult);
+    expect(jeepDim.outerConeDeg).toBeGreaterThan(jeepBright.outerConeDeg);
+
+    // Bike narrow beam < Haul Truck wide beam
+    bike.cycleLightMode();
+    bike.cycleLightMode();
+    truck.cycleLightMode();
+    truck.cycleLightMode();
+    expect(bike.getHeadlightPose().beamProfile!.outerConeDeg).toBeLessThan(
+      truck.getHeadlightPose().beamProfile!.outerConeDeg,
+    );
+
+    // Exit & reload/restore remembers per-vehicle settings independently
+    const jeepSnap = jeep.serialize();
+    const truckSnap = truck.serialize();
+    const loaderSnap = loader.serialize();
+
+    const jeepReloaded = new OffRoadJeep(null, null, terrain, null, null);
+    const truckReloaded = new MiningHaulTruck(null, null, terrain, null, null);
+    const loaderReloaded = new WheelLoader(null, null, terrain, null, null);
+    jeepReloaded.restore(jeepSnap);
+    truckReloaded.restore(truckSnap);
+    loaderReloaded.restore(loaderSnap);
+
+    expect(jeepReloaded.getLightMode()).toBe('bright');
+    expect(truckReloaded.getLightMode()).toBe('bright');
+    expect(loaderReloaded.getLightMode()).toBe('off');
+
+    // Full cycle wraps back to Off
+    expect(jeep.cycleLightMode()).toBe('off');
+    expect(jeep.getHeadlightPose().lightsOn).toBe(false);
+  });
 });

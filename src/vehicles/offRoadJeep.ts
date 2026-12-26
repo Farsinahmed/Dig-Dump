@@ -37,7 +37,9 @@ import {
   VehicleLampRig,
   computeAimedHeadlightPose,
   computeVehicleForwardAndUp,
+  cycleLightMode,
   localOffsetToWorld,
+  type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
 
@@ -114,7 +116,7 @@ export class OffRoadJeep implements IVehicle {
 
   private parkingBrake = false;
   private isBraking = false;
-  private lightsOn = false;
+  private lightMode: LightMode = 'off';
   private waterDepth = 0;
   private dustTimer = 0;
   private readonly lampRig: VehicleLampRig;
@@ -377,7 +379,7 @@ export class OffRoadJeep implements IVehicle {
       }
     }
 
-    // Two grille headlights + 4-pod roof light bar + rear red tail/brake lights
+    // Two grille headlights + 4-pod roof light bar (roof bar lights up on Bright) + rear red tail/brake lights
     const roofPodXs = [-0.46, -0.16, 0.16, 0.46];
     this.lampRig = new VehicleLampRig(device ?? undefined, this.chassisPivot, 'Jeep', {
       headlightParts: [
@@ -389,11 +391,11 @@ export class OffRoadJeep implements IVehicle {
           geometry: new CylinderGeometry({ radius: 0.11, height: 0.06, capSegments: 10 }),
           transform: trsMatrix(0.62, 1.18, 1.92, 90, 0, 0),
         },
-        ...roofPodXs.map((px) => ({
-          geometry: new BoxGeometry({ halfExtents: new Vec3(0.11, 0.06, 0.05) }),
-          transform: trsMatrix(px, 2.11, 0.46),
-        })),
       ],
+      highBeamParts: roofPodXs.map((px) => ({
+        geometry: new BoxGeometry({ halfExtents: new Vec3(0.11, 0.06, 0.05) }),
+        transform: trsMatrix(px, 2.11, 0.46),
+      })),
       tailBrakeParts: [
         {
           geometry: new BoxGeometry({ halfExtents: new Vec3(0.15, 0.09, 0.04) }),
@@ -806,21 +808,41 @@ export class OffRoadJeep implements IVehicle {
     }
   }
 
+  getLightMode(): LightMode {
+    return this.lightMode;
+  }
+
+  setLightMode(mode: LightMode): void {
+    this.lightMode = mode;
+    this.lampRig.update(mode, this.isBraking, mode !== 'off', 0.5);
+  }
+
+  cycleLightMode(): LightMode {
+    this.lightMode = cycleLightMode(this.lightMode);
+    return this.lightMode;
+  }
+
   getHeadlightPose(): VehicleLightingState {
+    const tilt = this.lightMode === 'dim' ? 13.0 : 8.5;
     const { forward, up } = computeVehicleForwardAndUp(this.yawDeg, this.pitchDeg, this.rollDeg);
     const origin = localOffsetToWorld(this.pos, this.yawDeg, this.pitchDeg, this.rollDeg, 0, 1.38, 1.94);
-    const aimed = computeAimedHeadlightPose(origin, forward, up, 9.5);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, tilt);
     return {
       origin: aimed.origin,
       forward: aimed.beamDir,
       braking: this.isBraking,
-      lightsOn: this.lightsOn,
+      lightsOn: this.lightMode !== 'off',
+      lightMode: this.lightMode,
+      beamProfile:
+        this.lightMode === 'bright'
+          ? { range: 56, innerConeDeg: 20, outerConeDeg: 44, intensityMult: 1.5, cheapReach: 20, cheapHalfW: 4.5 }
+          : { range: 26, innerConeDeg: 30, outerConeDeg: 58, intensityMult: 0.72, cheapReach: 11, cheapHalfW: 3.6 },
     };
   }
 
-  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
-    this.lightsOn = lightsOn;
-    this.lampRig.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
+  updateLights(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightMode = mode;
+    this.lampRig.update(mode, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
@@ -865,6 +887,7 @@ export class OffRoadJeep implements IVehicle {
       yaw: this.yawDeg,
       extra: {
         parkingBrake: this.parkingBrake,
+        lightMode: this.lightMode,
       },
     };
   }
@@ -873,6 +896,8 @@ export class OffRoadJeep implements IVehicle {
     this.pos.set(data.x, data.y, data.z);
     this.yawDeg = data.yaw;
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    const lm = data.extra?.lightMode;
+    this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     this.speed = 0;
     this.updateVisuals();
   }

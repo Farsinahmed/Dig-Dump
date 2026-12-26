@@ -38,7 +38,9 @@ import {
   VehicleLampRig,
   computeAimedHeadlightPose,
   computeVehicleForwardAndUp,
+  cycleLightMode,
   localOffsetToWorld,
+  type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
 
@@ -133,7 +135,7 @@ export class MiningHaulTruck implements IVehicle {
   private isDumping = false;
   private activeDumping = false;
   private isBraking = false;
-  private lightsOn = false;
+  private lightMode: LightMode = 'off';
   private dumpParticleTimer = 0;
   private dustTimer = 0;
   private readonly lampRig: VehicleLampRig | null = null;
@@ -420,7 +422,9 @@ export class MiningHaulTruck implements IVehicle {
             geometry: new BoxGeometry({ halfExtents: new Vec3(0.22, 0.11, 0.07) }),
             transform: trsMatrix(0.74, 1.24, 3.75),
           },
-          // Cab roof & upper catwalk work lights
+        ],
+        // Cab roof & upper catwalk deck floodlights (lit on Bright)
+        highBeamParts: [
           {
             geometry: new BoxGeometry({ halfExtents: new Vec3(0.18, 0.09, 0.07) }),
             transform: trsMatrix(-1.46, 4.38, 2.48),
@@ -1138,21 +1142,41 @@ export class MiningHaulTruck implements IVehicle {
     }
   }
 
+  getLightMode(): LightMode {
+    return this.lightMode;
+  }
+
+  setLightMode(mode: LightMode): void {
+    this.lightMode = mode;
+    this.lampRig?.update(mode, this.isBraking, mode !== 'off', 0.5);
+  }
+
+  cycleLightMode(): LightMode {
+    this.lightMode = cycleLightMode(this.lightMode);
+    return this.lightMode;
+  }
+
   getHeadlightPose(): VehicleLightingState {
+    const tilt = this.lightMode === 'dim' ? 13.5 : 9.0;
     const { forward, up } = computeVehicleForwardAndUp(this.yawDeg, this.pitchDeg, this.rollDeg);
     const origin = localOffsetToWorld(this.pos, this.yawDeg, this.pitchDeg, this.rollDeg, 0, 2.25, 3.65);
-    const aimed = computeAimedHeadlightPose(origin, forward, up, 10.5);
+    const aimed = computeAimedHeadlightPose(origin, forward, up, tilt);
     return {
       origin: aimed.origin,
       forward: aimed.beamDir,
       braking: this.isBraking,
-      lightsOn: this.lightsOn,
+      lightsOn: this.lightMode !== 'off',
+      lightMode: this.lightMode,
+      beamProfile:
+        this.lightMode === 'bright'
+          ? { range: 64, innerConeDeg: 24, outerConeDeg: 50, intensityMult: 1.6, cheapReach: 24, cheapHalfW: 5.4 }
+          : { range: 28, innerConeDeg: 34, outerConeDeg: 64, intensityMult: 0.75, cheapReach: 13, cheapHalfW: 4.4 },
     };
   }
 
-  updateLights(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void {
-    this.lightsOn = lightsOn;
-    this.lampRig?.update(lightsOn, this.isBraking, isRealLightActive, ambientBeamStrength);
+  updateLights(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void {
+    this.lightMode = mode;
+    this.lampRig?.update(mode, this.isBraking, isRealLightActive, ambientBeamStrength);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
@@ -1199,6 +1223,7 @@ export class MiningHaulTruck implements IVehicle {
       extra: {
         loadM3: this.loadM3,
         parkingBrake: this.parkingBrake,
+        lightMode: this.lightMode,
       },
     };
   }
@@ -1210,6 +1235,8 @@ export class MiningHaulTruck implements IVehicle {
       this.setLoadM3(data.extra.loadM3);
     }
     this.parkingBrake = Boolean(data.extra?.parkingBrake);
+    const lm = data.extra?.lightMode;
+    this.lightMode = lm === 'dim' || lm === 'bright' ? lm : 'off';
     this.speed = 0;
     this.updateVisuals();
   }

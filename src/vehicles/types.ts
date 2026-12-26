@@ -2,7 +2,7 @@ import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { GroundContactDebugPoint } from './groundSuspension';
-import type { VehicleLightingState } from './vehicleLighting';
+import type { LightMode, VehicleLightingState } from './vehicleLighting';
 
 export type VehicleId = 'excavator' | 'haulTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
 
@@ -166,9 +166,13 @@ export interface IVehicle {
   toggleParkingBrake?(): boolean;
   /** World-space wheel / track contact points for debug visualization & ground tests. */
   getGroundContacts?(): readonly GroundContactDebugPoint[];
+  /** Per-vehicle headlight mode ('off' | 'dim' | 'bright'). */
+  getLightMode?(): LightMode;
+  setLightMode?(mode: LightMode): void;
+  cycleLightMode?(): LightMode;
   /** World-space forward headlight beam origin, direction, and brake state. */
   getHeadlightPose?(): VehicleLightingState;
-  updateLights?(lightsOn: boolean, isRealLightActive: boolean, ambientBeamStrength: number): void;
+  updateLights?(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void;
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };
   getCameraConfig(): CameraTargetConfig;
