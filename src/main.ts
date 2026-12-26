@@ -27,6 +27,7 @@ import {
 } from './core/photoMode';
 import { ParticlePool } from './core/particlePool';
 import { ProceduralAudio } from './core/audio';
+import { AnimalManager, type AnimalThreatEntity } from './world/animalManager';
 import { InputManager } from './input/inputManager';
 import { DEFAULT_CELL_SIZE } from './world/terrain';
 import { ForestTerrain } from './world/forestTerrain';
@@ -170,6 +171,11 @@ async function bootstrap(): Promise<void> {
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
 
+  const animals = new AnimalManager(device, materials, terrain);
+  if (animals.root) {
+    app.root.addChild(animals.root);
+  }
+
   const trails = new TrailBatcher(device, materials);
   app.root.addChild(trails.entity);
 
@@ -210,6 +216,7 @@ async function bootstrap(): Promise<void> {
   let dirtMovedM3 = 0;
   let timeOfDay = DEFAULT_TIME_OF_DAY;
   let muted = false;
+  let bloodEffects = true;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
 
@@ -326,6 +333,8 @@ async function bootstrap(): Promise<void> {
       Object.assign(inventory, saved.inventory);
       quality = saved.settings.quality;
       muted = saved.settings.muted;
+      bloodEffects = saved.settings.bloodEffects ?? true;
+      animals.setBloodEffects(bloodEffects);
       if (saved.settings.volumes) {
         audio.setVolumes(saved.settings.volumes);
       }
@@ -417,6 +426,7 @@ async function bootstrap(): Promise<void> {
       settings: {
         quality,
         muted,
+        bloodEffects,
         volumes: audio.getVolumes(),
       },
     };
@@ -896,6 +906,47 @@ async function bootstrap(): Promise<void> {
       trails.stepAndFlush(FIXED_DT);
       collision.step(FIXED_DT, terrain);
       particles.step(FIXED_DT, terrain);
+
+      const seatedNow = vehicleManager.isVehicleSeated();
+      const animalThreats: AnimalThreatEntity[] = [];
+      for (const v of vehicleManager.getAll()) {
+        if (v.id === 'player' && seatedNow) continue;
+        const tf = v.getTransform();
+        const spdMs = tf.speedKmh / 3.6;
+        const yawRad = (tf.yaw * Math.PI) / 180;
+        const r =
+          v.id === 'haulTruck'
+            ? 2.7
+            : v.id === 'excavator' || v.id === 'wheelLoader'
+              ? 2.0
+              : v.id === 'jeep'
+                ? 1.35
+                : v.id === 'dirtBike'
+                  ? 0.78
+                  : 0.48;
+        animalThreats.push({
+          x: tf.position.x,
+          y: tf.position.y,
+          z: tf.position.z,
+          speedMs: spdMs,
+          vx: Math.sin(yawRad) * spdMs,
+          vz: Math.cos(yawRad) * spdMs,
+          radius: r,
+        });
+      }
+      const camPosStep = cameraEntity.getPosition();
+      const camFwdStep = cameraEntity.forward;
+      animals.step(
+        FIXED_DT,
+        terrain,
+        animalThreats,
+        camPosStep.x,
+        camPosStep.z,
+        camFwdStep.x,
+        camFwdStep.z,
+        quality === 'eco' ? undefined : particles,
+        audio,
+      );
 
       // Periodic 5-second dirty-flagged auto-save (never every frame)
       autoSaveTimer += FIXED_DT;

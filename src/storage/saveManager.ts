@@ -28,6 +28,7 @@ export interface SaveStateV1 {
     quality: QualityPreset;
     muted: boolean;
     volumes?: AudioVolumeSettings;
+    bloodEffects?: boolean;
   };
 }
 
@@ -137,6 +138,8 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
 
   const quality: QualityPreset = settingsRaw.quality === 'eco' ? 'eco' : 'high';
   const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : false;
+  const bloodEffects =
+    typeof settingsRaw.bloodEffects === 'boolean' ? settingsRaw.bloodEffects : true;
   const volRaw = settingsRaw.volumes as Record<string, unknown> | undefined;
   const clampVol = (n: unknown, def: number): number =>
     typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : def;
@@ -164,6 +167,7 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
       quality,
       muted,
       volumes,
+      bloodEffects,
     },
   };
 }

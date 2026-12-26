@@ -49,6 +49,7 @@ interface DirtParticle {
 const MAX_DUST = 96;
 const MAX_DIRT = 64;
 const MAX_SPLASH = 64;
+const MAX_BLOOD = 36;
 
 /**
  * Hardware-instanced particle pool for cotton-puff dust (#FFC078) and
@@ -60,20 +61,25 @@ export class ParticlePool {
   private readonly dustList: DustParticle[] = [];
   private readonly dirtList: DirtParticle[] = [];
   private readonly splashList: DustParticle[] = [];
+  private readonly bloodList: DustParticle[] = [];
 
   private readonly dustMatrices = new Float32Array(MAX_DUST * 16);
   private readonly dirtMatrices = new Float32Array(MAX_DIRT * 16);
   private readonly splashMatrices = new Float32Array(MAX_SPLASH * 16);
+  private readonly bloodMatrices = new Float32Array(MAX_BLOOD * 16);
   private readonly dustVb: VertexBuffer;
   private readonly dirtVb: VertexBuffer;
   private readonly splashVb: VertexBuffer;
+  private readonly bloodVb: VertexBuffer;
   private readonly dustMi: MeshInstance;
   private readonly dirtMi: MeshInstance;
   private readonly splashMi: MeshInstance;
+  private readonly bloodMi: MeshInstance;
 
   private maxActiveDust = MAX_DUST;
   private maxActiveDirt = MAX_DIRT;
   private maxActiveSplash = MAX_SPLASH;
+  private maxActiveBlood = MAX_BLOOD;
 
   private readonly scratchMat = new Mat4();
   private readonly scratchPos = new Vec3();
@@ -167,12 +173,65 @@ export class ParticlePool {
       splashEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
     }
     this.root.addChild(splashEntity);
+
+    // 4. Stylized crimson droplets for small-animal vehicle impact (0 draw calls unless active)
+    const bloodMesh = Mesh.fromGeometry(
+      device,
+      new SphereGeometry({ radius: 0.14, latitudeBands: 4, longitudeBands: 5 }),
+    );
+    const bloodMat = materials.getToonMaterial({
+      color: '#B81D24',
+      emissive: '#6E0D12',
+      emissiveIntensity: 0.18,
+    });
+    this.bloodVb = new VertexBuffer(device, vbFormat, MAX_BLOOD, {
+      data: this.bloodMatrices.buffer as ArrayBuffer,
+      usage: BUFFER_DYNAMIC,
+    });
+    this.bloodMi = new MeshInstance(bloodMesh, bloodMat);
+    this.bloodMi.setInstancing(this.bloodVb, true);
+    this.bloodMi.instancingCount = 0;
+
+    const bloodEntity = new Entity('BloodSplashInstancePool');
+    bloodEntity.addComponent('render', {
+      meshInstances: [this.bloodMi],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    if (bloodEntity.render) {
+      bloodEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+    }
+    this.root.addChild(bloodEntity);
   }
 
   setEcoMode(eco: boolean): void {
     this.maxActiveDust = eco ? 48 : MAX_DUST;
     this.maxActiveDirt = eco ? 32 : MAX_DIRT;
     this.maxActiveSplash = eco ? 28 : MAX_SPLASH;
+    this.maxActiveBlood = eco ? 18 : MAX_BLOOD;
+  }
+
+  emitBloodSplash(x: number, y: number, z: number, impactVx = 0, impactVz = 0): void {
+    const count = 9;
+    for (let i = 0; i < count; i++) {
+      if (this.bloodList.length >= this.maxActiveBlood) {
+        this.bloodList.shift();
+      }
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 2.8;
+      this.bloodList.push({
+        x,
+        y,
+        z,
+        vx: Math.cos(ang) * spd + impactVx * 0.28,
+        vy: 1.6 + Math.random() * 2.4,
+        vz: Math.sin(ang) * spd + impactVz * 0.28,
+        age: 0,
+        life: 0.45 + Math.random() * 0.22,
+        startScale: 0.55 + Math.random() * 0.45,
+        maxScale: 0.9 + Math.random() * 0.55,
+      });
+    }
   }
 
   emitSplash(
@@ -320,6 +379,22 @@ export class ParticlePool {
       s.z += s.vz * dt;
     }
 
+    // Update stylized crimson droplets
+    for (let i = this.bloodList.length - 1; i >= 0; i--) {
+      const b = this.bloodList[i];
+      b.age += dt;
+      if (b.age >= b.life) {
+        this.bloodList.splice(i, 1);
+        continue;
+      }
+      b.vy -= 14 * dt;
+      b.vx *= Math.exp(-3.4 * dt);
+      b.vz *= Math.exp(-3.4 * dt);
+      b.x += b.vx * dt;
+      b.y = Math.max(terrain.sampleHeight(b.x, b.z) + 0.04, b.y + b.vy * dt);
+      b.z += b.vz * dt;
+    }
+
     this.flushBuffers();
   }
 
@@ -384,12 +459,31 @@ export class ParticlePool {
       new Float32Array(locked).set(this.splashMatrices.subarray(0, splashCount * 16));
       this.splashVb.unlock();
     }
+
+    const bloodCount = this.bloodList.length;
+    this.bloodMi.instancingCount = bloodCount;
+    if (bloodCount > 0) {
+      for (let i = 0; i < bloodCount; i++) {
+        const b = this.bloodList[i];
+        const t = b.age / b.life;
+        const s = b.maxScale * (1 - t * 0.78);
+        this.scratchPos.set(b.x, b.y, b.z);
+        this.scratchQuat.set(0, 0, 0, 1);
+        this.scratchScale.set(s, s, s);
+        this.scratchMat.setTRS(this.scratchPos, this.scratchQuat, this.scratchScale);
+        this.bloodMatrices.set(this.scratchMat.data, i * 16);
+      }
+      const locked = this.bloodVb.lock() as ArrayBuffer;
+      new Float32Array(locked).set(this.bloodMatrices.subarray(0, bloodCount * 16));
+      this.bloodVb.unlock();
+    }
   }
 
   destroy(): void {
     this.dustVb.destroy();
     this.dirtVb.destroy();
     this.splashVb.destroy();
+    this.bloodVb.destroy();
     this.root.destroy();
   }
 }
