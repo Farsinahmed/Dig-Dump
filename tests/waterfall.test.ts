@@ -69,9 +69,9 @@ describe('Section 4 Waterfall: upper lip seam, plunge pool radial push & unreach
     const lipCheck = sampleProceduralForest(WATERFALL_LIP.x, WATERFALL_LIP.z);
     expect(lipCheck.diggable).toBe(false);
 
-    // Steep cliff barrier along back escarpment keeps upper crest unreachable
+    // Steep cliff barrier along back escarpment (`15.8..24.8`) keeps upper crest unreachable
     let blockedCount = 0;
-    for (let d = 12; d <= 24; d += 2) {
+    for (let d = 14; d <= 26; d += 2) {
       const s = sampleProceduralForest(
         WATERFALL_POS.x - Math.SQRT1_2 * d,
         WATERFALL_POS.z - Math.SQRT1_2 * d,

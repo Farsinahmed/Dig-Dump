@@ -450,8 +450,8 @@ export class ProceduralTextureBank {
       }
 
       wrapDraw(size, (ox, oy) => {
-        ctx.strokeStyle = 'rgba(24, 26, 29, 0.58)';
-        ctx.lineWidth = Math.max(1.4, size / 145);
+        ctx.strokeStyle = 'rgba(28, 30, 34, 0.36)';
+        ctx.lineWidth = Math.max(1.2, size / 160);
         ctx.beginPath();
         ctx.moveTo(pts[0][0] + ox, pts[0][1] + oy);
         for (let k = 1; k < pts.length; k++) {
@@ -853,35 +853,35 @@ export class ProceduralTextureBank {
     const [canvas, ctx] = makeCanvas(size);
     const rng = createDeterministicRng(9917);
 
-    // Translucent aqua base with fast vertical aerated white-water streaks & lacy broken edges
-    ctx.fillStyle = 'rgba(130, 232, 255, 0.42)';
+    // Sparkling glacier aqua base with dense high-contrast sunlit white water filaments
+    ctx.fillStyle = '#5FD2EB';
     ctx.fillRect(0, 0, size, size);
 
-    for (let i = 0; i < 85; i++) {
+    for (let i = 0; i < 150; i++) {
       const x = rng() * size;
       const y = rng() * size;
-      const w = (2.2 + rng() * 6.5) * (size / 256);
-      const h = (18 + rng() * 58) * (size / 256);
-      const alpha = 0.35 + rng() * 0.55;
+      const w = (1.8 + rng() * 5.2) * (size / 256);
+      const h = (28 + rng() * 82) * (size / 256);
+      const alpha = 0.52 + rng() * 0.46;
       wrapDraw(size, (ox, oy) => {
         const grad = ctx.createLinearGradient(0, y + oy, 0, y + oy + h);
         grad.addColorStop(0, 'rgba(255,255,255,0)');
-        grad.addColorStop(0.25, `rgba(248,254,255,${alpha.toFixed(2)})`);
-        grad.addColorStop(0.75, `rgba(232,251,255,${alpha.toFixed(2)})`);
+        grad.addColorStop(0.18, `rgba(252,255,255,${alpha.toFixed(2)})`);
+        grad.addColorStop(0.82, `rgba(242,253,255,${alpha.toFixed(2)})`);
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = grad;
         ctx.fillRect(x + ox, y + oy, w, h);
       });
     }
 
-    // Churning bright white splash droplets & frothy break lines
-    for (let i = 0; i < 95; i++) {
+    // Soft aerated white spray mist pockets
+    for (let i = 0; i < 85; i++) {
       const x = rng() * size;
       const y = rng() * size;
-      const rx = (2.5 + rng() * 6) * (size / 256);
-      const ry = (4 + rng() * 12) * (size / 256);
+      const rx = (2.2 + rng() * 4.5) * (size / 256);
+      const ry = (6 + rng() * 16) * (size / 256);
       wrapDraw(size, (ox, oy) => {
-        ctx.fillStyle = `rgba(255, 255, 255, ${(0.4 + rng() * 0.45).toFixed(2)})`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.45 + rng() * 0.42).toFixed(2)})`;
         ctx.beginPath();
         ctx.ellipse(x + ox, y + oy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -891,8 +891,8 @@ export class ProceduralTextureBank {
   }
 
   /**
-   * Seamless vertical opacity mask with softly feathered, ragged left/right strand edges
-   * and organic aerated gaps so waterfall curtains never show hard polygonal borders.
+   * Smooth vertical filament opacity mask with soft lateral falloff (vertex alpha handles outer edge fade
+   * so triangles never show sawtooth boundary clipping).
    */
   private paintWaterfallAlpha(size: number): HTMLCanvasElement {
     const [canvas, ctx] = makeCanvas(size);
@@ -901,19 +901,17 @@ export class ProceduralTextureBank {
 
     for (let y = 0; y < size; y++) {
       const v = (y / size) * Math.PI * 2;
-      const edgeNoiseL = 0.08 + 0.045 * Math.sin(v * 3 + 0.4) + 0.025 * Math.cos(v * 7 - 0.9);
-      const edgeNoiseR = 0.92 - 0.045 * Math.sin(v * 4 - 1.1) - 0.025 * Math.cos(v * 6 + 0.7);
       for (let x = 0; x < size; x++) {
         const u = x / (size - 1);
-        const fadeL = Math.max(0, Math.min(1, (u - edgeNoiseL) / 0.16));
-        const fadeR = Math.max(0, Math.min(1, (edgeNoiseR - u) / 0.16));
-        const sFade = fadeL * fadeL * (3 - 2 * fadeL) * (fadeR * fadeR * (3 - 2 * fadeR));
+        const edgeDist = Math.min(u, 1 - u);
+        const sFade = Math.min(1, edgeDist / 0.14);
+        const smoothEdge = sFade * sFade * (3 - 2 * sFade);
 
-        // Vertical water filaments / wispy breakup
-        const fil1 = Math.sin(u * 28 + Math.sin(v * 2) * 1.6 + v * 2);
-        const fil2 = Math.cos(u * 52 - v * 3 + 1.2);
-        const streak = 0.74 + 0.16 * fil1 + 0.1 * fil2;
-        const val = Math.round(Math.max(0, Math.min(1, sFade * streak)) * 255);
+        // Delicate longitudinal water filaments (no coarse wavy left/right edge nibbling)
+        const fil1 = Math.sin(u * 24 + v * 2 + Math.sin(v * 2) * 0.6);
+        const fil2 = Math.cos(u * 46 - v * 3 + 1.1);
+        const streak = 0.8 + 0.12 * fil1 + 0.08 * fil2;
+        const val = Math.round(Math.max(0, Math.min(1, smoothEdge * streak)) * 255);
         const idx = (y * size + x) * 4;
         data[idx] = val;
         data[idx + 1] = val;

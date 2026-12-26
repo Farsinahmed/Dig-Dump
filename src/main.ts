@@ -678,8 +678,13 @@ async function bootstrap(): Promise<void> {
   let prevStepSpeedMs = 0;
   const lastTrailPos = vehicleManager.getActive().getTransform().position.clone();
 
+  let devInspectActive = false;
+
   app.on('update', (rawDt: number) => {
     if (document.hidden) return;
+    if (devInspectActive) {
+      return;
+    }
     const clampedDt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
 
     if (photoMode.isActive()) {
@@ -715,6 +720,8 @@ async function bootstrap(): Promise<void> {
       );
       const pWeather = weather.getState();
       terrain.setWeatherState(pWeather.intensity, pWeather.wetness);
+      terrain.updateStreamingCenter(freePos.x, freePos.z);
+      terrain.flushPendingMeshesIfDue(false);
       const activeWater = terrain.sampleWaterState(freePos.x, freePos.z);
       const pAtmo = atmosphere.update(
         photoMode.getSettings().timeOfDay,
@@ -731,6 +738,17 @@ async function bootstrap(): Promise<void> {
         freePos.y,
         freePos.z,
       );
+      env.update(
+        simTime + clampedDt,
+        clampedDt,
+        freePos.x,
+        freePos.z,
+        quality === 'eco' ? undefined : particles,
+        pWeather.intensity,
+        pAtmo.nightFactor,
+        pAtmo.fogColor,
+      );
+      particles.step(clampedDt, terrain);
       cameraComp.clearColor = pAtmo.skyHorizon;
       hud.tickToast(rawDt);
       return;
@@ -1490,6 +1508,122 @@ async function bootstrap(): Promise<void> {
   });
 
   app.start();
+
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).__DEV_INSPECT__ = {
+      setView(opts: {
+        active: boolean;
+        pos?: [number, number, number];
+        lookAt?: [number, number, number];
+        timeOfDay?: number;
+        rain?: 'auto' | 'clear' | 'drizzle' | 'normal' | 'heavy';
+        fog?: number | null;
+        stepSec?: number;
+        hideHud?: boolean;
+      }) {
+        devInspectActive = opts.active;
+        if (!opts.active) {
+          hudRoot.style.display = '';
+          return null;
+        }
+        hudRoot.style.display = opts.hideHud ? 'none' : '';
+        if (typeof opts.timeOfDay === 'number') timeOfDay = opts.timeOfDay;
+        if (opts.rain) weather.setOverride(opts.rain);
+        if (opts.fog !== undefined) morningFogOverride = opts.fog;
+        const px = opts.pos ? opts.pos[0] : -836;
+        const py = opts.pos ? opts.pos[1] : 22;
+        const pz = opts.pos ? opts.pos[2] : -856;
+        const stepDur = opts.stepSec ?? 0.6;
+        terrain.updateStreamingCenter(px, pz);
+        terrain.flushPendingMeshesIfDue(true);
+        const dtChunk = 0.05;
+        const ticks = Math.max(1, Math.round(stepDur / dtChunk));
+        for (let i = 0; i < ticks; i++) {
+          simTime += dtChunk;
+          weather.step(dtChunk, px, py, pz, terrain, px, pz);
+          const wNow = weather.getState();
+          terrain.setWeatherState(wNow.intensity, wNow.wetness);
+          const wWater = terrain.sampleWaterState(px, pz);
+          const aSample = atmosphere.update(
+            timeOfDay,
+            wNow.intensity,
+            morningFogOverride,
+            px,
+            py,
+            pz,
+            0,
+            false,
+            wWater.distToRiver,
+            Math.max(8, 12),
+            px,
+            py,
+            pz,
+          );
+          env.update(
+            simTime,
+            dtChunk,
+            px,
+            pz,
+            particles,
+            wNow.intensity,
+            aSample.nightFactor,
+            aSample.fogColor,
+          );
+          particles.step(dtChunk, terrain);
+          cameraComp.clearColor = aSample.skyHorizon;
+        }
+        cameraEntity.setPosition(px, py, pz);
+        if (opts.lookAt) {
+          cameraEntity.lookAt(opts.lookAt[0], opts.lookAt[1], opts.lookAt[2]);
+        }
+        const dc = app.stats.drawCalls;
+        return {
+          totalDc: dc.total,
+          forwardDc: dc.forward,
+          shadowDc: dc.shadow,
+        };
+      },
+      getHudInfo() {
+        return {
+          visibleBtns: Array.from(hudRoot.querySelectorAll('.hud-btn')).filter(
+            (el) => (el as HTMLElement).offsetParent !== null,
+          ).length,
+          statsVisible: document.getElementById('draw-telemetry')?.style.display !== 'none',
+        };
+      },
+      getSceneDebug() {
+        const chunks: Array<{
+          name: string;
+          minX: number;
+          maxX: number;
+          minZ: number;
+          maxZ: number;
+          visible: boolean;
+        }> = [];
+        for (const ch of app.root.find((n) => n.name.startsWith('ForestStreamChunk_'))) {
+          const e = ch as Entity;
+          const b = e.render?.customAabb;
+          const mi = e.render?.meshInstances?.[0];
+          if (b) {
+            chunks.push({
+              name: e.name,
+              minX: Math.round(b.center.x - b.halfExtents.x),
+              maxX: Math.round(b.center.x + b.halfExtents.x),
+              minZ: Math.round(b.center.z - b.halfExtents.z),
+              maxZ: Math.round(b.center.z + b.halfExtents.z),
+              visible: Boolean(mi?.visibleThisFrame),
+            });
+          }
+        }
+        return {
+          chunks,
+          hCamGround: terrain.sampleHeight(-785, -805),
+          hEdge1: terrain.sampleHeight(-795, -820),
+          hEdge2: terrain.sampleHeight(-770, -830),
+        };
+      },
+    };
+  }
 }
 
 bootstrap().catch((err) => {

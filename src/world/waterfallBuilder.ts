@@ -2,13 +2,13 @@ import {
   ADDRESS_CLAMP_TO_EDGE,
   CULLFACE_NONE,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   Entity,
   GraphicsDevice,
   Mesh,
   MeshInstance,
   PRIMITIVE_TRIANGLES,
+  SphereGeometry,
   StandardMaterial,
   Vec2,
   Vec3,
@@ -104,10 +104,13 @@ function fbm3D(x: number, y: number, z: number): number {
   );
 }
 
-/**
- * Triplanar UV projection rotated by an irrational angle so granite cliff faces
- * never tile visibly or stretch down near-vertical rock chutes.
- */
+function evalCliffWallAlong(lat: number, v: number): number {
+  const maxLat = 50.0;
+  const uNorm = clamp(lat / maxLat, -1, 1);
+  const wingBlend = smoothstep(28, 50, Math.abs(lat));
+  return -13.4 + uNorm * uNorm * 14.8 + (1 - v) * 4.1 * (1 - wingBlend * 0.65);
+}
+
 function projectTriplanarUv(
   wx: number,
   wy: number,
@@ -137,14 +140,7 @@ function projectTriplanarUv(
   return [u * cosA - v * sinA, u * sinA + v * cosA];
 }
 
-/**
- * Smooth C^1-continuous waterfall drop trajectory curve: glides smoothly from upper
- * river lip along the notched sill (`smoothstep` pitch bend) and accelerates under gravity.
- */
-function evalCascadePoint(
-  s: StreamDef,
-  t: number,
-): { fwd: number; y: number } {
+function evalCascadePoint(s: StreamDef, t: number): { fwd: number; y: number } {
   const uClip = t;
   const lipBend = smoothstep(0.0, 0.24, uClip);
   const dropPhase = smoothstep(0.12, 1.0, uClip);
@@ -161,7 +157,7 @@ function evalCascadePoint(
 
 /**
  * Builds one continuous horseshoe-curved cracked granite gorge amphitheater firmly anchored
- * under the plunge pool bed and folded continuously into the upper forested highland plateau.
+ * deep under the ground/pool bed and folded seamlessly into the forested upper plateau.
  */
 function buildContinuousCliffMesh(
   device: GraphicsDevice,
@@ -176,9 +172,9 @@ function buildContinuousCliffMesh(
   topY: number,
   lowDetail: boolean,
 ): Mesh {
-  const NU = lowDetail ? 26 : 56;
+  const NU = lowDetail ? 28 : 56;
   const NV_WALL = lowDetail ? 10 : 20;
-  const NV_BACK = lowDetail ? 4 : 6;
+  const NV_BACK = lowDetail ? 4 : 7;
   const NV = NV_WALL + NV_BACK;
 
   const gridPos = new Float32Array((NU + 1) * (NV + 1) * 3);
@@ -197,7 +193,7 @@ function buildContinuousCliffMesh(
       topY -
       notchMask * 1.2 +
       (1 - notchMask) * (2.2 + Math.sin(lat * 0.14 + 0.5) * 3.1 + smoothstep(8, 32, absLat) * 4.8) -
-      wingBlend * 6.8;
+      wingBlend * 5.2;
 
     for (let iv = 0; iv <= NV; iv++) {
       let wx: number;
@@ -208,32 +204,31 @@ function buildContinuousCliffMesh(
 
       if (iv <= NV_WALL) {
         const v = iv / NV_WALL;
-        // Overhanging upper sill around central notch (tucked slightly back at v=1, bulging mid-wall)
-        const baseAlong = -13.4 + uNorm * uNorm * 14.8 + (1 - v) * 4.1 * (1 - wingBlend * 0.65);
+        const baseAlong = evalCliffWallAlong(lat, v);
 
         const ledge1 =
-          Math.exp(-(((v - 0.36) / 0.105) ** 2)) * 2.35 * (0.72 + 0.28 * Math.cos(lat * 0.25));
+          Math.exp(-(((v - 0.36) / 0.105) ** 2)) * 2.25 * (0.72 + 0.28 * Math.cos(lat * 0.25));
         const ledge2 =
-          Math.exp(-(((v - 0.69) / 0.095) ** 2)) * 1.85 * (0.72 + 0.28 * Math.sin(lat * 0.31));
+          Math.exp(-(((v - 0.69) / 0.095) ** 2)) * 1.8 * (0.72 + 0.28 * Math.sin(lat * 0.31));
         const overhang =
-          Math.exp(-(((v - 0.88) / 0.08) ** 2)) * 0.9 * (1 - notchMask * 0.45);
+          Math.exp(-(((v - 0.88) / 0.08) ** 2)) * 0.85 * (1 - notchMask * 0.45);
 
         const sampleX = wfX + dirX * baseAlong + rightX * lat;
         const sampleZ = wfZ + dirZ * baseAlong + rightZ * lat;
         const sampleY = poolY - 5.2 + (ridgeHeight - (poolY - 5.2)) * v;
 
-        const dispMacro = fbm3D(sampleX * 0.055, sampleY * 0.055, sampleZ * 0.055) * 2.75;
-        const dispMed = fbm3D(sampleX * 0.16 + 4.1, sampleY * 0.16, sampleZ * 0.16 - 2.3) * 1.1;
+        const dispMacro = fbm3D(sampleX * 0.055, sampleY * 0.055, sampleZ * 0.055) * 2.65;
+        const dispMed = fbm3D(sampleX * 0.16 + 4.1, sampleY * 0.16, sampleZ * 0.16 - 2.3) * 1.05;
 
         const c1 = Math.abs(fbm3D(sampleX * 0.13 + sampleY * 0.04, sampleY * 0.07, sampleZ * 0.13));
         const c2 = Math.abs(fbm3D(sampleX * 0.21 - 2.2, sampleY * 0.25 + sampleZ * 0.05, sampleZ * 0.2));
         crack = smoothstep(0.17, 0.02, Math.min(c1, c2 * 1.12));
 
         const disp =
-          (dispMacro + dispMed + ledge1 + ledge2 + overhang - crack * 1.2) * (1 - wingBlend * 0.45);
+          (dispMacro + dispMed + ledge1 + ledge2 + overhang - crack * 1.15) * (1 - wingBlend * 0.45);
         const lipNotchDip = v > 0.86 && absLat < 6.0 ? (v - 0.86) / 0.14 : 0;
         const finalAlong = baseAlong + disp * 0.82 - lipNotchDip * 1.35 * notchMask;
-        const latWobble = lat + fbm3D(sampleX * 0.09, sampleY * 0.09, sampleZ * 0.09) * 1.45;
+        const latWobble = lat + fbm3D(sampleX * 0.09, sampleY * 0.09, sampleZ * 0.09) * 1.35;
 
         wx = wfX + dirX * finalAlong + rightX * latWobble;
         wz = wfZ + dirZ * finalAlong + rightZ * latWobble;
@@ -242,31 +237,33 @@ function buildContinuousCliffMesh(
         const targetTopY =
           notchMask > 0.05
             ? Math.min(ridgeHeight, WATERFALL_LIP.surfaceY - 0.62 * notchMask)
-            : Math.max(ridgeHeight, terrainBase + 1.65);
-        const bottomAnchorY = Math.min(poolY - 5.5, terrainBase - 2.6);
+            : Math.max(ridgeHeight, terrainBase + 1.8);
+        // Anchor base deeply below grass/pool terrain so cliff walls never hover above ground
+        const bottomAnchorY = Math.min(poolY - 5.8, terrainBase - 3.6);
         wy = bottomAnchorY + (targetTopY - bottomAnchorY) * v;
-        if (iv === 0) wy = bottomAnchorY - 1.6;
+        if (iv === 0) wy = bottomAnchorY - 2.5;
 
         if (wingBlend > 0.01) {
-          wy = wy * (1 - wingBlend * 0.72) + (terrainBase - 1.3) * (wingBlend * 0.72);
+          wy = wy * (1 - wingBlend * 0.88) + (terrainBase - 2.6) * (wingBlend * 0.88);
         }
 
-        const chuteProx = 1 - smoothstep(4.6, 14.5, absLat);
-        const poolSplash = 1 - smoothstep(0.0, 0.45, v);
-        wet = clamp(Math.max(chuteProx * (0.45 + 0.55 * v), poolSplash * (1 - wingBlend)), 0, 1);
+        // Restrict wet sheen strictly to the narrow splash chute so flanking granite stays crisp grey
+        const chuteProx = 1 - smoothstep(4.2, 8.8, absLat);
+        const poolSplash = 1 - smoothstep(0.0, 0.18, v);
+        wet = clamp(Math.max(chuteProx * (0.45 + 0.55 * v), poolSplash * 0.65 * (1 - wingBlend)), 0, 1);
       } else {
         const bFrac = (iv - NV_WALL) / NV_BACK;
-        const backAlong = -14.0 + uNorm * uNorm * 11.2 - bFrac * 24.5;
+        const backAlong = -14.0 + uNorm * uNorm * 11.4 - bFrac * 26.0;
         const latBack = lat * (1 + bFrac * 0.14);
         wx = wfX + dirX * backAlong + rightX * latBack;
         wz = wfZ + dirZ * backAlong + rightZ * latBack;
         const terrainY = terrain.sampleRawGroundHeight(wx, wz);
         const prevIdx = (iu * (NV + 1) + NV_WALL) * 3;
         const prevY = gridPos[prevIdx + 1];
-        const buryOffset = bFrac * (notchMask > 0.25 ? 2.0 : 1.15);
+        const buryOffset = bFrac * (notchMask > 0.25 ? 2.4 : 1.8);
         wy = prevY * (1 - bFrac) + (terrainY - buryOffset) * bFrac;
         crack = 0.22 * (1 - bFrac);
-        wet = notchMask * (1 - bFrac * 0.55);
+        wet = notchMask * (1 - bFrac * 0.6);
       }
 
       const idx3 = (iu * (NV + 1) + iv) * 3;
@@ -284,12 +281,13 @@ function buildContinuousCliffMesh(
   const outCol: number[] = [];
   const outIdx: number[] = [];
 
-  const cLight = new Color().fromString('#A7A8A6');
-  const cMid = new Color().fromString('#7D7F80');
-  const cDark = new Color().fromString('#55585B');
-  const cMoss = new Color().fromString('#407036');
-  const cWet = new Color().fromString('#252C31');
-  const cCrack = new Color().fromString('#222529');
+  // Multiplicative sRGB vertex colors layered over rockTex (#E0E1DF) so granite matches boulders (#A7A8A6..#55585B)
+  const cLight = new Color().fromString('#FFFFFF');
+  const cMid = new Color().fromString('#E3E5E4');
+  const cDark = new Color().fromString('#B5B9BC');
+  const cMoss = new Color().fromString('#68A355');
+  const cWet = new Color().fromString('#707E87');
+  const cCrack = new Color().fromString('#52565B');
 
   const e1 = new Vec3();
   const e2 = new Vec3();
@@ -333,20 +331,21 @@ function buildContinuousCliffMesh(
       let r = cDark.r * (1 - grain) + cLight.r * grain;
       let g = cDark.g * (1 - grain) + cLight.g * grain;
       let b = cDark.b * (1 - grain) + cLight.b * grain;
-      r = r * 0.55 + cMid.r * 0.45;
-      g = g * 0.55 + cMid.g * 0.45;
-      b = b * 0.55 + cMid.b * 0.45;
+      r = r * 0.52 + cMid.r * 0.48;
+      g = g * 0.52 + cMid.g * 0.48;
+      b = b * 0.52 + cMid.b * 0.48;
 
       const crk = Math.max(avgCrack * 0.65, gridCrack[gi]);
       if (crk > 0.05) {
-        const ck = clamp(crk * 0.74, 0, 0.76);
+        const ck = clamp(crk * 0.72, 0, 0.74);
         r = r * (1 - ck) + cCrack.r * ck;
         g = g * (1 - ck) + cCrack.g * ck;
         b = b * (1 - ck) + cCrack.b * ck;
       }
 
-      const wetVal = clamp(Math.max(avgWet * 0.5, gridWet[gi]), 0, 1);
-      const mossW = clamp((fn.y - 0.34) * 1.45, 0, 1) * (1 - wetVal * 0.78);
+      // Moss clings only to flatter upward shelves away from heavy splash
+      const wetVal = clamp(Math.max(avgWet * 0.45, gridWet[gi]), 0, 1);
+      const mossW = clamp((fn.y - 0.68) * 1.4, 0, 0.55) * (1 - wetVal * 0.85);
       if (mossW > 0.02) {
         r = r * (1 - mossW) + cMoss.r * mossW;
         g = g * (1 - mossW) + cMoss.g * mossW;
@@ -354,7 +353,7 @@ function buildContinuousCliffMesh(
       }
 
       if (wetVal > 0.04) {
-        const wk = wetVal * 0.72;
+        const wk = wetVal * 0.55;
         r = r * (1 - wk) + cWet.r * wk;
         g = g * (1 - wk) + cWet.g * wk;
         b = b * (1 - wk) + cWet.b * wk;
@@ -376,8 +375,9 @@ function buildContinuousCliffMesh(
       const b = (iu + 1) * (NV + 1) + iv;
       const c = iu * (NV + 1) + iv + 1;
       const d = (iu + 1) * (NV + 1) + iv + 1;
-      emitTri(a, b, c);
-      emitTri(b, d, c);
+      // Outward (+dir / +up) winding: (c - a) x (b - a) = (+up) x (+right) = +dir!
+      emitTri(a, c, b);
+      emitTri(b, c, d);
     }
   }
 
@@ -392,9 +392,9 @@ function buildContinuousCliffMesh(
 }
 
 /**
- * Builds volumetric 3D curved falling water streams starting seamlessly inside the
- * upper river lip (`startAlong = -16.8`) curving over the sill and splitting around
- * lip/ledge rocks, with rolled convex side thickness so the fall holds volume from every angle.
+ * High-subdivision curved 3D cascade ribbon (`SEGS_V=36`, `COLS_U=10`) with smooth vertex
+ * alpha feathering across lateral shoulders (`0 -> alpha -> 0`) so there are zero sawtooth
+ * triangle borders, zero muddy overlap artifacts, and crisp directional speed buildup.
  */
 function buildVolumetricCascadeMesh(
   device: GraphicsDevice,
@@ -406,6 +406,7 @@ function buildVolumetricCascadeMesh(
   colTintHex: string,
   widthScale: number,
   outwardOffset: number,
+  maxAlpha: number,
 ): Mesh {
   const rightX = -dirZ;
   const rightZ = dirX;
@@ -421,8 +422,8 @@ function buildVolumetricCascadeMesh(
   const cG = Math.round(cTint.g * 255);
   const cB = Math.round(cTint.b * 255);
 
-  const SEGS_V = 24;
-  const COLS_U = 6;
+  const SEGS_V = 36;
+  const COLS_U = 10;
 
   for (const s of streams) {
     const baseV = pos.length / 3;
@@ -435,11 +436,7 @@ function buildVolumetricCascadeMesh(
         s.lateralOffset + Math.sin(Math.max(0, t - 0.1) * Math.PI * 0.88) * s.lateralDrift;
       const spreadT = Math.pow(t, 0.9);
       const centerW = (s.topWidth + (s.botWidth - s.topWidth) * spreadT) * widthScale;
-      const ragged =
-        1 +
-        Math.sin(t * 16 + s.uvShift * 6.7) * 0.075 +
-        Math.cos(t * 9 + s.uvShift * 4.1) * 0.05;
-      const halfW = centerW * 0.5 * ragged;
+      const halfW = centerW * 0.5;
 
       const tNext = Math.min(1, t + 0.015);
       const nxt = evalCascadePoint(s, tNext);
@@ -449,28 +446,35 @@ function buildVolumetricCascadeMesh(
       const nOut = -tanY * invL;
       const nUp = tanFwd * invL;
 
-      const vCoord = (t * 0.25 + t * t * 1.85) * 2.55 + s.uvShift;
+      const vCoord = (t * 0.25 + t * t * 1.95) * 2.5 + s.uvShift;
+      // Softly dissolve bottom 12% of cascade directly into the churning plunge-pool boil with zero hard line
+      const verticalFade =
+        (t0 > 0.05 ? smoothstep(t0, t0 + 0.16, t) : 1.0) * (1 - smoothstep(0.88, 1.0, t) * 0.85);
 
       for (let iu = 0; iu <= COLS_U; iu++) {
         const uFrac = iu / COLS_U;
         const uNorm = uFrac * 2 - 1;
-        const edgeWrap = Math.pow(Math.max(0, 1 - uNorm * uNorm), 0.72);
-        const sideThickness = s.archDepth * (0.28 + t * 0.72);
+        const edgeWrap = Math.pow(Math.max(0, 1 - uNorm * uNorm), 0.75);
+        const sideThickness = s.archDepth * (0.3 + t * 0.7);
         const depthOffset = outwardOffset + (edgeWrap - 0.65) * sideThickness;
         const wOffset = uNorm * halfW;
 
         const wx = wfX + dirX * (fwd + depthOffset) + rightX * (latCenter + wOffset);
         const wz = wfZ + dirZ * (fwd + depthOffset) + rightZ * (latCenter + wOffset);
 
-        const nx = dirX * nOut * edgeWrap + rightX * uNorm * 0.62;
+        const nx = dirX * nOut * edgeWrap + rightX * uNorm * 0.58;
         const ny = nUp * edgeWrap;
-        const nz = dirZ * nOut * edgeWrap + rightZ * uNorm * 0.62;
+        const nz = dirZ * nOut * edgeWrap + rightZ * uNorm * 0.58;
         const nLen = Math.hypot(nx, ny, nz) || 1;
+
+        // Smooth bell alpha laterally (`0` at outer edge -> `maxAlpha` in stream core)
+        const latAlpha = Math.pow(Math.sin(clamp(uFrac, 0, 1) * Math.PI), 0.68);
+        const aByte = Math.round(clamp(maxAlpha * latAlpha * verticalFade, 0, 1) * 255);
 
         pos.push(wx, y, wz);
         norm.push(nx / nLen, ny / nLen, nz / nLen);
         uv.push(uFrac, vCoord);
-        col.push(cR, cG, cB, 255);
+        col.push(cR, cG, cB, aByte);
       }
     }
 
@@ -497,14 +501,17 @@ function buildVolumetricCascadeMesh(
 }
 
 /**
- * Radial plunge-pool churning foam blanket with filled strike core (`r = 0`) so
- * looking directly into the impact from above reveals dense frothing white water.
+ * 3D churning white foam boil collar right at the waterfall strike base (`r = 0..17m`),
+ * rising up into frothy splash crests so the cascade crashes convincingly into the pool
+ * instead of cutting off along a flat horizontal line.
  */
-function buildChurningPoolApronMesh(
+function buildChurningPoolBoilMesh(
   device: GraphicsDevice,
   poolX: number,
   poolY: number,
   poolZ: number,
+  dirX: number,
+  dirZ: number,
 ): Mesh {
   const pos: number[] = [];
   const norm: number[] = [];
@@ -512,29 +519,31 @@ function buildChurningPoolApronMesh(
   const col: number[] = [];
   const idx: number[] = [];
 
-  const RINGS = 4;
-  const SEGS = 32;
-  const maxR = 20.5;
-  const radii = [2.6, 7.6, 13.8, maxR];
+  const RINGS = 5;
+  const SEGS = 36;
+  const radii = [2.4, 5.4, 9.4, 13.8, 18.5];
+  const ringHeights = [1.18, 0.88, 0.52, 0.22, 0.04];
+  const ringAlphas = [252, 240, 200, 125, 0];
 
-  // Center vertex (0) inside strike boil
-  pos.push(poolX, poolY + 0.14, poolZ);
+  pos.push(poolX, poolY + 1.32, poolZ);
   norm.push(0, 1, 0);
   uv.push(0.5, 0.5);
-  col.push(250, 253, 255, 255);
+  col.push(252, 254, 255, 252);
 
   for (let r = 0; r < RINGS; r++) {
     for (let s = 0; s < SEGS; s++) {
       const ang = (s / SEGS) * Math.PI * 2;
-      const lobe = 1 + 0.11 * Math.sin(ang * 5 + r * 1.2) + 0.06 * Math.cos(ang * 3);
-      const rr = radii[r] * lobe;
+      const forwardBias = 1 + (Math.cos(ang) * dirX + Math.sin(ang) * dirZ) * 0.18;
+      const lobe = 1 + 0.12 * Math.sin(ang * 5 + r * 1.4) + 0.07 * Math.cos(ang * 8 - r);
+      const rr = radii[r] * lobe * forwardBias;
       const lx = Math.cos(ang) * rr;
       const lz = Math.sin(ang) * rr;
-      const y = poolY + 0.045 + (r === 0 ? 0.095 : r === 1 ? 0.06 : 0.015);
+      const wave = 0.08 * Math.sin(ang * 7 + r * 2.1);
+      const y = poolY + Math.max(0.03, ringHeights[r] + wave);
       pos.push(poolX + lx, y, poolZ + lz);
       norm.push(0, 1, 0);
-      uv.push(0.5 + lx / (maxR * 2.12), 0.5 + lz / (maxR * 2.12));
-      col.push(242, 250, 253, 255);
+      uv.push(0.5 + lx / 38, 0.5 + lz / 38);
+      col.push(244, 251, 254, ringAlphas[r]);
     }
   }
 
@@ -565,10 +574,6 @@ function buildChurningPoolApronMesh(
   return mesh;
 }
 
-/**
- * Animated drifting downstream foam trail connecting the plunge pool seamlessly
- * into the lower flowing river channel (`along = 6..58 m`).
- */
 function buildDownstreamFoamTrailMesh(
   device: GraphicsDevice,
   terrain: ForestTerrain,
@@ -592,24 +597,26 @@ function buildDownstreamFoamTrailMesh(
     const sx = poolX + dirX * along;
     const sz = poolZ + dirZ * along;
     const water = terrain.sampleWaterState(sx, sz);
-    const y = water.surfaceY + 0.04;
-    const halfW = clamp(12.5 - f * 4.5, 5.5, 13.5);
-    const vCoord = f * 3.4;
+    const y = water.surfaceY + 0.05;
+    const halfW = clamp(10.5 - f * 6.2, 3.2, 10.5);
+    const vCoord = f * 3.0;
 
-    for (let j = 0; j < 2; j++) {
-      const uFrac = j === 0 ? 0.05 : 0.95;
-      const lat = (j === 0 ? -1 : 1) * halfW;
+    for (let j = 0; j < 3; j++) {
+      const uFrac = j === 0 ? 0.0 : j === 1 ? 0.5 : 1.0;
+      const lat = (j - 1) * halfW;
       pos.push(sx + rightX * lat, y, sz + rightZ * lat);
       norm.push(0, 1, 0);
       uv.push(uFrac, vCoord);
-      const fade = Math.round(clamp(1 - f * 0.72, 0.25, 1) * 245);
-      col.push(235, 249, 253, fade);
+      const centerAlpha = j === 1 ? 1 : 0;
+      const fade = Math.round(clamp(Math.pow(1 - f, 1.35) * centerAlpha, 0, 1) * 145);
+      col.push(238, 250, 254, fade);
     }
   }
 
   for (let i = 0; i < STEPS; i++) {
-    const a = i * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    const a = i * 3;
+    idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3);
+    idx.push(a + 1, a + 2, a + 4, a + 2, a + 5, a + 4);
   }
 
   const mesh = new Mesh(device);
@@ -628,25 +635,27 @@ function buildPoolRippleRingsMesh(device: GraphicsDevice): Mesh {
   const uv: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const SEGS = 32;
-  const rInner = 0.78;
-  const rOuter = 1.0;
+  const SEGS = 36;
+  const radii = [0.76, 0.89, 1.02];
+  const alphas = [0, 225, 0];
 
   for (let s = 0; s < SEGS; s++) {
     const a = (s / SEGS) * Math.PI * 2;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    pos.push(ca * rInner, 0, sa * rInner);
-    pos.push(ca * rOuter, 0, sa * rOuter);
-    norm.push(0, 1, 0, 0, 1, 0);
-    uv.push(0.05, (s / SEGS) * 4, 0.95, (s / SEGS) * 4);
-    col.push(234, 249, 253, 255, 234, 249, 253, 255);
+    for (let k = 0; k < 3; k++) {
+      pos.push(ca * radii[k], 0, sa * radii[k]);
+      norm.push(0, 1, 0);
+      uv.push(k * 0.5, (s / SEGS) * 4);
+      col.push(242, 251, 254, alphas[k]);
+    }
   }
   for (let s = 0; s < SEGS; s++) {
     const next = (s + 1) % SEGS;
-    const i0 = s * 2;
-    const i1 = next * 2;
+    const i0 = s * 3;
+    const i1 = next * 3;
     idx.push(i0, i1, i0 + 1, i1, i1 + 1, i0 + 1);
+    idx.push(i0 + 1, i1 + 1, i0 + 2, i1 + 1, i1 + 2, i0 + 2);
   }
 
   const mesh = new Mesh(device);
@@ -704,65 +713,85 @@ export function buildForestWaterfall(
     true,
   );
 
-  // Surrounding rocks: upper rapid stones, lip splitters, mid-ledge splitters, wall slabs & pool shoreline boulders
+  // Every wall, ledge, lip, and pool boulder is explicitly anchored to cliffWallAlong or terrain ground
   const buildMergedBoulders = (lowDetail: boolean): GeometryPart[] => {
     const parts: GeometryPart[] = [];
-    const specs: Array<[number, number, number, number, number, RockShapeKind, boolean]> = [
-      // Upper river rapid stones
-      [-28.0, -2.1, 1.35, 0.95, 1.25, 'weatheredBoulder', false],
-      [-22.5, 2.3, 1.2, 0.85, 1.15, 'blockyBoulder', false],
-      [-18.8, -0.6, 1.1, 0.78, 1.05, 'weatheredBoulder', false],
-      // Lip splitter boulders right on cliff crest dividing the main & side strands
-      [-13.7, -2.9, 1.45, 1.15, 1.35, 'tallColumn', true],
-      [-13.4, 2.65, 1.35, 1.05, 1.3, 'blockyBoulder', true],
-      [-13.1, -5.25, 1.25, 1.0, 1.2, 'sharpChunk', true],
-      // Mid-cliff ledge rocks splitting secondary strands
-      [-10.2, -5.5, 1.65, 1.15, 1.5, 'flatSlab', false],
-      [-9.8, 5.2, 1.55, 1.1, 1.45, 'flatSlab', false],
-      // Gorge flanking crag slabs & cliff-foot rubble
-      [-10.5, -13.5, 3.2, 2.5, 2.8, 'tallColumn', false],
-      [-9.5, 13.8, 3.1, 2.4, 2.7, 'blockyBoulder', false],
-      [-4.2, -21.0, 3.4, 2.7, 2.9, 'stackedSlabs', false],
-      [-3.5, 21.5, 3.2, 2.5, 2.8, 'stackedSlabs', false],
-      // Half-submerged pool perimeter boulders & downstream cobbles
-      [-6.8, -14.0, 2.45, 1.8, 2.2, 'weatheredBoulder', true],
-      [2.6, -18.5, 2.65, 1.9, 2.3, 'weatheredBoulder', true],
-      [-5.4, 15.0, 2.45, 1.75, 2.2, 'weatheredBoulder', true],
-      [3.8, 18.4, 2.3, 1.65, 2.1, 'weatheredBoulder', true],
-      [11.4, -19.0, 2.2, 1.45, 2.0, 'blockyBoulder', true],
-      [12.2, 19.0, 2.1, 1.5, 1.95, 'weatheredBoulder', true],
-      [-8.5, -1.2, 2.0, 1.55, 1.9, 'weatheredBoulder', true],
-      [-10.0, 6.2, 1.95, 1.75, 1.85, 'weatheredBoulder', true],
-      [22.5, -14.8, 1.8, 1.15, 1.7, 'weatheredBoulder', true],
-      [28.0, 14.5, 1.7, 1.1, 1.6, 'weatheredBoulder', true],
+    // Mode: 'ground' | 'lip' | 'wall'
+    type PlacementMode = 'ground' | 'lip' | 'wall';
+    const specs: Array<{
+      along?: number;
+      vFrac?: number;
+      lat: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      kind: RockShapeKind;
+      addCol: boolean;
+      mode: PlacementMode;
+    }> = [
+      // Upper river rapid stones grounded in upper channel
+      { along: -28.0, lat: -2.0, sx: 1.3, sy: 0.95, sz: 1.2, kind: 'weatheredBoulder', addCol: false, mode: 'lip' },
+      { along: -22.5, lat: 2.1, sx: 1.2, sy: 0.85, sz: 1.15, kind: 'blockyBoulder', addCol: false, mode: 'lip' },
+      { along: -18.6, lat: -0.6, sx: 1.05, sy: 0.78, sz: 1.0, kind: 'weatheredBoulder', addCol: false, mode: 'lip' },
+      // Lip splitter boulders right on cliff sill dividing the overflowing streams
+      { along: -13.6, lat: -2.85, sx: 1.45, sy: 1.1, sz: 1.3, kind: 'tallColumn', addCol: true, mode: 'lip' },
+      { along: -13.3, lat: 2.65, sx: 1.35, sy: 1.0, sz: 1.25, kind: 'blockyBoulder', addCol: true, mode: 'lip' },
+      { along: -12.9, lat: -5.2, sx: 1.25, sy: 0.95, sz: 1.15, kind: 'sharpChunk', addCol: true, mode: 'lip' },
+      // Mid-cliff solid blocky ledge outcrops embedded deeply into granite wall (no paper-thin shelves)
+      { vFrac: 0.42, lat: -5.4, sx: 1.75, sy: 1.7, sz: 1.65, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
+      { vFrac: 0.38, lat: 5.1, sx: 1.65, sy: 1.6, sz: 1.6, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
+      { vFrac: 0.54, lat: -13.0, sx: 3.1, sy: 2.5, sz: 2.7, kind: 'tallColumn', addCol: false, mode: 'wall' },
+      { vFrac: 0.52, lat: 13.4, sx: 3.0, sy: 2.4, sz: 2.6, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
+      { vFrac: 0.35, lat: -21.5, sx: 3.4, sy: 2.6, sz: 2.8, kind: 'stackedSlabs', addCol: false, mode: 'wall' },
+      { vFrac: 0.35, lat: 22.0, sx: 3.3, sy: 2.5, sz: 2.7, kind: 'stackedSlabs', addCol: false, mode: 'wall' },
+      // Cliff foot & pool shoreline boulders seated deeply into pool bed / banks
+      { along: -6.8, lat: -14.0, sx: 2.45, sy: 1.8, sz: 2.2, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: 2.6, lat: -18.5, sx: 2.65, sy: 1.9, sz: 2.3, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: -5.4, lat: 15.0, sx: 2.45, sy: 1.75, sz: 2.2, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: 3.8, lat: 18.4, sx: 2.3, sy: 1.65, sz: 2.1, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: 11.4, lat: -19.0, sx: 2.2, sy: 1.45, sz: 2.0, kind: 'blockyBoulder', addCol: true, mode: 'ground' },
+      { along: 12.2, lat: 19.0, sx: 2.1, sy: 1.5, sz: 1.95, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: -8.5, lat: -1.2, sx: 2.0, sy: 1.55, sz: 1.9, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: -10.0, lat: 6.2, sx: 1.95, sy: 1.75, sz: 1.85, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: 22.5, lat: -14.8, sx: 1.8, sy: 1.15, sz: 1.7, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
+      { along: 28.0, lat: 14.5, sx: 1.7, sy: 1.1, sz: 1.6, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
     ];
 
     for (let i = 0; i < specs.length; i++) {
-      const [along, lat, sx, sy, sz, kind, addCol] = specs[i];
-      const wx = wfX + dirX * along + rightX * lat;
-      const wz = wfZ + dirZ * along + rightZ * lat;
-      const terrainH = terrain.sampleRawGroundHeight(wx, wz);
-      // Lip/mid rocks anchor relative to chute elevation; pool rocks anchor to pool bed
-      const gy =
-        along < -12
-          ? Math.max(WATERFALL_LIP.surfaceY - 0.75, terrainH - 0.45)
-          : along < -8
-            ? poolY + (topY - poolY) * 0.45
-            : Math.max(poolY - 1.35, terrainH - 0.45);
+      const sp = specs[i];
+      let along: number;
+      let gy: number;
+      if (sp.mode === 'wall') {
+        const vf = sp.vFrac ?? 0.5;
+        along = evalCliffWallAlong(sp.lat, vf) - Math.max(0.85, sp.sz * 0.45);
+        gy = poolY - 1.0 + (topY - poolY) * vf;
+      } else {
+        along = sp.along ?? 0;
+        const wxTmp = wfX + dirX * along + rightX * sp.lat;
+        const wzTmp = wfZ + dirZ * along + rightZ * sp.lat;
+        const th = terrain.sampleRawGroundHeight(wxTmp, wzTmp);
+        gy =
+          sp.mode === 'lip'
+            ? Math.max(WATERFALL_LIP.surfaceY - 0.9, th - 0.45)
+            : Math.max(poolY - 1.45, th - sp.sy * 0.32);
+      }
+
+      const wx = wfX + dirX * along + rightX * sp.lat;
+      const wz = wfZ + dirZ * along + rightZ * sp.lat;
       const yaw = ((7700 + i * 31) * 41) % 360;
       const built = buildFracturedRockGeometry({
-        kind,
+        kind: sp.kind,
         seed: 7700 + i * 31,
-        scaleX: sx,
-        scaleY: sy,
-        scaleZ: sz,
-        mossAmount: along < -12 ? 0.35 : 0.2,
-        wetAmount: 0.92,
-        crackAmount: 0.86,
+        scaleX: sp.sx,
+        scaleY: sp.sy,
+        scaleZ: sp.sz,
+        mossAmount: sp.mode === 'lip' ? 0.35 : 0.22,
+        wetAmount: sp.mode === 'wall' ? 0.55 : 0.85,
+        crackAmount: 0.78,
         detailLevel: lowDetail ? 'low' : 'high',
       });
       parts.push({ geometry: built.geometry, transform: trsMatrix(wx, gy, wz, 0, yaw, 0) });
-      if (!lowDetail && addCol) {
+      if (!lowDetail && sp.addCol) {
         collision.addStaticObstacle(
           CollisionWorld.createRockObbObstacle(
             `wf-rock-${i}`,
@@ -787,7 +816,6 @@ export function buildForestWaterfall(
   const bouldersHiMesh = mergeGeometries(device, buildMergedBoulders(false), true);
   const bouldersLoMesh = mergeGeometries(device, buildMergedBoulders(true), true);
 
-  // Curved cliff & gorge rim colliders so top stays strictly unreachable from all ground approaches
   for (let i = 0; i < 14; i++) {
     const uNorm = -1 + (i / 13) * 2;
     const lat = uNorm * 40;
@@ -812,7 +840,7 @@ export function buildForestWaterfall(
     receiveShadows: true,
   });
 
-  // Highland forested crown clusters behind the gorge cliff
+  // Highland organic rounded pine clusters behind the gorge cliff (zero harsh pyramid cones)
   const crestTreeParts: GeometryPart[] = [];
   const crestSpecs: Array<[number, number, number]> = [
     [-26, -26, 1.15],
@@ -826,7 +854,6 @@ export function buildForestWaterfall(
     [-72, 28, 1.35],
     [-38, 38, 1.25],
     [-50, 46, 1.32],
-    [-64, 52, 1.28],
     [-36, -38, 1.24],
     [-52, -46, 1.3],
     [-86, -18, 1.3],
@@ -836,22 +863,22 @@ export function buildForestWaterfall(
     const [along, lat, sc] = crestSpecs[i];
     const tx = wfX + dirX * along + rightX * lat;
     const tz = wfZ + dirZ * along + rightZ * lat;
-    const ty = terrain.sampleRawGroundHeight(tx, tz) - 0.15;
+    const ty = terrain.sampleRawGroundHeight(tx, tz) - 0.2;
     crestTreeParts.push(
       {
-        geometry: new CylinderGeometry({ radius: 0.32 * sc, height: 3.4 * sc, capSegments: 6 }),
+        geometry: new CylinderGeometry({ radius: 0.3 * sc, height: 3.4 * sc, capSegments: 6 }),
         transform: trsMatrix(tx, ty + 1.6 * sc, tz),
         colorHex: '#684429',
       },
       {
-        geometry: new ConeGeometry({ baseRadius: 2.3 * sc, height: 4.4 * sc, capSegments: 6 }),
-        transform: trsMatrix(tx, ty + 4.2 * sc, tz),
-        colorHex: '#2E7234',
+        geometry: new SphereGeometry({ radius: 2.1 * sc, latitudeBands: 4, longitudeBands: 6 }),
+        transform: trsMatrix(tx, ty + 4.2 * sc, tz, 8 * (i % 3), i * 37, 0),
+        colorHex: '#2F7434',
       },
       {
-        geometry: new ConeGeometry({ baseRadius: 1.65 * sc, height: 3.5 * sc, capSegments: 6 }),
-        transform: trsMatrix(tx, ty + 6.4 * sc, tz),
-        colorHex: '#3B893E',
+        geometry: new SphereGeometry({ radius: 1.55 * sc, latitudeBands: 4, longitudeBands: 6 }),
+        transform: trsMatrix(tx + 0.5 * sc, ty + 5.7 * sc, tz - 0.4 * sc, -6, i * 51, 0),
+        colorHex: '#3E8A3F',
       },
     );
   }
@@ -864,7 +891,7 @@ export function buildForestWaterfall(
           color: '#FFFFFF',
           flatShading: true,
           vertexColors: true,
-          keyTag: 'wf-crest-trees',
+          keyTag: 'wf-crest-trees-v2',
         }),
       ),
     ],
@@ -873,20 +900,20 @@ export function buildForestWaterfall(
   });
   cliffEntity.addChild(crestTreeEntity);
 
-  // 2. Seamless Upper River -> Notched Sill -> Split Volumetric Multi-Speed Chutes -> Pool
+  // 2. Smooth 3D Volumetric Multi-Stream Cascade with Vertex Alpha Feathering
   const streams: StreamDef[] = [
     {
       lateralOffset: 0.0,
       startAlong: -16.8,
       dropDist: 14.8,
       topWidth: 8.6,
-      botWidth: 12.8,
+      botWidth: 12.6,
       startY: WATERFALL_LIP.surfaceY + 0.01,
-      endY: poolY - 0.65,
+      endY: poolY - 0.6,
       stepBumpT: 0.48,
       lateralDrift: 0.25,
       uvShift: 0.0,
-      archDepth: 1.65,
+      archDepth: 1.55,
     },
     {
       lateralOffset: -3.9,
@@ -895,11 +922,11 @@ export function buildForestWaterfall(
       topWidth: 2.4,
       botWidth: 4.5,
       startY: WATERFALL_LIP.surfaceY - 0.2,
-      endY: poolY - 0.55,
+      endY: poolY - 0.5,
       stepBumpT: 0.39,
-      lateralDrift: -2.2,
+      lateralDrift: -2.0,
       uvShift: 0.33,
-      archDepth: 0.98,
+      archDepth: 0.92,
     },
     {
       lateralOffset: 3.8,
@@ -908,32 +935,31 @@ export function buildForestWaterfall(
       topWidth: 2.3,
       botWidth: 4.3,
       startY: WATERFALL_LIP.surfaceY - 0.24,
-      endY: poolY - 0.55,
+      endY: poolY - 0.5,
       stepBumpT: 0.61,
-      lateralDrift: 2.1,
+      lateralDrift: 1.9,
       uvShift: 0.67,
-      archDepth: 0.94,
+      archDepth: 0.9,
     },
     {
-      lateralOffset: -6.2,
+      lateralOffset: -6.1,
       startAlong: -14.0,
       dropDist: 12.6,
       topWidth: 1.5,
-      botWidth: 3.1,
+      botWidth: 3.0,
       startY: WATERFALL_LIP.surfaceY - 1.5,
-      endY: poolY - 0.5,
+      endY: poolY - 0.45,
       stepBumpT: 0.55,
-      lateralDrift: -1.35,
+      lateralDrift: -1.2,
       uvShift: 0.89,
-      archDepth: 0.74,
+      archDepth: 0.72,
     },
   ];
 
-  // Lower fast-accelerating outer spray mist veil starting mid-drop down into the boil
   const lowerSprayStreams: StreamDef[] = streams.map((s) => ({
     ...s,
-    tStart: 0.42,
-    botWidth: s.botWidth * 1.18,
+    tStart: 0.44,
+    botWidth: s.botWidth * 1.16,
   }));
 
   if (textures?.waterfallAlphaTex) {
@@ -947,9 +973,10 @@ export function buildForestWaterfall(
     wfZ,
     dirX,
     dirZ,
-    '#52B5C2',
+    '#7EE5F5',
     1.0,
     0.0,
+    0.96,
   );
   const foamVeilMesh = buildVolumetricCascadeMesh(
     device,
@@ -958,9 +985,10 @@ export function buildForestWaterfall(
     wfZ,
     dirX,
     dirZ,
-    '#F2FBFE',
+    '#FFFFFF',
+    0.97,
+    0.3,
     0.96,
-    0.34,
   );
   const lowerSprayMesh = buildVolumetricCascadeMesh(
     device,
@@ -970,14 +998,18 @@ export function buildForestWaterfall(
     dirX,
     dirZ,
     '#FFFFFF',
-    1.06,
-    0.66,
+    1.08,
+    0.58,
+    0.88,
   );
-  const poolApronMesh = buildChurningPoolApronMesh(
+  // Center frothy boil directly on the cascade landing arc (`along = +0.1`)
+  const poolBoilMesh = buildChurningPoolBoilMesh(
     device,
-    wfX - dirX * 2.2,
+    wfX + dirX * 0.1,
     poolY,
-    wfZ - dirZ * 2.2,
+    wfZ + dirZ * 0.1,
+    dirX,
+    dirZ,
   );
   const downstreamFoamMesh = buildDownstreamFoamTrailMesh(
     device,
@@ -994,17 +1026,14 @@ export function buildForestWaterfall(
   const coreMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#1E5B6B',
-    emissiveIntensity: 0.04,
+    emissive: '#58CCE4',
+    emissiveIntensity: 0.22,
     diffuseMap: textures?.waterTex,
     tiling: [1.3, 1.4],
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.35],
-    gloss: 0.88,
-    opacity: 0.86,
+    gloss: 0.85,
+    opacity: 0.95,
     depthWrite: false,
-    keyTag: textures ? 'wf-vol-core-tex-v2' : 'wf-vol-core-v2',
+    keyTag: textures ? 'wf-smooth-core-v5' : 'wf-smooth-core-plain-v5',
   });
   coreMat.cull = CULLFACE_NONE;
   coreMat.update();
@@ -1012,16 +1041,13 @@ export function buildForestWaterfall(
   const foamMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#BEE4EE',
-    emissiveIntensity: 0.04,
+    emissive: '#FFFFFF',
+    emissiveIntensity: 0.24,
     diffuseMap: textures?.waterfallFoamTex ?? textures?.waterTex,
-    tiling: [1.45, 2.0],
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.75],
-    opacity: 0.8,
+    tiling: [1.4, 2.0],
+    opacity: 0.94,
     depthWrite: false,
-    keyTag: textures ? 'wf-vol-foam-tex-v2' : 'wf-vol-foam-v2',
+    keyTag: textures ? 'wf-smooth-foam-v5' : 'wf-smooth-foam-plain-v5',
   });
   foamMat.cull = CULLFACE_NONE;
   foamMat.update();
@@ -1029,48 +1055,39 @@ export function buildForestWaterfall(
   const sprayMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#D8F1F8',
-    emissiveIntensity: 0.03,
+    emissive: '#FFFFFF',
+    emissiveIntensity: 0.2,
     diffuseMap: textures?.waterfallFoamTex ?? textures?.waterTex,
     tiling: [1.8, 2.4],
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 2.1],
-    opacity: 0.68,
+    opacity: 0.88,
     depthWrite: false,
-    keyTag: textures ? 'wf-vol-spray-tex-v2' : 'wf-vol-spray-v2',
+    keyTag: textures ? 'wf-smooth-spray-v5' : 'wf-smooth-spray-plain-v5',
   });
   sprayMat.cull = CULLFACE_NONE;
   sprayMat.update();
 
-  const apronMat = materials.getToonMaterial({
+  const boilMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#B6DBE6',
-    emissiveIntensity: 0.04,
+    emissive: '#FFFFFF',
+    emissiveIntensity: 0.2,
     diffuseMap: textures?.waterfallFoamTex ?? textures?.waterTex,
-    tiling: [2.6, 2.6],
-    opacityMap: textures?.waterfallPoolAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.0],
-    opacity: 0.86,
+    tiling: [2.2, 2.2],
+    opacity: 0.96,
     depthWrite: false,
-    keyTag: textures ? 'wf-vol-apron-tex-v2' : 'wf-vol-apron-v2',
+    keyTag: textures ? 'wf-boil-v5' : 'wf-boil-plain-v5',
   });
-  apronMat.cull = CULLFACE_NONE;
-  apronMat.update();
+  boilMat.cull = CULLFACE_NONE;
+  boilMat.update();
 
   const downstreamMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
     diffuseMap: textures?.waterfallFoamTex ?? textures?.waterTex,
-    tiling: [1.2, 2.0],
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.5],
-    opacity: 0.48,
+    tiling: [1.4, 2.4],
+    opacity: 0.34,
     depthWrite: false,
-    keyTag: textures ? 'wf-downstream-foam-v2' : 'wf-downstream-foam-plain',
+    keyTag: textures ? 'wf-downstream-foam-v5' : 'wf-downstream-foam-plain-v5',
   });
   downstreamMat.cull = CULLFACE_NONE;
   downstreamMat.update();
@@ -1078,14 +1095,11 @@ export function buildForestWaterfall(
   const rippleMatA = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#9CD2E2',
+    emissive: '#B6E3EF',
     emissiveIntensity: 0.03,
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.0],
-    opacity: 0.54,
+    opacity: 0.62,
     depthWrite: false,
-    keyTag: 'wf-vol-ripple-ring-a',
+    keyTag: 'wf-ripple-v3-a',
   });
   rippleMatA.cull = CULLFACE_NONE;
   rippleMatA.update();
@@ -1093,14 +1107,11 @@ export function buildForestWaterfall(
   const rippleMatB = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
-    emissive: '#9CD2E2',
+    emissive: '#B6E3EF',
     emissiveIntensity: 0.03,
-    opacityMap: textures?.waterfallAlphaTex,
-    opacityMapChannel: 'r',
-    opacityTiling: [1.0, 1.0],
-    opacity: 0.48,
+    opacity: 0.52,
     depthWrite: false,
-    keyTag: 'wf-vol-ripple-ring-b',
+    keyTag: 'wf-ripple-v3-b',
   });
   rippleMatB.cull = CULLFACE_NONE;
   rippleMatB.update();
@@ -1108,12 +1119,12 @@ export function buildForestWaterfall(
   const coreMi = new MeshInstance(coreMesh, coreMat);
   const foamMi = new MeshInstance(foamVeilMesh, foamMat);
   const sprayMi = new MeshInstance(lowerSprayMesh, sprayMat);
-  const apronMi = new MeshInstance(poolApronMesh, apronMat);
+  const boilMi = new MeshInstance(poolBoilMesh, boilMat);
   const downstreamMi = new MeshInstance(downstreamFoamMesh, downstreamMat);
 
   const waterEntity = new Entity('ForestWaterfall');
   waterEntity.addComponent('render', {
-    meshInstances: [coreMi, foamMi, sprayMi, apronMi, downstreamMi],
+    meshInstances: [coreMi, foamMi, sprayMi, boilMi, downstreamMi],
     castShadows: false,
     receiveShadows: false,
   });
@@ -1124,7 +1135,7 @@ export function buildForestWaterfall(
     castShadows: false,
     receiveShadows: false,
   });
-  rippleEntityA.setLocalPosition(wfX - dirX * 1.6, poolY + 0.055, wfZ - dirZ * 1.6);
+  rippleEntityA.setLocalPosition(wfX - dirX * 1.8, poolY + 0.07, wfZ - dirZ * 1.8);
   waterEntity.addChild(rippleEntityA);
 
   const rippleEntityB = new Entity('WaterfallPoolRippleB');
@@ -1133,18 +1144,16 @@ export function buildForestWaterfall(
     castShadows: false,
     receiveShadows: false,
   });
-  rippleEntityB.setLocalPosition(wfX - dirX * 1.6, poolY + 0.05, wfZ - dirZ * 1.6);
+  rippleEntityB.setLocalPosition(wfX - dirX * 1.8, poolY + 0.065, wfZ - dirZ * 1.8);
   waterEntity.addChild(rippleEntityB);
 
   const coreUv = new Vec2(0, 0);
-  const coreOpUv = new Vec2(0, 0);
   const foamUv = new Vec2(0, 0);
-  const foamOpUv = new Vec2(0, 0);
   const sprayUv = new Vec2(0, 0);
-  const sprayOpUv = new Vec2(0, 0);
-  const apronUv = new Vec2(0, 0);
+  const boilUv = new Vec2(0, 0);
   const downUv = new Vec2(0, 0);
-  const tintCol = new Color(1, 1, 1, 1);
+  const coreTint = new Color(1, 1, 1, 1);
+  const foamTint = new Color(1, 1, 1, 1);
 
   let sprayTimer = 0;
   let lowQuality = false;
@@ -1177,105 +1186,110 @@ export function buildForestWaterfall(
       if (!inRange) return;
 
       const rainBoost = clamp(rainIntensity, 0, 1);
-      const mul = (lowQuality ? 0.65 : 1.0) * (1 + rainBoost * 0.62);
-      // Rain swells the flow width subtly without mesh regeneration
-      const widthSwelling = 1 + rainBoost * 0.16;
-      coreMi.node.setLocalScale(1, 1, 1);
-      waterEntity.setLocalScale(1, 1, 1);
-      coreUv.set(0, -timeSec * 0.82 * mul);
-      coreOpUv.set(0, -timeSec * 0.56 * mul);
+      const mul = (lowQuality ? 0.65 : 1.0) * (1 + rainBoost * 0.65);
+
+      coreUv.set(0, -timeSec * 0.85 * mul);
       coreMat.diffuseMapOffset = coreUv;
-      coreMat.opacityMapOffset = coreOpUv;
-      coreMat.opacity = clamp(0.84 + rainBoost * 0.1, 0.78, 0.95);
+      coreMat.opacity = clamp(0.9 + rainBoost * 0.06, 0.84, 0.97);
 
-      foamUv.set(Math.sin(timeSec * 0.35) * 0.04, -timeSec * 1.48 * mul * widthSwelling);
-      foamOpUv.set(0, -timeSec * 1.15 * mul);
+      foamUv.set(Math.sin(timeSec * 0.32) * 0.03, -timeSec * 1.52 * mul);
       foamMat.diffuseMapOffset = foamUv;
-      foamMat.opacityMapOffset = foamOpUv;
-      foamMat.opacity = clamp(0.76 + rainBoost * 0.16, 0.7, 0.93);
+      foamMat.opacity = clamp(0.84 + rainBoost * 0.1, 0.78, 0.96);
 
-      // Faster lower-half accelerating spray
-      sprayUv.set(Math.cos(timeSec * 0.5) * 0.05, -timeSec * 2.35 * mul);
-      sprayOpUv.set(0, -timeSec * 1.95 * mul);
+      sprayUv.set(Math.cos(timeSec * 0.45) * 0.04, -timeSec * 2.4 * mul);
       sprayMat.diffuseMapOffset = sprayUv;
-      sprayMat.opacityMapOffset = sprayOpUv;
-      sprayMat.opacity = clamp(0.62 + rainBoost * 0.22, 0.55, 0.9);
+      sprayMat.opacity = clamp(0.7 + rainBoost * 0.18, 0.64, 0.92);
 
-      apronUv.set(Math.cos(timeSec * 0.48) * 0.15, Math.sin(timeSec * 0.52) * 0.15);
-      apronMat.diffuseMapOffset = apronUv;
+      boilUv.set(Math.cos(timeSec * 0.55) * 0.14, Math.sin(timeSec * 0.55) * 0.14);
+      boilMat.diffuseMapOffset = boilUv;
 
-      // Drifting foam patches carried downstream from pool into river
-      downUv.set(0, -timeSec * 0.42 * mul);
+      downUv.set(0, -timeSec * 0.45 * mul);
       downstreamMat.diffuseMapOffset = downUv;
-      downstreamMat.opacity = clamp(0.42 + rainBoost * 0.22, 0.36, 0.68);
+      downstreamMat.opacity = clamp(0.3 + rainBoost * 0.16, 0.24, 0.48);
 
-      // Moonlight & fog color modulation without costly StandardMaterial.update()
-      const nightDim = 1 - clamp(nightFactor, 0, 1) * 0.58;
+      // Strong realistic day -> moonlit-night & morning-fog shading without glowing neon cyan at midnight
+      const nf = clamp(nightFactor, 0, 1);
+      const dayLit = 1 - nf * 0.72;
+      const foamLit = 1 - nf * 0.62;
       if (fogColor) {
-        tintCol.set(
-          fogColor.r * 0.22 + nightDim * 0.78,
-          fogColor.g * 0.24 + nightDim * 0.78,
-          fogColor.b * 0.28 + nightDim * 0.82,
+        coreTint.set(
+          dayLit * 0.8 + fogColor.r * 0.2,
+          dayLit * 0.82 + fogColor.g * 0.2,
+          clamp(dayLit * 0.86 + fogColor.b * 0.22 + nf * 0.05, 0, 1),
+        );
+        foamTint.set(
+          foamLit * 0.82 + fogColor.r * 0.18,
+          foamLit * 0.84 + fogColor.g * 0.18,
+          clamp(foamLit * 0.88 + fogColor.b * 0.2 + nf * 0.06, 0, 1),
         );
       } else {
-        tintCol.set(nightDim, nightDim, clamp(nightDim + nightFactor * 0.12, 0, 1));
+        coreTint.set(dayLit, dayLit * 1.02, clamp(dayLit + nf * 0.08, 0, 1));
+        foamTint.set(foamLit, foamLit * 1.02, clamp(foamLit + nf * 0.08, 0, 1));
       }
-      coreMat.diffuse.copy(tintCol);
-      foamMat.diffuse.copy(tintCol);
-      sprayMat.diffuse.copy(tintCol);
-      apronMat.diffuse.copy(tintCol);
-      downstreamMat.diffuse.copy(tintCol);
-      coreMat.emissiveIntensity = 0.04 * (1 - nightFactor * 0.85);
-      foamMat.emissiveIntensity = 0.04 * (1 - nightFactor * 0.85);
-      sprayMat.emissiveIntensity = 0.03 * (1 - nightFactor * 0.85);
-      apronMat.emissiveIntensity = 0.04 * (1 - nightFactor * 0.85);
+      coreMat.diffuse.copy(coreTint);
+      foamMat.diffuse.copy(foamTint);
+      sprayMat.diffuse.copy(foamTint);
+      boilMat.diffuse.copy(foamTint);
+      downstreamMat.diffuse.copy(foamTint);
+      rippleMatA.diffuse.copy(foamTint);
+      rippleMatB.diffuse.copy(foamTint);
 
-      const ripPhaseA = (timeSec * (0.32 + rainBoost * 0.16)) % 1;
-      const ripRadA = 8.5 + ripPhaseA * (17.5 + rainBoost * 3.0);
+      const emScale = Math.pow(1 - nf, 2.2);
+      coreMat.emissiveIntensity = 0.22 * emScale;
+      foamMat.emissiveIntensity = 0.24 * emScale;
+      sprayMat.emissiveIntensity = 0.2 * emScale;
+      boilMat.emissiveIntensity = 0.2 * emScale;
+      rippleMatA.emissiveIntensity = 0.08 * emScale;
+      rippleMatB.emissiveIntensity = 0.08 * emScale;
+
+      const ripPhaseA = (timeSec * (0.34 + rainBoost * 0.16)) % 1;
+      const ripRadA = 9.0 + ripPhaseA * (17.0 + rainBoost * 3.0);
       rippleEntityA.setLocalScale(ripRadA, 1, ripRadA);
-      rippleMatA.opacity = (1 - ripPhaseA) * (0.46 + rainBoost * 0.16);
+      rippleMatA.opacity = (1 - ripPhaseA) * (0.58 + rainBoost * 0.16);
 
       if (!lowQuality) {
         const ripPhaseB = (ripPhaseA + 0.5) % 1;
-        const ripRadB = 8.5 + ripPhaseB * (17.5 + rainBoost * 3.0);
+        const ripRadB = 9.0 + ripPhaseB * (17.0 + rainBoost * 3.0);
         rippleEntityB.setLocalScale(ripRadB, 1, ripRadB);
-        rippleMatB.opacity = (1 - ripPhaseB) * (0.4 + rainBoost * 0.14);
+        rippleMatB.opacity = (1 - ripPhaseB) * (0.52 + rainBoost * 0.14);
       }
 
       if (!particles || dist > 340) return;
 
       sprayTimer += dt;
-      const interval = (lowQuality ? 0.22 : 0.075) / (1 + rainBoost * 0.65);
+      const interval = (lowQuality ? 0.16 : 0.045) / (1 + rainBoost * 0.65);
       if (sprayTimer < interval) return;
       sprayTimer = 0;
 
-      // Plunge pool impact splashes radiating outward
-      const sx = wfX - dirX * 2.6 + (Math.random() - 0.5) * 13.5;
-      const sz = wfZ - dirZ * 2.6 + (Math.random() - 0.5) * 13.5;
-      particles.emitSplash(
-        sx,
-        poolY + 0.34,
-        sz,
-        dirX * (1.4 + rainBoost * 0.8) + (Math.random() - 0.5) * 2.2,
-        1.8 + Math.random() * 1.6,
-        dirZ * (1.4 + rainBoost * 0.8) + (Math.random() - 0.5) * 2.2,
-        0.58,
-        1.1,
-        0.42,
-      );
+      // Dense churning plunge pool splashes radiating away from impact boil
+      for (let k = 0; k < (lowQuality ? 1 : 2); k++) {
+        const sx = wfX - dirX * 2.2 + (Math.random() - 0.5) * 12.5;
+        const sz = wfZ - dirZ * 2.2 + (Math.random() - 0.5) * 12.5;
+        particles.emitSplash(
+          sx,
+          poolY + 0.45,
+          sz,
+          dirX * (1.6 + rainBoost * 0.9) + (Math.random() - 0.5) * 2.8,
+          2.1 + Math.random() * 1.9,
+          dirZ * (1.6 + rainBoost * 0.9) + (Math.random() - 0.5) * 2.8,
+          0.65,
+          1.35,
+          0.48,
+        );
+      }
 
       if (!lowQuality || Math.random() > 0.5) {
         // Low drifting mist cloud over boil
         particles.emitSplash(
           wfX + (Math.random() - 0.5) * 16,
-          poolY + 0.65 + Math.random() * 1.3,
+          poolY + 0.7 + Math.random() * 1.5,
           wfZ + (Math.random() - 0.5) * 16,
-          dirX * 0.8 + (Math.random() - 0.5) * 1.0,
-          0.5 + Math.random() * 0.45,
-          dirZ * 0.8 + (Math.random() - 0.5) * 1.0,
-          1.45,
-          2.9,
-          0.18,
+          dirX * 0.9 + (Math.random() - 0.5) * 1.2,
+          0.55 + Math.random() * 0.45,
+          dirZ * 0.9 + (Math.random() - 0.5) * 1.2,
+          1.6,
+          3.4,
+          0.22,
         );
 
         // Edge drops & spray breaking away mid-fall
@@ -1284,12 +1298,12 @@ export function buildForestWaterfall(
           wfX - dirX * 4.5 + rightX * midLat,
           poolY + 6 + Math.random() * 14,
           wfZ - dirZ * 4.5 + rightZ * midLat,
-          dirX * 1.4 + (Math.random() - 0.5) * 1.2,
+          dirX * 1.5 + (Math.random() - 0.5) * 1.2,
           -1.8 - Math.random() * 1.5,
-          dirZ * 1.4 + (Math.random() - 0.5) * 1.2,
-          0.32,
-          0.65,
-          0.38,
+          dirZ * 1.5 + (Math.random() - 0.5) * 1.2,
+          0.35,
+          0.75,
+          0.42,
         );
       }
     },
@@ -1302,7 +1316,7 @@ export function buildForestWaterfall(
       coreMesh.destroy();
       foamVeilMesh.destroy();
       lowerSprayMesh.destroy();
-      poolApronMesh.destroy();
+      poolBoilMesh.destroy();
       downstreamFoamMesh.destroy();
       cliffEntity.destroy();
       waterEntity.destroy();

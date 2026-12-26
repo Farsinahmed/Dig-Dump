@@ -127,17 +127,25 @@ const RIVER_STEPS = 96;
 const RIVER_TABLE: RiverPathPoint[] = [];
 
 function evalRawRiverXY(t: number): [number, number] {
-  // Smooth curve starting at Waterfall (-860, -880), crossing perpendicular through
-  // bridge corridor near (76, 0) at t=0.50, ford near (76, 68) at t=0.54, to Lake (840, 880) at t=1.0
+  // Starts recessed inside plunge pool bowl flowing strictly SE (+dirX, +dirZ) through pool basin
+  // before gently curving through bridge corridor (76, 0) at t=0.50 -> Lake (840, 880) at t=1.0
+  const startX = WATERFALL_POS.x - Math.SQRT1_2 * 7.5;
+  const startZ = WATERFALL_POS.z - Math.SQRT1_2 * 7.5;
   let x: number;
   let z: number;
   if (t <= 0.5) {
     const u = t / 0.5;
-    // Approaches (76, 0) from North-West with tangent nearly purely +Z at bridge (u=1)
     const uCurve = u * u * (3 - 2 * u);
     const bridgeAlign = Math.sin(u * Math.PI);
-    x = lerp(WATERFALL_POS.x, FOREST_BRIDGE.x, uCurve) - bridgeAlign * 65 * Math.sin(u * Math.PI * 2);
-    z = lerp(WATERFALL_POS.z, 0, u) + bridgeAlign * 38;
+    const curveX = lerp(startX, FOREST_BRIDGE.x, uCurve) - bridgeAlign * 65 * Math.sin(u * Math.PI * 2);
+    const curveZ = lerp(startZ, 0, u) + bridgeAlign * 38;
+    // Guide first 8% cleanly along canyon (+sqrt1_2, +sqrt1_2) axis so pool aligns flush with cliff
+    const exitBlend = smoothstep(0.0, 0.16, t);
+    const straightLen = t * 1850;
+    const sx = startX + Math.SQRT1_2 * straightLen;
+    const sz = startZ + Math.SQRT1_2 * straightLen;
+    x = lerp(sx, curveX, exitBlend);
+    z = lerp(sz, curveZ, exitBlend);
   } else {
     const v = (t - 0.5) / 0.5;
     const vEase = v * v;
@@ -149,11 +157,13 @@ function evalRawRiverXY(t: number): [number, number] {
 }
 
 function evalRiverSurfaceY(t: number): number {
-  // Strictly monotonic downhill (with flat Lake basin after t=0.90)
+  // Level across the plunge pool basin (t <= 0.045), then strictly monotonic downhill to Lake
+  if (t <= 0.045) {
+    return WATERFALL_POS.poolY;
+  }
   if (t <= 0.5) {
-    const u = t / 0.5;
-    // Slightly steeper drop near plunge pool & rapids
-    const eased = u * 0.8 + (u * u) * 0.2;
+    const u = (t - 0.045) / (0.5 - 0.045);
+    const eased = u * 0.8 + u * u * 0.2;
     return lerp(WATERFALL_POS.poolY, FOREST_WATER_LEVEL, eased);
   }
   if (t >= 0.9) {
@@ -185,12 +195,12 @@ function initRiverTable(): void {
     let bedDepth = 1.45 + Math.sin(t * Math.PI * 9.0) * 0.45;
     let flowSpeed = 2.0;
 
-    // Plunge pool at t ≈ 0
-    if (t < 0.06) {
-      const k = 1 - t / 0.06;
-      halfWidth = lerp(halfWidth, 24, k);
-      bedDepth = lerp(bedDepth, 3.2, k);
-      flowSpeed = lerp(flowSpeed, 3.6, k);
+    // Plunge pool widens naturally around waterfall base and blends downstream with zero seam
+    if (t < 0.085) {
+      const k = Math.pow(1 - t / 0.085, 1.35);
+      halfWidth = lerp(halfWidth, 25.5, k);
+      bedDepth = lerp(bedDepth, 3.4, k);
+      flowSpeed = lerp(flowSpeed, 3.8, k);
     }
     // Narrow fast rapids (t ≈ 0.22 and t ≈ 0.68)
     const rapidA = Math.exp(-(((t - 0.22) / 0.055) ** 2));
@@ -429,8 +439,8 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   base = base * (1 - valleyMask * 0.85) + bankShoulder * (valleyMask * 0.85);
   base = base * (1 - riverCarve) + channelFloor * riverCarve;
 
-  // Broad forested NW highland plateau extending cleanly from curved waterfall cliff back edge
-  // past (-1200, -1200) and horizon, carved by the winding upper river channel!
+  // Match horseshoe arch strictly behind buildContinuousCliffMesh (`wallFrontAlongBack`)
+  // and flatten all hills inside the front plunge amphitheater so brown terrain NEVER pokes through rock!
   const relWfX = x - WATERFALL_POS.x;
   const relWfZ = z - WATERFALL_POS.z;
   const alongBack = -(relWfX * Math.SQRT1_2 + relWfZ * Math.SQRT1_2);
@@ -441,12 +451,21 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   let activeWaterY = rv.surfaceY;
   let isHighlandZone = false;
 
-  // Natural curving gorge wall around falls, broadening smoothly outward into forested foothills
-  // so no boxy mesa wall appears against the skyline
-  const cliffEdgeCurve = 12.0 + Math.sin(latEscarp * 0.055) * 6.5 + Math.cos(latEscarp * 0.13) * 3.0;
-  const slopeSpreadRun = 15.5 + smoothstep(42, 340, Math.abs(latEscarp)) * 125.0;
-  if (alongBack > cliffEdgeCurve - 3) {
-    const behindWall = smoothstep(cliffEdgeCurve - 1.5, cliffEdgeCurve + slopeSpreadRun, alongBack);
+  const latNorm48 = clamp(Math.abs(latEscarp) / 48, 0, 1);
+  const cliffEdgeCurve = 15.8 - latNorm48 * latNorm48 * 13.8;
+  const amphDist = Math.hypot(relWfX, relWfZ);
+  if (alongBack < cliffEdgeCurve + 2.0 && alongBack > -42 && Math.abs(latEscarp) < 54) {
+    const bowlBlend =
+      (1 - smoothstep(28, 54, Math.abs(latEscarp))) *
+      smoothstep(-42, -22, alongBack) *
+      (1 - smoothstep(cliffEdgeCurve - 1.5, cliffEdgeCurve + 2.0, alongBack));
+    const poolFloor = rv.surfaceY - (riverCarve > 0.2 ? rv.bedDepth : 0.4);
+    base = lerp(base, Math.min(base, poolFloor), clamp(bowlBlend + (amphDist < 34 ? 0.65 : 0), 0, 1));
+  }
+
+  const slopeSpreadRun = 9.0 + smoothstep(46, 320, Math.abs(latEscarp)) * 120.0;
+  if (alongBack > cliffEdgeCurve - 1.0) {
+    const behindWall = smoothstep(cliffEdgeCurve, cliffEdgeCurve + slopeSpreadRun, alongBack);
     const broadHighlandMask = smoothstep(1150, 260, Math.abs(latEscarp)) * behindWall;
     if (broadHighlandMask > 0.015) {
       isHighlandZone = true;
@@ -459,10 +478,11 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
       const upCarve = 1 - smoothstep(Math.max(1.8, upRv.halfWidth * 0.42), upRv.halfWidth + 3.2, upRv.dist);
       const upTarget = plateauHeight * (1 - upCarve) + (upRv.surfaceY - upRv.bedDepth) * upCarve;
 
-      base = Math.max(base, lerp(rv.surfaceY, upTarget, broadHighlandMask));
-      // Steep escarpment cliff wall keeps top unreachable naturally
-      waterfallBlocked = behindWall > 0.05 && behindWall < 0.92 && Math.abs(latEscarp) < 120;
-      if (behindWall > 0.45) {
+      // Keep wall rise strictly recessed behind stone cliff until top lip
+      const wallRecess = (1 - smoothstep(12, 46, Math.abs(latEscarp))) * (1 - behindWall);
+      base = Math.max(base, lerp(rv.surfaceY - 0.6, upTarget - wallRecess * 4.2, broadHighlandMask));
+      waterfallBlocked = behindWall > 0.005 && behindWall < 0.99 && Math.abs(latEscarp) < 120;
+      if (behindWall > 0.42) {
         activeRiverDist = upRv.dist;
         activeRiverHalfW = upRv.halfWidth;
         activeWaterY = upRv.surfaceY;
@@ -1684,7 +1704,7 @@ export class ForestTerrain implements TerrainSurface {
         } else if (v.loose > 0.2) {
           lerpColorBytes(COLOR_CLEARING, COLOR_LOOSE, smoothstep(0.15, 1.2, v.loose), slot.colors, l4);
         } else if (proc.waterfallBlocked) {
-          lerpColorBytes(COLOR_BANK_GRAVEL, COLOR_ROCK, smoothstep(0.08, 0.34, slope), slot.colors, l4);
+          lerpColorBytes(COLOR_MOSSY_HIGHLAND, COLOR_ROCK, smoothstep(0.08, 0.34, slope), slot.colors, l4);
         } else if (!v.diggable) {
           if (h > 30 && proc.riverDist > proc.riverHalfW + 2.5 && slope < 0.36) {
             lerpColorBytes(COLOR_MOSSY_HIGHLAND, COLOR_GRASS_HIGH, clamp((h - 42) / 18, 0, 1), slot.colors, l4);
