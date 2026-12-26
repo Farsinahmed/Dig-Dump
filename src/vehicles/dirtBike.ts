@@ -17,6 +17,14 @@ import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type { WheelBatcher } from './wheelBatcher';
 import {
+  computeTiltedWheelHubOffsetY,
+  solveGroundSuspensionStep,
+  type GroundContactDebugPoint,
+  type GroundSuspensionState,
+  type HullClearanceSpec,
+  type WheelContactSpec,
+} from './groundSuspension';
+import {
   BIKE_CONFIGS,
   BIKE_FALL_CONFIG,
   getBikeConfigById,
@@ -36,6 +44,13 @@ const WHEEL_RADIUS = 0.42;
 const WHEEL_WIDTH = 0.24;
 const WHEEL_BASE_HALF = 0.85;
 const GRAVITY = -21;
+const BIKE_WHEEL_SPECS: readonly WheelContactSpec[] = [
+  { localX: 0, localZ: -WHEEL_BASE_HALF, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: false },
+  { localX: 0, localZ: WHEEL_BASE_HALF, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: true },
+];
+const BIKE_HULL_POINTS: readonly HullClearanceSpec[] = [
+  { localX: 0, localZ: 0, clearanceM: 0.28 },
+];
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -108,15 +123,28 @@ export class DirtBike implements IVehicle {
   private readonly scratchWheelQuat = new Quat();
   private readonly mountEntryScratch = new Vec3();
   private readonly mountSeatScratch = new Vec3();
-  private readonly particles: ParticlePool;
-  private readonly wheelBatcher: WheelBatcher;
+  private readonly particles: ParticlePool | null;
+  private readonly wheelBatcher: WheelBatcher | null;
+  private readonly suspState: GroundSuspensionState = {
+    posY: 0,
+    verticalVel: 0,
+    pitchDeg: 0,
+    rollDeg: 0,
+    pitchVel: 0,
+    rollVel: 0,
+    grounded: true,
+    wheelGroundY: [0, 0],
+    wheelBottomY: [0, 0],
+    wheelCompressionM: [0, 0],
+    wheelContacts: [],
+  };
 
   constructor(
-    device: GraphicsDevice,
-    materials: ToonMaterialFactory,
+    device: GraphicsDevice | null,
+    materials: ToonMaterialFactory | null,
     terrain: TerrainSurface,
-    particles: ParticlePool,
-    wheelBatcher: WheelBatcher,
+    particles: ParticlePool | null,
+    wheelBatcher: WheelBatcher | null,
     bikeStandPos: Vec3,
     textures?: ProceduralTextureBank,
   ) {
@@ -134,15 +162,17 @@ export class DirtBike implements IVehicle {
 
     // Paintable bike plastics material with panel seams & decals
     this.frameMat = new StandardMaterial();
-    const baseToon = materials.getToonMaterial({
-      color: this.config.colorHex,
-      diffuseMap: textures?.vehicleAtlas,
-      gloss: 0.3,
-      keyTag: textures ? 'bike-atlas-base' : 'bike-base',
-    });
-    this.frameMat.copy(baseToon);
-    this.frameMat.diffuse = hexColor(this.config.colorHex);
-    this.frameMat.update();
+    if (materials) {
+      const baseToon = materials.getToonMaterial({
+        color: this.config.colorHex,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.3,
+        keyTag: textures ? 'bike-atlas-base' : 'bike-base',
+      });
+      this.frameMat.copy(baseToon);
+      this.frameMat.diffuse = hexColor(this.config.colorHex);
+      this.frameMat.update();
+    }
 
     const frameParts: GeometryPart[] = [
       {
@@ -161,21 +191,25 @@ export class DirtBike implements IVehicle {
         atlasTile: [1, 1, 2, 2],
       },
     ];
-    const frameEntity = new Entity('DirtBikeFairing');
-    frameEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, frameParts, false), this.frameMat)],
-      castShadows: true,
-      receiveShadows: true,
-    });
-    this.bikePivot.addChild(frameEntity);
+    if (device && materials) {
+      const frameEntity = new Entity('DirtBikeFairing');
+      frameEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, frameParts, false), this.frameMat)],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      this.bikePivot.addChild(frameEntity);
+    }
 
-    const vertexMat = materials.getToonMaterial({
-      color: '#FFFFFF',
-      vertexColors: true,
-      diffuseMap: textures?.vehicleAtlas,
-      gloss: 0.25,
-      keyTag: textures ? 'veh-atlas-metal' : 'notex',
-    });
+    const vertexMat = materials
+      ? materials.getToonMaterial({
+          color: '#FFFFFF',
+          vertexColors: true,
+          diffuseMap: textures?.vehicleAtlas,
+          gloss: 0.25,
+          keyTag: textures ? 'veh-atlas-metal' : 'notex',
+        })
+      : null;
     const trimParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.19, 0.22, 0.32), radius: 0.06 }),
@@ -215,43 +249,58 @@ export class DirtBike implements IVehicle {
       },
     ];
     const trimEntity = new Entity('DirtBikeHardware');
-    trimEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, trimParts, true), vertexMat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
+    if (device && vertexMat) {
+      trimEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, trimParts, true), vertexMat)],
+        castShadows: false,
+        receiveShadows: true,
+      });
+    }
     this.bikePivot.addChild(trimEntity);
 
     // Glowing front headlight lens
     const lampEntity = new Entity('DirtBikeLamp');
-    lampEntity.addComponent('render', {
-      meshInstances: [
-        new MeshInstance(
-          mergeGeometries(
-            device,
-            [
-              {
-                geometry: new CylinderGeometry({ radius: 0.1, height: 0.06, capSegments: 10 }),
-                transform: trsMatrix(0, 1.12, 0.68, 90, 0, 0),
-              },
-            ],
-            false,
+    if (device && materials) {
+      lampEntity.addComponent('render', {
+        meshInstances: [
+          new MeshInstance(
+            mergeGeometries(
+              device,
+              [
+                {
+                  geometry: new CylinderGeometry({ radius: 0.1, height: 0.06, capSegments: 10 }),
+                  transform: trsMatrix(0, 1.12, 0.68, 90, 0, 0),
+                },
+              ],
+              false,
+            ),
+            materials.getGlowingLightMaterial('#FFF4BA', 1.4),
           ),
-          materials.getGlowingLightMaterial('#FFF4BA', 1.4),
-        ),
-      ],
-      castShadows: false,
-      receiveShadows: false,
-    });
+        ],
+        castShadows: false,
+        receiveShadows: false,
+      });
+    }
     this.bikePivot.addChild(lampEntity);
 
-    this.wheelSlots = [
-      this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
-      this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
-    ];
+    this.wheelSlots = this.wheelBatcher
+      ? [
+          this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
+          this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH),
+        ]
+      : [-1, -1];
 
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.suspState.posY = this.pos.y;
+    this.suspState.wheelBottomY[0] = this.pos.y;
+    this.suspState.wheelBottomY[1] = this.pos.y;
+    this.suspState.wheelGroundY[0] = this.pos.y;
+    this.suspState.wheelGroundY[1] = this.pos.y;
     this.updateVisuals();
+  }
+
+  getGroundContacts(): readonly GroundContactDebugPoint[] {
+    return this.suspState.wheelContacts;
   }
 
   getVariantId(): BikeVariantId {
@@ -420,7 +469,7 @@ export class DirtBike implements IVehicle {
       yawDeg: this.yawDeg,
     };
 
-    this.particles.emitDust(this.pos.x, this.pos.y + 0.5, this.pos.z, 0, 1.8, 0, 0.6, 1.6, 0.8);
+    this.particles?.emitDust(this.pos.x, this.pos.y + 0.5, this.pos.z, 0, 1.8, 0, 0.6, 1.6, 0.8);
   }
 
   resetUpright(terrain: TerrainSurface): void {
@@ -448,6 +497,11 @@ export class DirtBike implements IVehicle {
     this.crashEjectEvent = null;
     this.suspensionSquat = 0;
     this.suspensionVel = 0;
+    this.suspState.posY = this.pos.y;
+    this.suspState.wheelBottomY[0] = this.pos.y;
+    this.suspState.wheelBottomY[1] = this.pos.y;
+    this.suspState.wheelGroundY[0] = this.pos.y;
+    this.suspState.wheelGroundY[1] = this.pos.y;
     this.updateVisuals();
   }
 
@@ -666,9 +720,7 @@ export class DirtBike implements IVehicle {
       this.speed *= 0.42;
     }
 
-    // Swept collision with climbable small/medium rock override & glancing slide
-    const prevX = this.pos.x;
-    const prevZ = this.pos.z;
+    // Swept collision + 2-wheel non-sinking suspension substeps
     const preHitSpeed = Math.abs(this.speed);
     const hasClimbThrottle =
       !passive && (Math.abs(activeThrottle) > 0.25 || preHitSpeed > 4.2);
@@ -676,71 +728,150 @@ export class DirtBike implements IVehicle {
       ? BIKE_FALL_CONFIG.maxMediumClimbStepM
       : BIKE_FALL_CONFIG.smallBumpStepM;
 
-    const res = collision.resolveSweptCircleMotion(
-      prevX,
-      prevZ,
-      prevX + vx * dt,
-      prevZ + vz * dt,
-      0.88,
-      vx,
-      vz,
-      otherVehicles,
-      this.id,
-      this.pos.y,
-      this.pos.y + 1.65,
-      { vehicleY: this.pos.y, maxStepM: climbLimitM },
-    );
-    this.pos.x = res.x;
-    this.pos.z = res.z;
-    if (res.collided) {
-      const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
-      const isHeadOn = hitDot >= BIKE_FALL_CONFIG.headOnImpactDotMin;
-      if (
-        !passive &&
-        isHeadOn &&
-        preHitSpeed >= BIKE_FALL_CONFIG.minHardImpactSpeedMs &&
-        preHitSpeed >= BIKE_FALL_CONFIG.lowSpeedBumpImmuneMs
-      ) {
-        this.triggerCrash(preHitSpeed, this.lastSteer >= 0 ? 1 : -1);
-        return;
+    const travelDist = Math.hypot(vx, vz) * dt + Math.abs(this.verticalVel) * dt;
+    const substeps = Math.min(6, Math.max(1, Math.ceil(travelDist / 0.35)));
+    const subDt = dt / substeps;
+
+    const sampleBikeGround = (wx: number, wz: number, refY: number) =>
+      collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), refY, climbLimitM);
+
+    this.suspState.posY = this.pos.y;
+    this.suspState.verticalVel = this.verticalVel;
+    this.suspState.pitchDeg = this.pitchDeg;
+    this.suspState.rollDeg = 0;
+    this.suspState.pitchVel = 0;
+    this.suspState.rollVel = 0;
+
+    let frontY = this.pos.y;
+    let rearY = this.pos.y;
+    let wheelGroundY = this.pos.y;
+    let terrainPitchDeg = 0;
+
+    for (let s = 0; s < substeps; s++) {
+      const prevX = this.pos.x;
+      const prevZ = this.pos.z;
+      const res = collision.resolveSweptCircleMotion(
+        prevX,
+        prevZ,
+        prevX + vx * subDt,
+        prevZ + vz * subDt,
+        0.88,
+        vx,
+        vz,
+        otherVehicles,
+        this.id,
+        this.pos.y,
+        this.pos.y + 1.65,
+        { vehicleY: this.pos.y, maxStepM: climbLimitM },
+      );
+      this.pos.x = res.x;
+      this.pos.z = res.z;
+      if (res.collided) {
+        const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
+        const isHeadOn = hitDot >= BIKE_FALL_CONFIG.headOnImpactDotMin;
+        if (
+          !passive &&
+          isHeadOn &&
+          preHitSpeed >= BIKE_FALL_CONFIG.minHardImpactSpeedMs &&
+          preHitSpeed >= BIKE_FALL_CONFIG.lowSpeedBumpImmuneMs
+        ) {
+          this.triggerCrash(preHitSpeed, this.lastSteer >= 0 ? 1 : -1);
+          return;
+        }
+        const keepFrac = isHeadOn ? 0.24 : clamp(1 - hitDot * 0.48, 0.55, 0.92);
+        this.speed *= keepFrac;
+        vx = fwdX * this.speed;
+        vz = fwdZ * this.speed;
+        if (!isHeadOn && Math.abs(this.speed) > 1.2) {
+          const cross = fwdX * res.normalZ - fwdZ * res.normalX;
+          this.yawDeg += Math.sign(cross || 1) * 18 * subDt;
+        }
       }
-      // Glancing contact slides cleanly keeping most forward speed; head-on rebounds smoothly
-      const keepFrac = isHeadOn ? 0.24 : clamp(1 - hitDot * 0.48, 0.55, 0.92);
-      this.speed *= keepFrac;
-      if (!isHeadOn && Math.abs(this.speed) > 1.2) {
-        const cross = fwdX * res.normalZ - fwdZ * res.normalX;
-        this.yawDeg += Math.sign(cross || 1) * 18 * dt;
+
+      solveGroundSuspensionStep(
+        subDt,
+        this.pos.x,
+        this.pos.z,
+        this.yawDeg,
+        BIKE_WHEEL_SPECS,
+        BIKE_HULL_POINTS,
+        {
+          wheelbaseM: WHEEL_BASE_HALF * 2,
+          trackWidthM: 0.6,
+          maxCompressionM: 0.2,
+          maxDroopM: 0.22,
+          cargoSagM: 0,
+          pitchClampDeg: 55,
+          rollClampDeg: 1,
+          springK: 88,
+          damperC: 11,
+          rotSpringK: 64,
+          rotDamperC: 9.5,
+          gravity: GRAVITY,
+          allowAirborne: true,
+        },
+        this.suspState,
+        sampleBikeGround,
+      );
+
+      rearY = this.suspState.wheelGroundY[0];
+      frontY = this.suspState.wheelGroundY[1];
+      wheelGroundY = this.suspState.posY;
+      terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
+
+      if (this.grounded) {
+        const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
+        if (!passive && jumpJustPressed && s === 0 && !this.stalledInWater) {
+          this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
+          this.grounded = false;
+          this.suspensionSquat = 0.06;
+        } else if (this.pos.y > wheelGroundY + 0.25 && this.speed > 7) {
+          this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
+          this.grounded = false;
+        }
+      }
+
+      if (!this.grounded) {
+        this.verticalVel += GRAVITY * subDt;
+        this.pos.y += this.verticalVel * subDt;
+        if (this.pos.y <= wheelGroundY) {
+          const impactVel = this.verticalVel;
+          this.pos.y = wheelGroundY;
+          this.suspState.posY = wheelGroundY;
+          const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
+          if (
+            !passive &&
+            ((badLanding && impactVel < BIKE_FALL_CONFIG.badLandingVelMs) ||
+              impactVel < BIKE_FALL_CONFIG.hardLandingVelMs)
+          ) {
+            this.suspensionSquat = -0.22;
+            this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
+            return;
+          }
+          this.suspensionVel = clamp(impactVel * 0.34, -4.0, 0);
+          this.verticalVel = 0;
+          this.grounded = true;
+          this.airPitchOffsetDeg = 0;
+        }
+        this.pitchDeg += (terrainPitchDeg + this.airPitchOffsetDeg - this.pitchDeg) * (1 - Math.exp(-8 * subDt));
+      } else {
+        const stepDelta = wheelGroundY - this.pos.y;
+        if (stepDelta > 0.04) {
+          this.suspensionVel -= Math.min(4.2, stepDelta * 12);
+        }
+        this.pos.y = wheelGroundY;
+        this.verticalVel = 0;
+        this.pitchDeg += (terrainPitchDeg + this.wheelieDeg - this.pitchDeg) * (1 - Math.exp(-16 * subDt));
       }
     }
 
-    // 2-wheel height sampling across terrain + climbable rocks & ledges
-    const fx = this.pos.x + fwdX * WHEEL_BASE_HALF;
-    const fz = this.pos.z + fwdZ * WHEEL_BASE_HALF;
-    const rx = this.pos.x - fwdX * WHEEL_BASE_HALF;
-    const rz = this.pos.z - fwdZ * WHEEL_BASE_HALF;
-    const frontY = collision.sampleDriveSurfaceHeight(
-      fx,
-      fz,
-      terrain.sampleHeight(fx, fz),
-      this.pos.y,
-      climbLimitM,
-    );
-    const rearY = collision.sampleDriveSurfaceHeight(
-      rx,
-      rz,
-      terrain.sampleHeight(rx, rz),
-      this.pos.y,
-      climbLimitM,
-    );
-    const centerY = collision.sampleDriveSurfaceHeight(
-      this.pos.x,
-      this.pos.z,
-      terrain.sampleHeight(this.pos.x, this.pos.z),
-      this.pos.y,
-      climbLimitM,
-    );
-    const wheelGroundY = Math.max((frontY + rearY) * 0.5, centerY - 0.08);
-    const terrainPitchDeg = (Math.atan2(rearY - frontY, WHEEL_BASE_HALF * 2) * 180) / Math.PI;
+    // Re-sync final contact bottoms when wheelieing/leaning on grounded surface
+    if (this.grounded) {
+      this.suspState.wheelBottomY[0] = Math.max(rearY, this.suspState.wheelBottomY[0]);
+      this.suspState.wheelBottomY[1] = Math.max(frontY, this.suspState.wheelBottomY[1]);
+      if (this.suspState.wheelContacts[0]) this.suspState.wheelContacts[0].y = this.suspState.wheelBottomY[0];
+      if (this.suspState.wheelContacts[1]) this.suspState.wheelContacts[1].y = this.suspState.wheelBottomY[1];
+    }
 
     // Rider weight-shift / standing up on pegs when climbing ledges/rocks or jumping
     const climbingEffort = clamp((frontY - rearY) * 1.4, 0, 1);
@@ -750,55 +881,10 @@ export class DirtBike implements IVehicle {
     this.seatAnchor.setLocalPosition(0, 0.78 + seatLift, -0.18 + seatShiftZ);
     this.seatAnchor.setLocalEulerAngles(-standTarget * 15, 0, 0);
 
-    if (this.grounded) {
-      const slopeVy = Math.max(0, -Math.sin((terrainPitchDeg * Math.PI) / 180) * this.speed);
-      if (!passive && jumpJustPressed && !this.stalledInWater) {
-        this.verticalVel = cfg.hopSpeed + slopeVy * 0.55;
-        this.grounded = false;
-        this.suspensionSquat = 0.06;
-      } else if (this.pos.y > wheelGroundY + 0.25 && this.speed > 7) {
-        this.verticalVel = Math.max(this.verticalVel, slopeVy * cfg.rampBoost);
-        this.grounded = false;
-      }
-    }
-
-    if (!this.grounded) {
-      this.verticalVel += GRAVITY * dt;
-      this.pos.y += this.verticalVel * dt;
-      if (this.pos.y <= wheelGroundY) {
-        const impactVel = this.verticalVel;
-        this.pos.y = wheelGroundY;
-        const badLanding = Math.abs(this.airPitchOffsetDeg) > cfg.crashPitchDeg;
-        if (
-          !passive &&
-          ((badLanding && impactVel < BIKE_FALL_CONFIG.badLandingVelMs) ||
-            impactVel < BIKE_FALL_CONFIG.hardLandingVelMs)
-        ) {
-          this.suspensionSquat = -0.22;
-          this.triggerCrash(Math.max(Math.abs(this.speed), Math.abs(impactVel)), this.lastSteer >= 0 ? 1 : -1);
-          return;
-        }
-        // Absorb jump compression in bike suspension
-        this.suspensionVel = clamp(impactVel * 0.34, -4.0, 0);
-        this.verticalVel = 0;
-        this.grounded = true;
-        this.airPitchOffsetDeg = 0;
-      }
-      this.pitchDeg += (terrainPitchDeg + this.airPitchOffsetDeg - this.pitchDeg) * (1 - Math.exp(-8 * dt));
-    } else {
-      const stepDelta = wheelGroundY - this.pos.y;
-      if (stepDelta > 0.04) {
-        this.suspensionVel -= Math.min(4.2, stepDelta * 12);
-      }
-      this.pos.y = wheelGroundY;
-      this.verticalVel = 0;
-      this.pitchDeg += (terrainPitchDeg + this.wheelieDeg - this.pitchDeg) * (1 - Math.exp(-15 * dt));
-    }
-
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     const absSpeed = Math.abs(this.speed);
-    if (this.grounded && absSpeed > 2.2 && this.waterDepth < 0.15) {
+    if (this.grounded && absSpeed > 2.2 && this.waterDepth < 0.15 && this.particles) {
       this.dustTimer += dt * (absSpeed / 5.0);
       if (this.dustTimer >= 0.11) {
         this.dustTimer = 0;
@@ -834,14 +920,28 @@ export class DirtBike implements IVehicle {
 
     for (let i = 0; i < 2; i++) {
       const zOff = i === 0 ? -WHEEL_BASE_HALF : WHEEL_BASE_HALF;
-      localOff.set(0, WHEEL_RADIUS, zOff);
+      localOff.set(0, 0, zOff);
       bikeRot.transformVector(localOff, this.scratchWheelPos);
-      this.scratchWheelPos.add(this.pos);
 
       const steer = i === 1 ? this.steerVisualDeg : 0;
       spinQ.setFromEulerAngles(this.wheelSpinDeg, steer, 0);
       this.scratchWheelQuat.mul2(bikeRot, spinQ);
-      this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+
+      const hubOffY = computeTiltedWheelHubOffsetY(
+        this.scratchWheelQuat,
+        WHEEL_RADIUS,
+        WHEEL_WIDTH * 0.5,
+      );
+      const wheelGround = this.grounded
+        ? (this.suspState.wheelBottomY[i] ?? this.pos.y)
+        : this.pos.y + this.suspensionSquat + this.scratchWheelPos.y;
+      this.scratchWheelPos.x += this.pos.x;
+      this.scratchWheelPos.z += this.pos.z;
+      this.scratchWheelPos.y = wheelGround + hubOffY;
+
+      if (this.wheelBatcher && this.wheelSlots[i] >= 0) {
+        this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+      }
     }
   }
 

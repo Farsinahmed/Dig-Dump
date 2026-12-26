@@ -5,9 +5,11 @@ import {
   Entity,
   GraphicsDevice,
   MeshInstance,
+  Quat,
   RoundedBoxGeometry,
   Vec3,
 } from 'playcanvas';
+import type { GroundContactDebugPoint } from './groundSuspension';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
@@ -305,6 +307,10 @@ export class Excavator implements IVehicle {
   private teethBlockedSolid = false;
   private readonly teethWorldScratch = new Vec3();
   private readonly mouthWorldScratch = new Vec3();
+  private readonly trackQuatScratch = new Quat();
+  private readonly trackOffsetScratch = new Vec3();
+  private readonly trackRotScratch = new Vec3();
+  private readonly trackContacts: GroundContactDebugPoint[] = [];
 
   private bucketM3 = 0;
   private isActive = false;
@@ -859,6 +865,10 @@ export class Excavator implements IVehicle {
     return out.copy(this.getBucketTeethWorld());
   }
 
+  getGroundContacts(): readonly GroundContactDebugPoint[] {
+    return this.trackContacts;
+  }
+
   setTargetPoint(x: number, y: number, z: number, activeCursor: boolean): void {
     this.targetWorld.set(x, y, z);
     this.hasCursorTarget = activeCursor;
@@ -1097,35 +1107,44 @@ export class Excavator implements IVehicle {
     }
 
     if (Math.hypot(vx, vz) > 0.02 || Math.abs(turn) > 0.04) {
-      const prevX = this.pos.x;
-      const prevZ = this.pos.z;
-      const res = collision.resolveSweptObbMotion(
-        prevX,
-        prevZ,
-        prevX + vx * dt,
-        prevZ + vz * dt,
-        1.65,
-        2.0,
-        yawRad,
-        vx,
-        vz,
-        otherVehicles,
-        this.id,
-        this.pos.y,
-        this.pos.y + 2.7,
-      );
-      this.pos.x = res.x;
-      this.pos.z = res.z;
-      if (res.collided) {
-        const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
-        this.speed *= hitDot >= 0.7 ? 0.3 : 0.82;
+      const moveDist = Math.hypot(vx, vz) * dt;
+      const substeps = Math.min(4, Math.max(1, Math.ceil(moveDist / 0.35)));
+      const subDt = dt / substeps;
+      for (let s = 0; s < substeps; s++) {
+        const prevX = this.pos.x;
+        const prevZ = this.pos.z;
+        const res = collision.resolveSweptObbMotion(
+          prevX,
+          prevZ,
+          prevX + vx * subDt,
+          prevZ + vz * subDt,
+          1.65,
+          2.0,
+          yawRad,
+          vx,
+          vz,
+          otherVehicles,
+          this.id,
+          this.pos.y,
+          this.pos.y + 2.7,
+          { vehicleY: this.pos.y, maxStepM: 0.72 },
+        );
+        this.pos.x = res.x;
+        this.pos.z = res.z;
+        if (res.collided) {
+          const hitDot = Math.abs(fwdX * res.normalX + fwdZ * res.normalZ);
+          this.speed *= hitDot >= 0.7 ? 0.3 : 0.82;
+          vx = fwdX * this.speed;
+          vz = fwdZ * this.speed;
+        }
+        this.updateTrackTilt(terrain, 1 - Math.exp(-14 * subDt), collision);
       }
+    } else {
+      // 6-point track height sampling + center belly crest clearance
+      this.updateTrackTilt(terrain, 1 - Math.exp(-12 * dt), collision);
     }
 
     this.speedKmh = Math.abs(this.speed) * 3.6;
-
-    // 4-point track height sampling + push-up pivot reaction + cab bucket load lean
-    this.updateTrackTilt(terrain, 1 - Math.exp(-12 * dt));
 
     // Smooth hydraulic arm solve with physical ground/rock/vehicle/self-chassis teeth protection
     this.solveArmHydraulics(dt, terrain, collision, otherVehicles);
@@ -1412,7 +1431,11 @@ export class Excavator implements IVehicle {
     );
   }
 
-  private updateTrackTilt(terrain: TerrainSurface, alpha: number): void {
+  private updateTrackTilt(
+    terrain: TerrainSurface,
+    alpha: number,
+    collision?: CollisionWorld,
+  ): void {
     const yawRad = (this.yawDeg * Math.PI) / 180;
     const fwdX = Math.sin(yawRad);
     const fwdZ = Math.cos(yawRad);
@@ -1420,23 +1443,50 @@ export class Excavator implements IVehicle {
     const rightZ = -Math.sin(yawRad);
 
     const hx = 1.15;
-    const hz = 1.55;
+    const hz = 1.65;
 
-    const hFL = terrain.sampleHeight(this.pos.x + fwdX * hz - rightX * hx, this.pos.z + fwdZ * hz - rightZ * hx);
-    const hFR = terrain.sampleHeight(this.pos.x + fwdX * hz + rightX * hx, this.pos.z + fwdZ * hz + rightZ * hx);
-    const hRL = terrain.sampleHeight(this.pos.x - fwdX * hz - rightX * hx, this.pos.z - fwdZ * hz - rightZ * hx);
-    const hRR = terrain.sampleHeight(this.pos.x - fwdX * hz + rightX * hx, this.pos.z - fwdZ * hz + rightZ * hx);
+    const sampleTrack = (wx: number, wz: number) =>
+      collision
+        ? collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), this.pos.y, 0.72)
+        : terrain.sampleHeight(wx, wz);
 
-    const centerH = terrain.sampleHeight(this.pos.x, this.pos.z);
-    // When bucket pushes down hard against ground, pivot front tracks upward on rear tracks (<= 20 deg)
-    const rearPivotLiftY = Math.sin((this.pushUpLiftDeg * Math.PI) / 180) * 1.55;
-    const avgY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerH - 0.14) + rearPivotLiftY;
-    this.pos.y += (avgY - this.pos.y) * alpha;
+    // Sample 6 grouser points along left & right tracks + center carbody belly
+    const trackLocal: readonly [number, number][] = [
+      [-hx, hz],
+      [hx, hz],
+      [-hx, 0],
+      [hx, 0],
+      [-hx, -hz],
+      [hx, -hz],
+    ];
+    const heights: number[] = [];
+    for (let i = 0; i < trackLocal.length; i++) {
+      const [lx, lz] = trackLocal[i];
+      const wx = this.pos.x + fwdX * lz + rightX * lx;
+      const wz = this.pos.z + fwdZ * lz + rightZ * lx;
+      const hy = sampleTrack(wx, wz);
+      heights.push(hy);
+      if (!this.trackContacts[i]) {
+        this.trackContacts[i] = { x: wx, y: hy, z: wz, radius: 0.22, grounded: true };
+      } else {
+        this.trackContacts[i].x = wx;
+        this.trackContacts[i].z = wz;
+      }
+    }
+
+    const hFL = heights[0];
+    const hFR = heights[1];
+    const hML = heights[2];
+    const hMR = heights[3];
+    const hRL = heights[4];
+    const hRR = heights[5];
+    const centerH = sampleTrack(this.pos.x, this.pos.z);
 
     const frontY = (hFL + hFR) * 0.5;
+    const midY = (hML + hMR) * 0.5;
     const rearY = (hRL + hRR) * 0.5;
-    const leftY = (hFL + hRL) * 0.5;
-    const rightY = (hFR + hRR) * 0.5;
+    const leftY = (hFL + hML + hRL) / 3;
+    const rightY = (hFR + hMR + hRR) / 3;
 
     // A full bucket pulls the suspension slightly forward/side toward the cab direction
     const fill = clamp(this.bucketM3 / EXCAVATOR_BUCKET_CAPACITY_M3, 0, 1);
@@ -1457,6 +1507,37 @@ export class Excavator implements IVehicle {
 
     this.pitchDeg += (targetPitch - this.pitchDeg) * alpha;
     this.rollDeg += (targetRoll - this.rollDeg) * alpha;
+
+    // Prevent pitch/roll lag from burying front or rear track tips below steep slopes
+    if (Math.abs(targetPitch - this.pitchDeg) > 6.5) {
+      this.pitchDeg = targetPitch - Math.sign(targetPitch - this.pitchDeg) * 6.5;
+    }
+
+    // Clamp base elevation so EVERY track grouser point & carbody belly stays >= surface height
+    this.trackQuatScratch.setFromEulerAngles(this.pitchDeg, this.yawDeg, this.rollDeg);
+    let minBaseY = centerH - 0.14;
+    for (let i = 0; i < trackLocal.length; i++) {
+      const [lx, lz] = trackLocal[i];
+      this.trackOffsetScratch.set(lx, 0, lz);
+      this.trackQuatScratch.transformVector(this.trackOffsetScratch, this.trackRotScratch);
+      const req = heights[i] - this.trackRotScratch.y;
+      if (req > minBaseY) minBaseY = req;
+    }
+    const rearPivotLiftY = Math.sin((this.pushUpLiftDeg * Math.PI) / 180) * 1.55;
+    const avgY = Math.max((frontY + midY + rearY) / 3, centerH - 0.14, minBaseY) + rearPivotLiftY;
+    this.pos.y += (avgY - this.pos.y) * Math.max(alpha, 0.45);
+    if (this.pos.y < minBaseY + rearPivotLiftY) {
+      this.pos.y = minBaseY + rearPivotLiftY;
+    }
+
+    for (let i = 0; i < trackLocal.length; i++) {
+      const [lx, lz] = trackLocal[i];
+      this.trackOffsetScratch.set(lx, 0, lz);
+      this.trackQuatScratch.transformVector(this.trackOffsetScratch, this.trackRotScratch);
+      const botY = this.pos.y + this.trackRotScratch.y;
+      this.trackContacts[i].y = Math.max(heights[i], botY);
+      this.trackContacts[i].grounded = botY <= heights[i] + 0.12;
+    }
   }
 
   private getBucketTeethWorld(): Vec3 {

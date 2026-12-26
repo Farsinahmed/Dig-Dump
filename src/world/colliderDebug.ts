@@ -13,6 +13,7 @@ import {
 import type { CollisionWorld, DynamicVehicleCollider } from './collisionWorld';
 import { FOREST_BRIDGE } from './forestTerrain';
 import type { TerrainSurface } from './terrainTypes';
+import type { GroundContactDebugPoint } from '../vehicles/groundSuspension';
 
 const MAX_VERTS = 24000;
 
@@ -170,6 +171,7 @@ export class ColliderDebugVisualizer {
     collision: CollisionWorld,
     terrain: TerrainSurface,
     dynamics: readonly DynamicVehicleCollider[],
+    wheelContacts: readonly GroundContactDebugPoint[] = [],
   ): void {
     if (!this.visible) return;
     this.vertCount = 0;
@@ -227,6 +229,17 @@ export class ColliderDebugVisualizer {
           b,
         );
       }
+    }
+
+    // 3. Individual wheel & excavator track ground-contact points (magenta/green grounded, amber lifted)
+    for (let i = 0; i < wheelContacts.length; i++) {
+      const c = wheelContacts[i];
+      const r = c.grounded ? 60 : 255;
+      const g = c.grounded ? 255 : 150;
+      const b = c.grounded ? 190 : 40;
+      this.pushLine(c.x - 0.18, c.y + 0.02, c.z, c.x + 0.18, c.y + 0.02, c.z, r, g, b);
+      this.pushLine(c.x, c.y + 0.02, c.z - 0.18, c.x, c.y + 0.02, c.z + 0.18, r, g, b);
+      this.pushLine(c.x, c.y, c.z, c.x, c.y + Math.min(0.42, c.radius * 0.55), c.z, r, g, b);
     }
 
     this.mesh.setPositions(this.positions, 3, this.vertCount);

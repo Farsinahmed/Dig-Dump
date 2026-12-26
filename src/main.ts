@@ -962,14 +962,25 @@ async function bootstrap(): Promise<void> {
     const activeTf = active.getTransform();
     vehicleManager.updateVisuals(rawDt, terrain);
     wheelBatcher.flush();
-    colliderDebug.update(collision, terrain, [
-      ...player.getDynamicColliders(),
-      ...excavator.getDynamicColliders(),
-      ...haulTruck.getDynamicColliders(),
-      ...wheelLoader.getDynamicColliders(),
-      ...jeep.getDynamicColliders(),
-      ...dirtBike.getDynamicColliders(),
-    ]);
+    colliderDebug.update(
+      collision,
+      terrain,
+      [
+        ...player.getDynamicColliders(),
+        ...excavator.getDynamicColliders(),
+        ...haulTruck.getDynamicColliders(),
+        ...wheelLoader.getDynamicColliders(),
+        ...jeep.getDynamicColliders(),
+        ...dirtBike.getDynamicColliders(),
+      ],
+      [
+        ...excavator.getGroundContacts(),
+        ...haulTruck.getGroundContacts(),
+        ...wheelLoader.getGroundContacts(),
+        ...jeep.getGroundContacts(),
+        ...dirtBike.getGroundContacts(),
+      ],
+    );
     cameraCtrl.update(
       rawDt,
       active.getCameraConfig(),

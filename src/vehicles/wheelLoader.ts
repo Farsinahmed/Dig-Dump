@@ -17,6 +17,14 @@ import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import { ParticlePool } from '../core/particlePool';
 import { WheelBatcher } from './wheelBatcher';
+import {
+  computeTiltedWheelHubOffsetY,
+  solveGroundSuspensionStep,
+  type GroundContactDebugPoint,
+  type GroundSuspensionState,
+  type HullClearanceSpec,
+  type WheelContactSpec,
+} from './groundSuspension';
 import type {
   BoardingMountInfo,
   CameraTargetConfig,
@@ -29,6 +37,12 @@ import type {
 export const LOADER_CAPACITY_M3 = 3.2;
 const WHEEL_RADIUS = 0.78;
 const WHEEL_WIDTH = 0.56;
+const LOADER_HULL_POINTS: HullClearanceSpec[] = [
+  { localX: 0, localZ: 0.35, clearanceM: 0.5 },
+  { localX: 0, localZ: -2.25, clearanceM: 0.54 },
+  { localX: -0.9, localZ: 2.05, clearanceM: 0.44 },
+  { localX: 0.9, localZ: 2.05, clearanceM: 0.44 },
+];
 
 const LOADER_YELLOW = '#F2A91A';
 const LOADER_DARK = '#2B3038';
@@ -104,16 +118,35 @@ export class WheelLoader implements IVehicle {
   private readonly mountEntryScratch = new Vec3();
   private readonly mountSeatScratch = new Vec3();
   private readonly slopeNormalScratch = new Vec3(0, 1, 0);
-  private readonly particles: ParticlePool;
-  private readonly wheelBatcher: WheelBatcher;
+  private readonly particles: ParticlePool | null;
+  private readonly wheelBatcher: WheelBatcher | null;
   private transferHost: LoaderTransferHost | null = null;
+  private readonly wheelSpecs: WheelContactSpec[] = [
+    { localX: -1.25, localZ: 1.5, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: true },
+    { localX: 1.25, localZ: 1.5, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: true },
+    { localX: -1.25, localZ: -1.28, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: false },
+    { localX: 1.25, localZ: -1.28, radius: WHEEL_RADIUS, halfWidth: WHEEL_WIDTH * 0.5, isFront: false },
+  ];
+  private readonly suspState: GroundSuspensionState = {
+    posY: 0,
+    verticalVel: 0,
+    pitchDeg: 0,
+    rollDeg: 0,
+    pitchVel: 0,
+    rollVel: 0,
+    grounded: true,
+    wheelGroundY: [0, 0, 0, 0],
+    wheelBottomY: [0, 0, 0, 0],
+    wheelCompressionM: [0, 0, 0, 0],
+    wheelContacts: [],
+  };
 
   constructor(
-    device: GraphicsDevice,
-    materials: ToonMaterialFactory,
+    device: GraphicsDevice | null,
+    materials: ToonMaterialFactory | null,
     terrain: TerrainSurface,
-    particles: ParticlePool,
-    wheelBatcher: WheelBatcher,
+    particles: ParticlePool | null,
+    wheelBatcher: WheelBatcher | null,
     textures?: ProceduralTextureBank,
   ) {
     this.particles = particles;
@@ -125,6 +158,7 @@ export class WheelLoader implements IVehicle {
     this.seatAnchor = new Entity('WheelLoaderSeatAnchor');
     this.liftArmPivot = new Entity('WheelLoaderLiftArms');
     this.bucketPivot = new Entity('WheelLoaderBucket');
+    this.bucketDirtEntity = new Entity('WheelLoaderBucketDirt');
 
     this.entity.addChild(this.rearPivot);
     this.rearPivot.addChild(this.frontFramePivot);
@@ -139,28 +173,8 @@ export class WheelLoader implements IVehicle {
     this.bucketPivot.setLocalPosition(0, -0.68, 2.25);
     this.liftArmPivot.addChild(this.bucketPivot);
 
-    const metalMat = materials.getToonMaterial({
-      color: '#FFFFFF',
-      vertexColors: true,
-      diffuseMap: textures?.vehicleAtlas,
-      gloss: 0.3,
-      keyTag: textures ? 'veh-atlas-metal' : 'notex',
-    });
-
-    const chromeMat = materials.getToonMaterial({
-      color: '#FFFFFF',
-      vertexColors: true,
-      gloss: 0.72,
-      keyTag: 'loader-chrome',
-    });
-
-    const glassMat = materials.getToonMaterial({
-      color: GLASS_TINT,
-      vertexColors: false,
-      opacity: 0.42,
-      gloss: 0.78,
-      keyTag: 'loader-glass',
-    });
+    this.bucketDirtEntity.enabled = false;
+    this.bucketPivot.addChild(this.bucketDirtEntity);
 
     // Rear power module, ROPS cab, hood louvers, exhaust, mirrors & beacon
     const rearParts: GeometryPart[] = [
@@ -288,29 +302,44 @@ export class WheelLoader implements IVehicle {
         colorHex: PALETTE.truckRed,
       },
     ];
-    this.rearPivot.addComponent('render', {
-      meshInstances: [
-        new MeshInstance(mergeGeometries(device, rearParts, true), metalMat),
-        new MeshInstance(
-          mergeGeometries(
-            device,
-            [
-              {
-                geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 0.56, 0.54) }),
-                transform: trsMatrix(0, 2.24, -0.16),
-                colorHex: GLASS_TINT,
-              },
-            ],
-            false,
+    if (device && materials) {
+      const metalMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.3,
+        keyTag: textures ? 'veh-atlas-metal' : 'notex',
+      });
+      this.rearPivot.addComponent('render', {
+        meshInstances: [
+          new MeshInstance(mergeGeometries(device, rearParts, true), metalMat),
+          new MeshInstance(
+            mergeGeometries(
+              device,
+              [
+                {
+                  geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 0.56, 0.54) }),
+                  transform: trsMatrix(0, 2.24, -0.16),
+                  colorHex: GLASS_TINT,
+                },
+              ],
+              false,
+            ),
+            materials.getToonMaterial({
+              color: GLASS_TINT,
+              vertexColors: false,
+              opacity: 0.42,
+              gloss: 0.78,
+              keyTag: 'loader-glass',
+            }),
           ),
-          glassMat,
-        ),
-      ],
-      castShadows: true,
-      receiveShadows: true,
-    });
-    if (this.rearPivot.render) {
-      this.rearPivot.render.meshInstances[1].castShadow = false;
+        ],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      if (this.rearPivot.render) {
+        this.rearPivot.render.meshInstances[1].castShadow = false;
+      }
     }
 
     // Articulated front chassis frame + mudguards + work lamps
@@ -351,11 +380,20 @@ export class WheelLoader implements IVehicle {
         colorHex: '#FFF5CC',
       },
     ];
-    this.frontFramePivot.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, frontParts, true), metalMat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
+    if (device && materials) {
+      const metalMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.3,
+        keyTag: textures ? 'veh-atlas-metal' : 'notex',
+      });
+      this.frontFramePivot.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, frontParts, true), metalMat)],
+        castShadows: false,
+        receiveShadows: true,
+      });
+    }
 
     // Twin Lift Arms + hydraulic cylinder + cross brace
     const liftParts: GeometryPart[] = [
@@ -390,16 +428,31 @@ export class WheelLoader implements IVehicle {
         colorHex: PISTON_CHROME,
       },
     ];
-    this.liftArmPivot.addComponent('render', {
-      meshInstances: [
-        new MeshInstance(mergeGeometries(device, liftParts, true), metalMat),
-        new MeshInstance(mergeGeometries(device, pistonParts, true), chromeMat),
-      ],
-      castShadows: true,
-      receiveShadows: true,
-    });
-    if (this.liftArmPivot.render) {
-      this.liftArmPivot.render.meshInstances[1].castShadow = false;
+    if (device && materials) {
+      const metalMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.3,
+        keyTag: textures ? 'veh-atlas-metal' : 'notex',
+      });
+      const chromeMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        gloss: 0.72,
+        keyTag: 'loader-chrome',
+      });
+      this.liftArmPivot.addComponent('render', {
+        meshInstances: [
+          new MeshInstance(mergeGeometries(device, liftParts, true), metalMat),
+          new MeshInstance(mergeGeometries(device, pistonParts, true), chromeMat),
+        ],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      if (this.liftArmPivot.render) {
+        this.liftArmPivot.render.meshInstances[1].castShadow = false;
+      }
     }
 
     // Wide serrated front scoop bucket (2.6 m wide)
@@ -452,41 +505,57 @@ export class WheelLoader implements IVehicle {
         colorHex: '#9BA3AE',
       });
     }
-    this.bucketPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, bucketParts, true), metalMat)],
-      castShadows: true,
-      receiveShadows: true,
-    });
+    if (device && materials) {
+      const metalMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.3,
+        keyTag: textures ? 'veh-atlas-metal' : 'notex',
+      });
+      this.bucketPivot.addComponent('render', {
+        meshInstances: [new MeshInstance(mergeGeometries(device, bucketParts, true), metalMat)],
+        castShadows: true,
+        receiveShadows: true,
+      });
 
-    // Visible heaped dirt mound inside loader bucket
-    this.bucketDirtEntity = new Entity('WheelLoaderBucketDirt');
-    const dirtMesh = mergeGeometries(
-      device,
-      [
-        {
-          geometry: new SphereGeometry({ radius: 0.92, latitudeBands: 7, longitudeBands: 10 }),
-          transform: trsMatrix(0, -0.1, 0.55, 0, 0, 0, 1.26, 0.52, 0.56),
-          colorHex: PALETTE.shadedRock,
-          atlasTile: [1, 1, 2, 2],
-        },
-      ],
-      true,
-    );
-    this.bucketDirtEntity.addComponent('render', {
-      meshInstances: [new MeshInstance(dirtMesh, metalMat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
-    this.bucketDirtEntity.enabled = false;
-    this.bucketPivot.addChild(this.bucketDirtEntity);
+      const dirtMesh = mergeGeometries(
+        device,
+        [
+          {
+            geometry: new SphereGeometry({ radius: 0.92, latitudeBands: 7, longitudeBands: 10 }),
+            transform: trsMatrix(0, -0.1, 0.55, 0, 0, 0, 1.26, 0.52, 0.56),
+            colorHex: PALETTE.shadedRock,
+            atlasTile: [1, 1, 2, 2],
+          },
+        ],
+        true,
+      );
+      this.bucketDirtEntity.addComponent('render', {
+        meshInstances: [new MeshInstance(dirtMesh, metalMat)],
+        castShadows: false,
+        receiveShadows: true,
+      });
+    }
 
     // 4 oversized tyres via shared WheelBatcher (Front-L, Front-R, Rear-L, Rear-R)
-    for (let i = 0; i < 4; i++) {
-      this.wheelSlots.push(this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH));
+    if (this.wheelBatcher) {
+      for (let i = 0; i < 4; i++) {
+        this.wheelSlots.push(this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH));
+      }
     }
 
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.suspState.posY = this.pos.y;
+    for (let i = 0; i < 4; i++) {
+      this.suspState.wheelBottomY[i] = this.pos.y;
+      this.suspState.wheelGroundY[i] = this.pos.y;
+    }
     this.updateVisuals();
+  }
+
+  getGroundContacts(): readonly GroundContactDebugPoint[] {
+    return this.suspState.wheelContacts;
   }
 
   setTransferHost(host: LoaderTransferHost): void {
@@ -636,6 +705,16 @@ export class WheelLoader implements IVehicle {
     this.articulationDeg = 0;
     this.armHeightNorm = 0.08;
     this.bucketCurlDeg = 6;
+    this.suspState.posY = this.pos.y;
+    this.suspState.verticalVel = 0;
+    this.suspState.pitchDeg = 0;
+    this.suspState.rollDeg = 0;
+    this.suspState.pitchVel = 0;
+    this.suspState.rollVel = 0;
+    for (let i = 0; i < 4; i++) {
+      this.suspState.wheelBottomY[i] = this.pos.y;
+      this.suspState.wheelGroundY[i] = this.pos.y;
+    }
     this.updateVisuals();
   }
 
@@ -775,74 +854,109 @@ export class WheelLoader implements IVehicle {
       vz += water.flowZ * water.flowSpeed * flowWeight;
     }
 
-    if (Math.hypot(vx, vz) > 0.03) {
-      const prevX = this.pos.x;
-      const prevZ = this.pos.z;
-      const res = collision.resolveSweptObbMotion(
-        prevX,
-        prevZ,
-        prevX + vx * dt,
-        prevZ + vz * dt,
-        1.55,
-        2.5,
-        activeYawRad,
-        vx,
-        vz,
-        otherVehicles,
-        this.id,
-        this.pos.y,
-        this.pos.y + 3.25,
-      );
-      this.pos.x = res.x;
-      this.pos.z = res.z;
-      if (res.collided) {
-        const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
-        const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.42, 0.62, 0.94);
-        this.speed *= keepFrac;
-        if (hitDot < 0.72 && Math.abs(this.speed) > 0.8) {
-          const cross = afwdX * res.normalZ - afwdZ * res.normalX;
-          this.yawDeg += Math.sign(cross || 1) * 12 * dt;
+    const climbStepM =
+      !passive && (Math.abs(throttle) > 0.1 || Math.abs(this.speed) > 1.5) ? 0.82 : 0.42;
+    const travelDist = Math.hypot(vx, vz) * dt + Math.abs(this.verticalVel) * dt;
+    const substeps = Math.min(6, Math.max(1, Math.ceil(travelDist / 0.35)));
+    const subDt = dt / substeps;
+
+    this.suspState.posY = this.pos.y;
+    this.suspState.verticalVel = this.verticalVel;
+    this.suspState.pitchDeg = this.pitchDeg;
+    this.suspState.rollDeg = this.rollDeg;
+    this.suspState.pitchVel = this.pitchVel;
+    this.suspState.rollVel = this.rollVel;
+
+    const sampleGround = (wx: number, wz: number, refY: number) =>
+      collision.sampleDriveSurfaceHeight(wx, wz, terrain.sampleHeight(wx, wz), refY, climbStepM);
+
+    for (let s = 0; s < substeps; s++) {
+      if (Math.hypot(vx, vz) > 0.03) {
+        const prevX = this.pos.x;
+        const prevZ = this.pos.z;
+        const res = collision.resolveSweptObbMotion(
+          prevX,
+          prevZ,
+          prevX + vx * subDt,
+          prevZ + vz * subDt,
+          1.55,
+          2.5,
+          activeYawRad,
+          vx,
+          vz,
+          otherVehicles,
+          this.id,
+          this.suspState.posY,
+          this.suspState.posY + 3.25,
+          { vehicleY: this.suspState.posY, maxStepM: climbStepM },
+        );
+        this.pos.x = res.x;
+        this.pos.z = res.z;
+        if (res.collided) {
+          const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
+          const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.42, 0.62, 0.94);
+          this.speed *= keepFrac;
+          vx = afwdX * this.speed;
+          vz = afwdZ * this.speed;
+          if (hitDot < 0.72 && Math.abs(this.speed) > 0.8) {
+            const cross = afwdX * res.normalZ - afwdZ * res.normalX;
+            this.yawDeg += Math.sign(cross || 1) * 12 * subDt;
+          }
         }
       }
+
+      // Compute exact articulated front wheel & bucket corner world XZ coordinates
+      const artYawRad = ((this.yawDeg + this.articulationDeg) * Math.PI) / 180;
+      const artFwdX = Math.sin(artYawRad);
+      const artFwdZ = Math.cos(artYawRad);
+      const artRightX = Math.cos(artYawRad);
+      const artRightZ = -Math.sin(artYawRad);
+      const pivotX = this.pos.x + afwdX * 0.35;
+      const pivotZ = this.pos.z + afwdZ * 0.35;
+      this.wheelSpecs[0].worldX = pivotX + artFwdX * 1.15 - artRightX * 1.25;
+      this.wheelSpecs[0].worldZ = pivotZ + artFwdZ * 1.15 - artRightZ * 1.25;
+      this.wheelSpecs[1].worldX = pivotX + artFwdX * 1.15 + artRightX * 1.25;
+      this.wheelSpecs[1].worldZ = pivotZ + artFwdZ * 1.15 + artRightZ * 1.25;
+      LOADER_HULL_POINTS[2].worldX = pivotX + artFwdX * 1.85 - artRightX * 0.95;
+      LOADER_HULL_POINTS[2].worldZ = pivotZ + artFwdZ * 1.85 - artRightZ * 0.95;
+      LOADER_HULL_POINTS[3].worldX = pivotX + artFwdX * 1.85 + artRightX * 0.95;
+      LOADER_HULL_POINTS[3].worldZ = pivotZ + artFwdZ * 1.85 + artRightZ * 0.95;
+
+      solveGroundSuspensionStep(
+        subDt,
+        this.pos.x,
+        this.pos.z,
+        this.yawDeg,
+        this.wheelSpecs,
+        LOADER_HULL_POINTS,
+        {
+          wheelbaseM: 2.78,
+          trackWidthM: 2.5,
+          maxCompressionM: 0.22,
+          maxDroopM: 0.18,
+          cargoSagM: loadFrac * 0.08,
+          pitchClampDeg: 32,
+          rollClampDeg: 26,
+          springK: 58,
+          damperC: 9.5,
+          rotSpringK: 44,
+          rotDamperC: 8.5,
+          gravity: -21,
+          allowAirborne: true,
+        },
+        this.suspState,
+        sampleGround,
+      );
     }
+
+    this.pos.y = this.suspState.posY;
+    this.verticalVel = this.suspState.verticalVel;
+    this.pitchDeg = this.suspState.pitchDeg;
+    this.rollDeg = this.suspState.rollDeg;
+    this.pitchVel = this.suspState.pitchVel;
+    this.rollVel = this.suspState.rollVel;
 
     this.speedKmh = Math.abs(this.speed) * 3.6;
-
-    // 4-point wheel ground sampling & spring suspension
-    const rightX = Math.cos(activeYawRad);
-    const rightZ = -Math.sin(activeYawRad);
-    const hFL = terrain.sampleHeight(this.pos.x + afwdX * 1.6 - rightX * 1.25, this.pos.z + afwdZ * 1.6 - rightZ * 1.25);
-    const hFR = terrain.sampleHeight(this.pos.x + afwdX * 1.6 + rightX * 1.25, this.pos.z + afwdZ * 1.6 + rightZ * 1.25);
-    const hRL = terrain.sampleHeight(this.pos.x - afwdX * 1.5 - rightX * 1.25, this.pos.z - afwdZ * 1.5 - rightZ * 1.25);
-    const hRR = terrain.sampleHeight(this.pos.x - afwdX * 1.5 + rightX * 1.25, this.pos.z - afwdZ * 1.5 + rightZ * 1.25);
-    const centerY = terrain.sampleHeight(this.pos.x, this.pos.z);
-
-    const targetY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerY - 0.14);
-    if (this.pos.y > targetY + 0.08) {
-      this.verticalVel -= 21 * dt;
-      this.pos.y += this.verticalVel * dt;
-      if (this.pos.y <= targetY) {
-        this.pos.y = targetY;
-        this.verticalVel = 0;
-      }
-    } else {
-      const springF = (targetY - this.pos.y) * 58 - this.verticalVel * 9.5;
-      this.verticalVel += springF * dt;
-      this.pos.y = clamp(this.pos.y + this.verticalVel * dt, targetY - 0.25, targetY + 0.5);
-    }
-
-    const frontY = (hFL + hFR) * 0.5;
-    const rearY = (hRL + hRR) * 0.5;
-    const leftY = (hFL + hRL) * 0.5;
-    const rightY = (hFR + hRR) * 0.5;
-
-    const targetPitch = clamp((Math.atan2(rearY - frontY, 3.1) * 180) / Math.PI, -32, 32);
-    const targetRoll = clamp((Math.atan2(rightY - leftY, 2.5) * 180) / Math.PI, -26, 26);
-    this.pitchVel += ((targetPitch - this.pitchDeg) * 44 - this.pitchVel * 8.5) * dt;
-    this.rollVel += ((targetRoll - this.rollDeg) * 44 - this.rollVel * 8.5) * dt;
-    this.pitchDeg += this.pitchVel * dt;
-    this.rollDeg += this.rollVel * dt;
-
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     // Hydraulic boom raise/lower (PageUp/Down, Shift+Wheel, or Mobile Arm Up/Down)
@@ -938,7 +1052,7 @@ export class WheelLoader implements IVehicle {
       this.bucketCurlDeg += (targetCurl - this.bucketCurlDeg) * (1 - Math.exp(-11 * dt));
     }
 
-    if (Math.abs(this.speed) > 1.4 && this.waterDepth < 0.2) {
+    if (Math.abs(this.speed) > 1.4 && this.waterDepth < 0.2 && this.particles) {
       this.dustTimer += dt * (Math.abs(this.speed) / 5.5);
       if (this.dustTimer >= 0.16) {
         this.dustTimer = 0;
@@ -968,6 +1082,7 @@ export class WheelLoader implements IVehicle {
   }
 
   private emitDirtSpray(x: number, y: number, z: number, dt: number): void {
+    if (!this.particles) return;
     this.particleTimer += dt;
     if (this.particleTimer < 0.07) return;
     this.particleTimer = 0;
@@ -1017,13 +1132,25 @@ export class WheelLoader implements IVehicle {
       const [isFront, ox, oz] = wheelOffsets[i];
       const baseRot = isFront ? frontRot : rearRot;
       const basePos = isFront ? this.frontFramePivot.getPosition() : this.rearPivot.getPosition();
-      localOff.set(ox, WHEEL_RADIUS - 0.06, oz);
+      localOff.set(ox, 0, oz);
       baseRot.transformVector(localOff, this.scratchWheelPos);
-      this.scratchWheelPos.add(basePos);
 
       spinQ.setFromEulerAngles(this.wheelSpinDeg, 0, 0);
       this.scratchWheelQuat.mul2(baseRot, spinQ);
-      this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+
+      const hubOffY = computeTiltedWheelHubOffsetY(
+        this.scratchWheelQuat,
+        WHEEL_RADIUS,
+        WHEEL_WIDTH * 0.5,
+      );
+      const bottomY = this.suspState.wheelBottomY[i] ?? this.pos.y;
+      this.scratchWheelPos.x += basePos.x;
+      this.scratchWheelPos.z += basePos.z;
+      this.scratchWheelPos.y = bottomY + hubOffY;
+
+      if (this.wheelBatcher && this.wheelSlots[i] !== undefined) {
+        this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+      }
     }
   }
 

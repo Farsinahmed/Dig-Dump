@@ -16,6 +16,14 @@ import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import { ParticlePool } from '../core/particlePool';
 import { WheelBatcher } from './wheelBatcher';
+import {
+  computeTiltedWheelHubOffsetY,
+  solveGroundSuspensionStep,
+  type GroundContactDebugPoint,
+  type GroundSuspensionState,
+  type HullClearanceSpec,
+  type WheelContactSpec,
+} from './groundSuspension';
 import type {
   BoardingMountInfo,
   CameraTargetConfig,
@@ -39,6 +47,18 @@ const WHEEL_OFFSETS: readonly [number, number][] = [
   [1.08, 1.38],
   [-1.08, -1.32],
   [1.08, -1.32],
+];
+const JEEP_WHEEL_SPECS: readonly WheelContactSpec[] = WHEEL_OFFSETS.map(([lx, lz], i) => ({
+  localX: lx,
+  localZ: lz,
+  radius: WHEEL_RADIUS,
+  halfWidth: WHEEL_WIDTH * 0.5,
+  isFront: i < 2,
+}));
+const JEEP_HULL_POINTS: readonly HullClearanceSpec[] = [
+  { localX: 0, localZ: 2.06, clearanceM: 0.46 },
+  { localX: 0, localZ: 0.0, clearanceM: 0.4 },
+  { localX: 0, localZ: -1.94, clearanceM: 0.46 },
 ];
 
 const JEEP_GREEN = '#2E9F4E';
@@ -93,15 +113,28 @@ export class OffRoadJeep implements IVehicle {
   private readonly mountEntryScratch = new Vec3();
   private readonly mountSeatScratch = new Vec3();
   private readonly slopeNormalScratch = new Vec3(0, 1, 0);
-  private readonly particles: ParticlePool;
-  private readonly wheelBatcher: WheelBatcher;
+  private readonly particles: ParticlePool | null;
+  private readonly wheelBatcher: WheelBatcher | null;
+  private readonly suspState: GroundSuspensionState = {
+    posY: 0,
+    verticalVel: 0,
+    pitchDeg: 0,
+    rollDeg: 0,
+    pitchVel: 0,
+    rollVel: 0,
+    grounded: true,
+    wheelGroundY: [0, 0, 0, 0],
+    wheelBottomY: [0, 0, 0, 0],
+    wheelCompressionM: [0, 0, 0, 0],
+    wheelContacts: [],
+  };
 
   constructor(
-    device: GraphicsDevice,
-    materials: ToonMaterialFactory,
+    device: GraphicsDevice | null,
+    materials: ToonMaterialFactory | null,
     terrain: TerrainSurface,
-    particles: ParticlePool,
-    wheelBatcher: WheelBatcher,
+    particles: ParticlePool | null,
+    wheelBatcher: WheelBatcher | null,
     textures?: ProceduralTextureBank,
   ) {
     this.particles = particles;
@@ -114,22 +147,6 @@ export class OffRoadJeep implements IVehicle {
     this.seatAnchor = new Entity('OffRoadJeepSeatAnchor');
     this.seatAnchor.setLocalPosition(-0.34, 1.08, -0.05);
     this.chassisPivot.addChild(this.seatAnchor);
-
-    const metalMat = materials.getToonMaterial({
-      color: '#FFFFFF',
-      vertexColors: true,
-      diffuseMap: textures?.vehicleAtlas,
-      gloss: 0.34,
-      keyTag: textures ? 'veh-atlas-metal' : 'notex',
-    });
-
-    const glassMat = materials.getToonMaterial({
-      color: JEEP_WINDSHIELD,
-      vertexColors: false,
-      opacity: 0.44,
-      gloss: 0.85,
-      keyTag: 'jeep-glass',
-    });
 
     const parts: GeometryPart[] = [
       // Heavy off-road steel ladder frame & skid plate
@@ -329,38 +346,65 @@ export class OffRoadJeep implements IVehicle {
       });
     }
 
-    this.chassisPivot.addComponent('render', {
-      meshInstances: [
-        new MeshInstance(mergeGeometries(device, parts, true), metalMat),
-        new MeshInstance(
-          mergeGeometries(
-            device,
-            [
-              {
-                geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 0.28, 0.03) }),
-                transform: trsMatrix(0, 1.66, 0.56, -24, 0, 0),
-                colorHex: JEEP_WINDSHIELD,
-              },
-            ],
-            false,
+    if (device && materials) {
+      const metalMat = materials.getToonMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        diffuseMap: textures?.vehicleAtlas,
+        gloss: 0.34,
+        keyTag: textures ? 'veh-atlas-metal' : 'notex',
+      });
+      const glassMat = materials.getToonMaterial({
+        color: JEEP_WINDSHIELD,
+        vertexColors: false,
+        opacity: 0.44,
+        gloss: 0.85,
+        keyTag: 'jeep-glass',
+      });
+      this.chassisPivot.addComponent('render', {
+        meshInstances: [
+          new MeshInstance(mergeGeometries(device, parts, true), metalMat),
+          new MeshInstance(
+            mergeGeometries(
+              device,
+              [
+                {
+                  geometry: new BoxGeometry({ halfExtents: new Vec3(0.76, 0.28, 0.03) }),
+                  transform: trsMatrix(0, 1.66, 0.56, -24, 0, 0),
+                  colorHex: JEEP_WINDSHIELD,
+                },
+              ],
+              false,
+            ),
+            glassMat,
           ),
-          glassMat,
-        ),
-      ],
-      castShadows: true,
-      receiveShadows: true,
-    });
-    if (this.chassisPivot.render) {
-      this.chassisPivot.render.meshInstances[1].castShadow = false;
+        ],
+        castShadows: true,
+        receiveShadows: true,
+      });
+      if (this.chassisPivot.render) {
+        this.chassisPivot.render.meshInstances[1].castShadow = false;
+      }
     }
 
     // Allocate 4 off-road wheels in shared WheelBatcher (0 extra draw calls)
-    for (let i = 0; i < 4; i++) {
-      this.wheelSlots.push(this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH));
+    if (this.wheelBatcher) {
+      for (let i = 0; i < 4; i++) {
+        this.wheelSlots.push(this.wheelBatcher.allocateSlot(WHEEL_RADIUS, WHEEL_WIDTH));
+      }
     }
 
     this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.suspState.posY = this.pos.y;
+    for (let i = 0; i < 4; i++) {
+      this.suspState.wheelBottomY[i] = this.pos.y;
+      this.suspState.wheelGroundY[i] = this.pos.y;
+    }
     this.updateVisuals();
+  }
+
+  getGroundContacts(): readonly GroundContactDebugPoint[] {
+    return this.suspState.wheelContacts;
   }
 
   isParkingBrakeOn(): boolean {
@@ -458,6 +502,16 @@ export class OffRoadJeep implements IVehicle {
     this.rollDeg = 0;
     this.pitchVel = 0;
     this.rollVel = 0;
+    this.suspState.posY = this.pos.y;
+    this.suspState.verticalVel = 0;
+    this.suspState.pitchDeg = 0;
+    this.suspState.rollDeg = 0;
+    this.suspState.pitchVel = 0;
+    this.suspState.rollVel = 0;
+    for (let i = 0; i < 4; i++) {
+      this.suspState.wheelBottomY[i] = this.pos.y;
+      this.suspState.wheelGroundY[i] = this.pos.y;
+    }
     this.updateVisuals();
   }
 
@@ -575,91 +629,100 @@ export class OffRoadJeep implements IVehicle {
         ? JEEP_CLIMB_CONFIG.maxMediumClimbStepM
         : JEEP_CLIMB_CONFIG.smallBumpStepM;
 
-    if (Math.hypot(vx, vz) > 0.03) {
-      const prevX = this.pos.x;
-      const prevZ = this.pos.z;
-      const res = collision.resolveSweptObbMotion(
-        prevX,
-        prevZ,
-        prevX + vx * dt,
-        prevZ + vz * dt,
-        1.14,
-        2.02,
-        activeYawRad,
-        vx,
-        vz,
-        otherVehicles,
-        this.id,
-        this.pos.y,
-        this.pos.y + 2.2,
-        { vehicleY: this.pos.y, maxStepM: climbStepM },
-      );
-      this.pos.x = res.x;
-      this.pos.z = res.z;
-      if (res.collided) {
-        const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
-        const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.45, 0.58, 0.92);
-        this.speed *= keepFrac;
-        if (hitDot < 0.72 && Math.abs(this.speed) > 1.2) {
-          const cross = afwdX * res.normalZ - afwdZ * res.normalX;
-          this.yawDeg += Math.sign(cross || 1) * 14 * dt;
-        }
-      }
-    }
+    const travelDist = Math.hypot(vx, vz) * dt + Math.abs(this.verticalVel) * dt;
+    const substeps = Math.min(6, Math.max(1, Math.ceil(travelDist / 0.35)));
+    const subDt = dt / substeps;
 
-    this.speedKmh = Math.abs(this.speed) * 3.6;
+    this.suspState.posY = this.pos.y;
+    this.suspState.verticalVel = this.verticalVel;
+    this.suspState.pitchDeg = this.pitchDeg;
+    this.suspState.rollDeg = this.rollDeg;
+    this.suspState.pitchVel = this.pitchVel;
+    this.suspState.rollVel = this.rollVel;
 
-    // 4-corner long-travel off-road coil spring suspension tracking both terrain & climbable rocks
-    const rightX = Math.cos(activeYawRad);
-    const rightZ = -Math.sin(activeYawRad);
-    const sampleCorner = (wx: number, wz: number) =>
+    const sampleCorner = (wx: number, wz: number, refY: number) =>
       collision.sampleDriveSurfaceHeight(
         wx,
         wz,
         terrain.sampleHeight(wx, wz),
-        this.pos.y,
+        refY,
         climbStepM,
       );
-    const hFL = sampleCorner(this.pos.x + afwdX * 1.38 - rightX * 1.08, this.pos.z + afwdZ * 1.38 - rightZ * 1.08);
-    const hFR = sampleCorner(this.pos.x + afwdX * 1.38 + rightX * 1.08, this.pos.z + afwdZ * 1.38 + rightZ * 1.08);
-    const hRL = sampleCorner(this.pos.x - afwdX * 1.32 - rightX * 1.08, this.pos.z - afwdZ * 1.32 - rightZ * 1.08);
-    const hRR = sampleCorner(this.pos.x - afwdX * 1.32 + rightX * 1.08, this.pos.z - afwdZ * 1.32 + rightZ * 1.08);
-    const centerY = sampleCorner(this.pos.x, this.pos.z);
 
-    const targetGroundY = Math.max((hFL + hFR + hRL + hRR) * 0.25, centerY - 0.12);
-    if (this.pos.y > targetGroundY + 0.12) {
-      this.verticalVel -= 21 * dt;
-      this.pos.y += this.verticalVel * dt;
-      if (this.pos.y <= targetGroundY) {
-        this.pos.y = targetGroundY;
-        this.verticalVel = -this.verticalVel * 0.25;
+    for (let s = 0; s < substeps; s++) {
+      if (Math.hypot(vx, vz) > 0.03) {
+        const prevX = this.pos.x;
+        const prevZ = this.pos.z;
+        const res = collision.resolveSweptObbMotion(
+          prevX,
+          prevZ,
+          prevX + vx * subDt,
+          prevZ + vz * subDt,
+          1.14,
+          2.02,
+          activeYawRad,
+          vx,
+          vz,
+          otherVehicles,
+          this.id,
+          this.suspState.posY,
+          this.suspState.posY + 2.2,
+          { vehicleY: this.suspState.posY, maxStepM: climbStepM },
+        );
+        this.pos.x = res.x;
+        this.pos.z = res.z;
+        if (res.collided) {
+          const hitDot = Math.abs(afwdX * res.normalX + afwdZ * res.normalZ);
+          const keepFrac = hitDot >= 0.72 ? 0.22 : clamp(1 - hitDot * 0.45, 0.58, 0.92);
+          this.speed *= keepFrac;
+          vx = afwdX * this.speed;
+          vz = afwdZ * this.speed;
+          if (hitDot < 0.72 && Math.abs(this.speed) > 1.2) {
+            const cross = afwdX * res.normalZ - afwdZ * res.normalX;
+            this.yawDeg += Math.sign(cross || 1) * 14 * subDt;
+          }
+        }
       }
-    } else {
-      const springF = (targetGroundY - this.pos.y) * 68 - this.verticalVel * 9.5;
-      this.verticalVel += springF * dt;
-      this.pos.y = clamp(this.pos.y + this.verticalVel * dt, targetGroundY - 0.28, targetGroundY + 0.55);
+
+      solveGroundSuspensionStep(
+        subDt,
+        this.pos.x,
+        this.pos.z,
+        this.yawDeg,
+        JEEP_WHEEL_SPECS,
+        JEEP_HULL_POINTS,
+        {
+          wheelbaseM: 2.7,
+          trackWidthM: 2.16,
+          maxCompressionM: 0.26,
+          maxDroopM: 0.22,
+          cargoSagM: 0,
+          pitchClampDeg: 40,
+          rollClampDeg: 34,
+          rollScale: JEEP_CLIMB_CONFIG.rollBodyScale,
+          springK: 68,
+          damperC: 9.5,
+          rotSpringK: 52,
+          rotDamperC: 9.0,
+          gravity: -21,
+          allowAirborne: true,
+        },
+        this.suspState,
+        sampleCorner,
+      );
     }
 
-    const frontY = (hFL + hFR) * 0.5;
-    const rearY = (hRL + hRR) * 0.5;
-    const leftY = (hFL + hRL) * 0.5;
-    const rightY = (hFR + hRR) * 0.5;
+    this.pos.y = this.suspState.posY;
+    this.verticalVel = this.suspState.verticalVel;
+    this.pitchDeg = this.suspState.pitchDeg;
+    this.rollDeg = this.suspState.rollDeg;
+    this.pitchVel = this.suspState.pitchVel;
+    this.rollVel = this.suspState.rollVel;
 
-    const targetPitch = clamp((Math.atan2(rearY - frontY, 2.7) * 180) / Math.PI, -40, 40);
-    const targetRoll = clamp(
-      ((Math.atan2(rightY - leftY, 2.16) * 180) / Math.PI) * JEEP_CLIMB_CONFIG.rollBodyScale,
-      -34,
-      34,
-    );
-
-    this.pitchVel += ((targetPitch - this.pitchDeg) * 52 - this.pitchVel * 9.0) * dt;
-    this.rollVel += ((targetRoll - this.rollDeg) * 52 - this.rollVel * 9.0) * dt;
-    this.pitchDeg += this.pitchVel * dt;
-    this.rollDeg += this.rollVel * dt;
-
+    this.speedKmh = Math.abs(this.speed) * 3.6;
     this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
-    if (Math.abs(this.speed) > 1.8 && this.waterDepth < 0.2) {
+    if (Math.abs(this.speed) > 1.8 && this.waterDepth < 0.2 && this.particles) {
       this.dustTimer += dt * (Math.abs(this.speed) / 5.5);
       if (this.dustTimer >= 0.13) {
         this.dustTimer = 0;
@@ -690,14 +753,25 @@ export class OffRoadJeep implements IVehicle {
 
     for (let i = 0; i < 4; i++) {
       const [ox, oz] = WHEEL_OFFSETS[i];
-      localOff.set(ox, WHEEL_RADIUS - 0.04, oz);
+      localOff.set(ox, 0, oz);
       chassisRot.transformVector(localOff, this.scratchWheelPos);
-      this.scratchWheelPos.add(this.pos);
-
       const steer = i < 2 ? this.steerAngleDeg : 0;
       localSpinQ.setFromEulerAngles(this.wheelSpinDeg, steer, 0);
       this.scratchWheelQuat.mul2(chassisRot, localSpinQ);
-      this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+
+      const hubOffY = computeTiltedWheelHubOffsetY(
+        this.scratchWheelQuat,
+        WHEEL_RADIUS,
+        WHEEL_WIDTH * 0.5,
+      );
+      const bottomY = this.suspState.wheelBottomY[i] ?? this.pos.y;
+      this.scratchWheelPos.x += this.pos.x;
+      this.scratchWheelPos.z += this.pos.z;
+      this.scratchWheelPos.y = bottomY + hubOffY;
+
+      if (this.wheelBatcher && this.wheelSlots[i] !== undefined) {
+        this.wheelBatcher.updateWheel(this.wheelSlots[i], this.scratchWheelPos, this.scratchWheelQuat);
+      }
     }
   }
 

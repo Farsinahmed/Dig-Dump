@@ -1,6 +1,7 @@
 import type { Entity, Vec3 } from 'playcanvas';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
+import type { GroundContactDebugPoint } from './groundSuspension';
 
 export type VehicleId = 'excavator' | 'haulTruck' | 'wheelLoader' | 'jeep' | 'dirtBike' | 'player';
 
@@ -145,6 +146,8 @@ export interface IVehicle {
   /** Parking brake state if supported by this vehicle. */
   isParkingBrakeOn?(): boolean;
   toggleParkingBrake?(): boolean;
+  /** World-space wheel / track contact points for debug visualization & ground tests. */
+  getGroundContacts?(): readonly GroundContactDebugPoint[];
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };
   getCameraConfig(): CameraTargetConfig;
