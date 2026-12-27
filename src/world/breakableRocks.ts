@@ -241,6 +241,14 @@ export class BreakableRockSystem {
         built.profile,
       );
       this.collision.addStaticObstacle(obs);
+      this.collision.registerVisualRock({
+        id: obsId,
+        source: 'breakable-quarry',
+        x: b.x,
+        y: yBase,
+        z: b.z,
+        height: built.height,
+      });
 
       const estVol = b.volumeM3 ?? clamp(b.sx * b.sy * b.sz * 2.2, 3.2, 7.5);
       this.rocks.push({

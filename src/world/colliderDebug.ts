@@ -176,18 +176,33 @@ export class ColliderDebugVisualizer {
     if (!this.visible) return;
     this.vertCount = 0;
 
-    // 1. Static & streamed obstacles (yellow for climbable rocks/ledges, green for solid obstacles)
+    // 1. Static & streamed obstacles (yellow for climbable rocks/ledges, coral-red for tall rocks, green for trees)
     for (const obs of collision.getDebugStaticObstacles()) {
       const gy = terrain.sampleHeight(obs.x, obs.z);
       const minY = obs.minY ?? gy - 0.1;
       const maxY = obs.maxY ?? gy + 2.4;
-      const r = obs.climbable ? 255 : 80;
-      const g = obs.climbable ? 220 : 255;
-      const b = obs.climbable ? 60 : 110;
+      const isRock = Boolean(obs.rockSurface) || obs.id.includes('rock') || obs.id.includes('wf-');
+      const r = obs.climbable ? 255 : isRock ? 255 : 80;
+      const g = obs.climbable ? 220 : isRock ? 92 : 255;
+      const b = obs.climbable ? 60 : isRock ? 70 : 110;
       if (obs.kind === 'circle') {
         this.pushCircleCylinder(obs.x, obs.z, obs.radius, minY, maxY, r, g, b);
       } else {
         this.pushObbBox(obs.x, obs.z, obs.halfWidth, obs.halfLength, obs.yawRad, minY, maxY, r, g, b);
+      }
+    }
+
+    // Displaced waterfall cliff surface wireframe (magenta)
+    for (const patch of collision.getSurfacePatches()) {
+      const pos = patch.positions;
+      const idx = patch.indices;
+      for (let t = 0; t < idx.length; t += 12) {
+        const i0 = idx[t] * 3;
+        const i1 = idx[t + 1] * 3;
+        const i2 = idx[t + 2] * 3;
+        this.pushLine(pos[i0], pos[i0 + 1], pos[i0 + 2], pos[i1], pos[i1 + 1], pos[i1 + 2], 240, 100, 255);
+        this.pushLine(pos[i1], pos[i1 + 1], pos[i1 + 2], pos[i2], pos[i2 + 1], pos[i2 + 2], 240, 100, 255);
+        this.pushLine(pos[i2], pos[i2 + 1], pos[i2 + 2], pos[i0], pos[i0 + 1], pos[i0 + 2], 240, 100, 255);
       }
     }
 

@@ -1,5 +1,6 @@
 import {
   ADDRESS_CLAMP_TO_EDGE,
+  AppBase,
   CULLFACE_NONE,
   Color,
   CylinderGeometry,
@@ -171,7 +172,7 @@ function buildContinuousCliffMesh(
   poolY: number,
   topY: number,
   lowDetail: boolean,
-): Mesh {
+): { mesh: Mesh; positions: Float32Array; indices: Uint32Array } {
   const NU = lowDetail ? 28 : 56;
   const NV_WALL = lowDetail ? 10 : 20;
   const NV_BACK = lowDetail ? 4 : 7;
@@ -382,13 +383,15 @@ function buildContinuousCliffMesh(
   }
 
   const partMesh = new Mesh(device);
-  partMesh.setPositions(new Float32Array(outPos));
+  const posArr = new Float32Array(outPos);
+  const idxArr = new Uint32Array(outIdx);
+  partMesh.setPositions(posArr);
   partMesh.setNormals(new Float32Array(outNorm));
   partMesh.setUvs(0, new Float32Array(outUv));
   partMesh.setColors32(new Uint8Array(outCol));
-  partMesh.setIndices(new Uint32Array(outIdx));
+  partMesh.setIndices(idxArr);
   partMesh.update(PRIMITIVE_TRIANGLES);
-  return partMesh;
+  return { mesh: partMesh, positions: posArr, indices: idxArr };
 }
 
 /**
@@ -699,6 +702,7 @@ export function buildForestWaterfall(
     topY,
     false,
   );
+  collision.registerSurfacePatch('wf-cliff', cliffHiCore.positions, cliffHiCore.indices);
   const cliffLoCore = buildContinuousCliffMesh(
     device,
     terrain,
@@ -730,20 +734,20 @@ export function buildForestWaterfall(
       mode: PlacementMode;
     }> = [
       // Upper river rapid stones grounded in upper channel
-      { along: -28.0, lat: -2.0, sx: 1.3, sy: 0.95, sz: 1.2, kind: 'weatheredBoulder', addCol: false, mode: 'lip' },
-      { along: -22.5, lat: 2.1, sx: 1.2, sy: 0.85, sz: 1.15, kind: 'blockyBoulder', addCol: false, mode: 'lip' },
-      { along: -18.6, lat: -0.6, sx: 1.05, sy: 0.78, sz: 1.0, kind: 'weatheredBoulder', addCol: false, mode: 'lip' },
+      { along: -28.0, lat: -2.0, sx: 1.3, sy: 0.95, sz: 1.2, kind: 'weatheredBoulder', addCol: true, mode: 'lip' },
+      { along: -22.5, lat: 2.1, sx: 1.2, sy: 0.85, sz: 1.15, kind: 'blockyBoulder', addCol: true, mode: 'lip' },
+      { along: -18.6, lat: -0.6, sx: 1.05, sy: 0.78, sz: 1.0, kind: 'weatheredBoulder', addCol: true, mode: 'lip' },
       // Lip splitter boulders right on cliff sill dividing the overflowing streams
       { along: -13.6, lat: -2.85, sx: 1.45, sy: 1.1, sz: 1.3, kind: 'tallColumn', addCol: true, mode: 'lip' },
       { along: -13.3, lat: 2.65, sx: 1.35, sy: 1.0, sz: 1.25, kind: 'blockyBoulder', addCol: true, mode: 'lip' },
       { along: -12.9, lat: -5.2, sx: 1.25, sy: 0.95, sz: 1.15, kind: 'sharpChunk', addCol: true, mode: 'lip' },
       // Mid-cliff solid blocky ledge outcrops embedded deeply into granite wall (no paper-thin shelves)
-      { vFrac: 0.42, lat: -5.4, sx: 1.75, sy: 1.7, sz: 1.65, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
-      { vFrac: 0.38, lat: 5.1, sx: 1.65, sy: 1.6, sz: 1.6, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
-      { vFrac: 0.54, lat: -13.0, sx: 3.1, sy: 2.5, sz: 2.7, kind: 'tallColumn', addCol: false, mode: 'wall' },
-      { vFrac: 0.52, lat: 13.4, sx: 3.0, sy: 2.4, sz: 2.6, kind: 'blockyBoulder', addCol: false, mode: 'wall' },
-      { vFrac: 0.35, lat: -21.5, sx: 3.4, sy: 2.6, sz: 2.8, kind: 'stackedSlabs', addCol: false, mode: 'wall' },
-      { vFrac: 0.35, lat: 22.0, sx: 3.3, sy: 2.5, sz: 2.7, kind: 'stackedSlabs', addCol: false, mode: 'wall' },
+      { vFrac: 0.42, lat: -5.4, sx: 1.75, sy: 1.7, sz: 1.65, kind: 'blockyBoulder', addCol: true, mode: 'wall' },
+      { vFrac: 0.38, lat: 5.1, sx: 1.65, sy: 1.6, sz: 1.6, kind: 'blockyBoulder', addCol: true, mode: 'wall' },
+      { vFrac: 0.54, lat: -13.0, sx: 3.1, sy: 2.5, sz: 2.7, kind: 'tallColumn', addCol: true, mode: 'wall' },
+      { vFrac: 0.52, lat: 13.4, sx: 3.0, sy: 2.4, sz: 2.6, kind: 'blockyBoulder', addCol: true, mode: 'wall' },
+      { vFrac: 0.35, lat: -21.5, sx: 3.4, sy: 2.6, sz: 2.8, kind: 'stackedSlabs', addCol: true, mode: 'wall' },
+      { vFrac: 0.35, lat: 22.0, sx: 3.3, sy: 2.5, sz: 2.7, kind: 'stackedSlabs', addCol: true, mode: 'wall' },
       // Cliff foot & pool shoreline boulders seated deeply into pool bed / banks
       { along: -6.8, lat: -14.0, sx: 2.45, sy: 1.8, sz: 2.2, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
       { along: 2.6, lat: -18.5, sx: 2.65, sy: 1.9, sz: 2.3, kind: 'weatheredBoulder', addCol: true, mode: 'ground' },
@@ -792,9 +796,10 @@ export function buildForestWaterfall(
       });
       parts.push({ geometry: built.geometry, transform: trsMatrix(wx, gy, wz, 0, yaw, 0) });
       if (!lowDetail && sp.addCol) {
+        const rockId = `wf-rock-${i}`;
         collision.addStaticObstacle(
           CollisionWorld.createRockObbObstacle(
-            `wf-rock-${i}`,
+            rockId,
             wx,
             gy,
             wz,
@@ -805,9 +810,17 @@ export function buildForestWaterfall(
             1,
             1,
             built.profile,
-            false,
+            sp.mode === 'lip' && sp.kind !== 'tallColumn',
           ),
         );
+        collision.registerVisualRock({
+          id: rockId,
+          source: 'waterfall',
+          x: wx,
+          y: gy,
+          z: wz,
+          height: built.height,
+        });
       }
     }
     return parts;
@@ -816,29 +829,35 @@ export function buildForestWaterfall(
   const bouldersHiMesh = mergeGeometries(device, buildMergedBoulders(false), true);
   const bouldersLoMesh = mergeGeometries(device, buildMergedBoulders(true), true);
 
-  for (let i = 0; i < 14; i++) {
-    const uNorm = -1 + (i / 13) * 2;
-    const lat = uNorm * 40;
-    const along = -13.4 + uNorm * uNorm * 14.8 - 1.2;
+  for (let i = 0; i < 18; i++) {
+    const uNorm = -1 + (i / 17) * 2;
+    const lat = uNorm * 34;
+    const along = -13.6 + uNorm * uNorm * 12.2 - 1.2;
+    const bx = wfX + dirX * along + rightX * lat;
+    const bz = wfZ + dirZ * along + rightZ * lat;
+    const flankFade = 1 - smoothstep(0.65, 1.0, Math.abs(uNorm));
     collision.addStaticObstacle({
       id: `wf-wall-block-${i}`,
       kind: 'circle',
-      x: wfX + dirX * along + rightX * lat,
-      z: wfZ + dirZ * along + rightZ * lat,
-      radius: 4.8,
+      x: bx,
+      z: bz,
+      radius: 3.4,
       minY: poolY - 3.5,
-      maxY: topY + 8,
+      maxY: poolY + 4 + (topY - poolY - 4.2) * flankFade,
     });
   }
 
-  const cliffMi = new MeshInstance(cliffHiCore, rockMat);
+  const hasApp = Boolean(AppBase.getApplication());
+  const cliffMi = new MeshInstance(cliffHiCore.mesh, rockMat);
   const bouldersMi = new MeshInstance(bouldersHiMesh, rockMat);
   const cliffEntity = new Entity('WaterfallCliffRocks');
-  cliffEntity.addComponent('render', {
-    meshInstances: [cliffMi, bouldersMi],
-    castShadows: false,
-    receiveShadows: true,
-  });
+  if (hasApp) {
+    cliffEntity.addComponent('render', {
+      meshInstances: [cliffMi, bouldersMi],
+      castShadows: false,
+      receiveShadows: true,
+    });
+  }
 
   // Highland organic rounded pine clusters behind the gorge cliff (zero harsh pyramid cones)
   const crestTreeParts: GeometryPart[] = [];
@@ -883,21 +902,23 @@ export function buildForestWaterfall(
     );
   }
   const crestTreeEntity = new Entity('HighlandCrestTrees');
-  crestTreeEntity.addComponent('render', {
-    meshInstances: [
-      new MeshInstance(
-        mergeGeometries(device, crestTreeParts, true),
-        materials.getToonMaterial({
-          color: '#FFFFFF',
-          flatShading: true,
-          vertexColors: true,
-          keyTag: 'wf-crest-trees-v2',
-        }),
-      ),
-    ],
-    castShadows: false,
-    receiveShadows: true,
-  });
+  if (hasApp) {
+    crestTreeEntity.addComponent('render', {
+      meshInstances: [
+        new MeshInstance(
+          mergeGeometries(device, crestTreeParts, true),
+          materials.getToonMaterial({
+            color: '#FFFFFF',
+            flatShading: true,
+            vertexColors: true,
+            keyTag: 'wf-crest-trees-v2',
+          }),
+        ),
+      ],
+      castShadows: false,
+      receiveShadows: true,
+    });
+  }
   cliffEntity.addChild(crestTreeEntity);
 
   // 2. Smooth 3D Volumetric Multi-Stream Cascade with Vertex Alpha Feathering
@@ -1123,27 +1144,27 @@ export function buildForestWaterfall(
   const downstreamMi = new MeshInstance(downstreamFoamMesh, downstreamMat);
 
   const waterEntity = new Entity('ForestWaterfall');
-  waterEntity.addComponent('render', {
-    meshInstances: [coreMi, foamMi, sprayMi, boilMi, downstreamMi],
-    castShadows: false,
-    receiveShadows: false,
-  });
-
   const rippleEntityA = new Entity('WaterfallPoolRippleA');
-  rippleEntityA.addComponent('render', {
-    meshInstances: [new MeshInstance(poolRippleMesh, rippleMatA)],
-    castShadows: false,
-    receiveShadows: false,
-  });
+  const rippleEntityB = new Entity('WaterfallPoolRippleB');
+  if (hasApp) {
+    waterEntity.addComponent('render', {
+      meshInstances: [coreMi, foamMi, sprayMi, boilMi, downstreamMi],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    rippleEntityA.addComponent('render', {
+      meshInstances: [new MeshInstance(poolRippleMesh, rippleMatA)],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    rippleEntityB.addComponent('render', {
+      meshInstances: [new MeshInstance(poolRippleMesh, rippleMatB)],
+      castShadows: false,
+      receiveShadows: false,
+    });
+  }
   rippleEntityA.setLocalPosition(wfX - dirX * 1.8, poolY + 0.07, wfZ - dirZ * 1.8);
   waterEntity.addChild(rippleEntityA);
-
-  const rippleEntityB = new Entity('WaterfallPoolRippleB');
-  rippleEntityB.addComponent('render', {
-    meshInstances: [new MeshInstance(poolRippleMesh, rippleMatB)],
-    castShadows: false,
-    receiveShadows: false,
-  });
   rippleEntityB.setLocalPosition(wfX - dirX * 1.8, poolY + 0.065, wfZ - dirZ * 1.8);
   waterEntity.addChild(rippleEntityB);
 
@@ -1163,7 +1184,7 @@ export function buildForestWaterfall(
     waterEntity,
     setLowQuality(low: boolean) {
       lowQuality = low;
-      cliffMi.mesh = low ? cliffLoCore : cliffHiCore;
+      cliffMi.mesh = low ? cliffLoCore.mesh : cliffHiCore.mesh;
       bouldersMi.mesh = low ? bouldersLoMesh : bouldersHiMesh;
       sprayMi.visible = !low;
       downstreamMi.visible = !low;
@@ -1308,8 +1329,8 @@ export function buildForestWaterfall(
       }
     },
     destroy() {
-      cliffHiCore.destroy();
-      cliffLoCore.destroy();
+      cliffHiCore.mesh.destroy();
+      cliffLoCore.mesh.destroy();
       bouldersHiMesh.destroy();
       bouldersLoMesh.destroy();
       poolRippleMesh.destroy();

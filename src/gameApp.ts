@@ -2277,6 +2277,56 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
           brokenChunks: env.breakableRocks.getChunkCount(),
         };
       },
+      toggleColliderDebug(force?: boolean) {
+        if (typeof force === 'boolean' && colliderDebug.isVisible() !== force) {
+          colliderDebug.toggle();
+        } else if (force === undefined) {
+          colliderDebug.toggle();
+        }
+        colliderDebug.update(collision, terrain, [
+          ...player.getDynamicColliders(),
+          ...excavator.getDynamicColliders(),
+          ...haulTruck.getDynamicColliders(),
+          ...wheelLoader.getDynamicColliders(),
+          ...jeep.getDynamicColliders(),
+          ...dirtBike.getDynamicColliders(),
+        ]);
+        return colliderDebug.isVisible();
+      },
+      getRockAuditReport() {
+        // Sweep chunk streaming across quarry, waterfall, bike track, climb route, lake, and river
+        const checkpoints: Array<[number, number]> = [
+          [0, 0],
+          [-860, -880],
+          [-74, -84],
+          [8, 58],
+          [76, 0],
+          [600, 620],
+        ];
+        const missingAll: Array<{ id: string; source: string; x: number; y: number; z: number; height: number }> = [];
+        const seenMissing = new Set<string>();
+        let totalStaticAndPeakStreamed = 0;
+        for (const [cx, cz] of checkpoints) {
+          env.update(simTime, 0.05, cx, cz, undefined, 0);
+          const rep = collision.auditRocksWithoutColliders();
+          totalStaticAndPeakStreamed = Math.max(totalStaticAndPeakStreamed, rep.totalVisualRocks);
+          for (const m of rep.missingColliders) {
+            if (!seenMissing.has(m.id)) {
+              seenMissing.add(m.id);
+              missingAll.push(m);
+            }
+          }
+        }
+        // Restore active player chunk streaming center
+        const tf = vehicleManager.getActive().getTransform();
+        env.update(simTime, 0.05, tf.position.x, tf.position.z, undefined, 0);
+        return {
+          totalVisualRocks: totalStaticAndPeakStreamed,
+          missingCount: missingAll.length,
+          missingColliders: missingAll,
+          surfacePatches: collision.getSurfacePatches().map((p) => p.id),
+        };
+      },
       getSceneDebug() {
         const chunks: Array<{
           name: string;

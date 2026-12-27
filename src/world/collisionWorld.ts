@@ -37,6 +37,27 @@ export interface GroundQueryHit {
   kind: 'terrain' | 'bridge' | 'rock';
 }
 
+export interface AuditedRockEntry {
+  id: string;
+  source: string;
+  x: number;
+  y: number;
+  z: number;
+  height: number;
+}
+
+export interface MeshSurfacePatch {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  positions: Float32Array;
+  indices: Uint16Array | Uint32Array;
+  cellSize: number;
+  buckets: Map<number, number[]>;
+}
+
 export interface StaticCircleObstacle extends CircleFootprint {
   id: string;
   minY?: number;
@@ -133,7 +154,11 @@ function obstacleExtentXZ(obs: StaticObstacle): number {
 export class CollisionWorld {
   readonly basinLimit: number;
   private readonly staticObstacles: StaticObstacle[] = [];
+  private readonly staticObstacleIds = new Set<string>();
   private streamedObstacles: readonly StaticObstacle[] = [];
+  private readonly streamedObstacleIds = new Set<string>();
+  private readonly visualRocks = new Map<string, AuditedRockEntry>();
+  private readonly surfacePatches: MeshSurfacePatch[] = [];
   private readonly staticGrid = new Map<number, GridObstacleEntry[]>();
   private readonly streamedGrid = new Map<number, GridObstacleEntry[]>();
   private readonly globalEntries: GridObstacleEntry[] = [];
@@ -183,6 +208,7 @@ export class CollisionWorld {
 
   addStaticObstacle(obstacle: StaticObstacle): void {
     this.staticObstacles.push(obstacle);
+    this.staticObstacleIds.add(obstacle.id);
     this.insertIntoGrid(this.staticGrid, obstacle, true);
   }
 
@@ -190,6 +216,7 @@ export class CollisionWorld {
     const idx = this.staticObstacles.findIndex((o) => o.id === id);
     if (idx < 0) return false;
     this.staticObstacles.splice(idx, 1);
+    this.staticObstacleIds.delete(id);
     for (const bucket of this.staticGrid.values()) {
       for (let i = bucket.length - 1; i >= 0; i--) {
         if (bucket[i].obs.id === id) {
@@ -207,12 +234,185 @@ export class CollisionWorld {
 
   setStreamedObstacles(obstacles: readonly StaticObstacle[]): void {
     this.streamedObstacles = obstacles;
+    this.streamedObstacleIds.clear();
+    for (const [id, entry] of this.visualRocks) {
+      if (entry.source === 'forest-chunk') {
+        this.visualRocks.delete(id);
+      }
+    }
     for (const bucket of this.streamedGrid.values()) {
       bucket.length = 0;
     }
     for (let i = 0; i < obstacles.length; i++) {
+      this.streamedObstacleIds.add(obstacles[i].id);
       this.insertIntoGrid(this.streamedGrid, obstacles[i], false);
     }
+  }
+
+  /** Registers a placed visual rock for full-map collider auditing. */
+  registerVisualRock(entry: AuditedRockEntry): void {
+    this.visualRocks.set(entry.id, entry);
+  }
+
+  /** Audits every registered visual rock against active static & streamed colliders. */
+  auditRocksWithoutColliders(): {
+    totalVisualRocks: number;
+    missingColliders: AuditedRockEntry[];
+  } {
+    const missingColliders: AuditedRockEntry[] = [];
+    for (const rock of this.visualRocks.values()) {
+      if (!this.staticObstacleIds.has(rock.id) && !this.streamedObstacleIds.has(rock.id)) {
+        missingColliders.push(rock);
+      }
+    }
+    return {
+      totalVisualRocks: this.visualRocks.size,
+      missingColliders,
+    };
+  }
+
+  /** Registers a displaced triangle-mesh collision surface (e.g., the waterfall cliff & upper lip). */
+  registerSurfacePatch(
+    id: string,
+    positions: Float32Array,
+    indices: Uint16Array | Uint32Array,
+    cellSize = 5.0,
+  ): void {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const buckets = new Map<number, number[]>();
+
+    for (let tri = 0; tri < indices.length; tri += 3) {
+      const i0 = indices[tri] * 3;
+      const i1 = indices[tri + 1] * 3;
+      const i2 = indices[tri + 2] * 3;
+      const x0 = positions[i0];
+      const z0 = positions[i0 + 2];
+      const x1 = positions[i1];
+      const z1 = positions[i1 + 2];
+      const x2 = positions[i2];
+      const z2 = positions[i2 + 2];
+
+      // Skip degenerate vertical-only slivers in XZ projection
+      const area2 = Math.abs((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0));
+      if (area2 < 1e-4) continue;
+
+      const tMinX = Math.min(x0, x1, x2);
+      const tMaxX = Math.max(x0, x1, x2);
+      const tMinZ = Math.min(z0, z1, z2);
+      const tMaxZ = Math.max(z0, z1, z2);
+      if (tMinX < minX) minX = tMinX;
+      if (tMaxX > maxX) maxX = tMaxX;
+      if (tMinZ < minZ) minZ = tMinZ;
+      if (tMaxZ > maxZ) maxZ = tMaxZ;
+
+      const cMinX = Math.floor(tMinX / cellSize);
+      const cMaxX = Math.floor(tMaxX / cellSize);
+      const cMinZ = Math.floor(tMinZ / cellSize);
+      const cMaxZ = Math.floor(tMaxZ / cellSize);
+      for (let cz = cMinZ; cz <= cMaxZ; cz++) {
+        for (let cx = cMinX; cx <= cMaxX; cx++) {
+          const k = this.gridKey(cx, cz);
+          let arr = buckets.get(k);
+          if (!arr) {
+            arr = [];
+            buckets.set(k, arr);
+          }
+          arr.push(tri);
+        }
+      }
+    }
+
+    const patch: MeshSurfacePatch = { id, minX, maxX, minZ, maxZ, positions, indices, cellSize, buckets };
+    const existingIdx = this.surfacePatches.findIndex((p) => p.id === id);
+    if (existingIdx >= 0) {
+      this.surfacePatches[existingIdx] = patch;
+    } else {
+      this.surfacePatches.push(patch);
+    }
+  }
+
+  getSurfacePatches(): readonly MeshSurfacePatch[] {
+    return this.surfacePatches;
+  }
+
+  private sampleSurfacePatchesAt(
+    x: number,
+    z: number,
+    outNormal?: Vec3,
+  ): number {
+    let bestY = -Infinity;
+    for (let pIdx = 0; pIdx < this.surfacePatches.length; pIdx++) {
+      const patch = this.surfacePatches[pIdx];
+      if (x < patch.minX || x > patch.maxX || z < patch.minZ || z > patch.maxZ) continue;
+      const cx = Math.floor(x / patch.cellSize);
+      const cz = Math.floor(z / patch.cellSize);
+      const tris = patch.buckets.get(this.gridKey(cx, cz));
+      if (!tris) continue;
+      const pos = patch.positions;
+      const idx = patch.indices;
+      for (let k = 0; k < tris.length; k++) {
+        const tri = tris[k];
+        const i0 = idx[tri] * 3;
+        const i1 = idx[tri + 1] * 3;
+        const i2 = idx[tri + 2] * 3;
+        const ax = pos[i0];
+        const az = pos[i0 + 2];
+        const bx = pos[i1];
+        const bz = pos[i1 + 2];
+        const cxp = pos[i2];
+        const czp = pos[i2 + 2];
+
+        const v0x = cxp - ax;
+        const v0z = czp - az;
+        const v1x = bx - ax;
+        const v1z = bz - az;
+        const v2x = x - ax;
+        const v2z = z - az;
+
+        const d00 = v0x * v0x + v0z * v0z;
+        const d01 = v0x * v1x + v0z * v1z;
+        const d02 = v0x * v2x + v0z * v2z;
+        const d11 = v1x * v1x + v1z * v1z;
+        const d12 = v1x * v2x + v1z * v2z;
+        const denom = d00 * d11 - d01 * d01;
+        if (Math.abs(denom) < 1e-7) continue;
+        const invDenom = 1 / denom;
+        const u = (d11 * d02 - d01 * d12) * invDenom;
+        const v = (d00 * d12 - d01 * d02) * invDenom;
+        if (u < -0.02 || v < -0.02 || u + v > 1.02) continue;
+
+        const w = 1 - u - v;
+        const ay = pos[i0 + 1];
+        const by = pos[i1 + 1];
+        const cy = pos[i2 + 1];
+        const hy = w * ay + v * by + u * cy;
+        if (hy > bestY) {
+          bestY = hy;
+          if (outNormal) {
+            const e1x = bx - ax;
+            const e1y = by - ay;
+            const e1z = bz - az;
+            const e2x = cxp - ax;
+            const e2y = cy - ay;
+            const e2z = czp - az;
+            let nx = e1y * e2z - e1z * e2y;
+            let ny = e1z * e2x - e1x * e2z;
+            let nz = e1x * e2y - e1y * e2x;
+            if (ny < 0) {
+              nx = -nx;
+              ny = -ny;
+              nz = -nz;
+            }
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            outNormal.set(nx / nl, ny / nl, nz / nl);
+          }
+        }
+      }
+    }
+    return bestY;
   }
 
   private gridKey(cx: number, cz: number): number {
@@ -654,6 +854,16 @@ export class CollisionWorld {
     let hitKind: 'terrain' | 'bridge' | 'rock' =
       Math.abs(x - 76) <= 16.4 && Math.abs(z) <= 5.05 ? 'bridge' : 'terrain';
 
+    if (this.surfacePatches.length > 0) {
+      const patchNormal = new Vec3();
+      const patchY = this.sampleSurfacePatchesAt(x, z, patchNormal);
+      if (patchY > bestY && patchY - curRefY <= maxStepM + 0.45) {
+        bestY = patchY;
+        outNormal.copy(patchNormal);
+        hitKind = 'rock';
+      }
+    }
+
     const nearby = this.queryNearbyObstacles(x, z, 0.8);
     for (let i = 0; i < nearby.length; i++) {
       const obs = nearby[i];
@@ -744,6 +954,12 @@ export class CollisionWorld {
     maxStepM = 1.25,
   ): number {
     let bestY = baseGroundY;
+    if (this.surfacePatches.length > 0) {
+      const patchY = this.sampleSurfacePatchesAt(x, z);
+      if (patchY > bestY && patchY - vehicleY <= maxStepM + 0.45) {
+        bestY = patchY;
+      }
+    }
     const nearby = this.queryNearbyObstacles(x, z, 0.8);
     for (let i = 0; i < nearby.length; i++) {
       const obs = nearby[i];
@@ -855,18 +1071,18 @@ export class CollisionWorld {
       const res = this.pushOutFromFootprint(rx, rz, radius, obs);
       if (res.hit) {
         if (obs.rockSurface) {
-          // Sample displaced rock surface right at the vehicle contact side instead of empty corners
-          const probeX = rx - res.nx * radius * 0.65;
-          const probeZ = rz - res.nz * radius * 0.65;
-          let rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, probeX, probeZ);
+          // Sample displaced rock surface at contact & along probe depths so spires/pillars never leak
+          const s0 = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.72, rz - res.nz * radius * 0.72);
+          const s1 = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.35, rz - res.nz * radius * 0.35);
+          const s2 = this.sampleRockSurfaceAt(obs.rockSurface, rx, rz);
+          const s3 = this.sampleRockSurfaceAt(obs.rockSurface, rx + res.nx * radius * 0.15, rz + res.nz * radius * 0.15);
+          const rockSurfY = Math.max(s0, s1, s2, s3);
           if (rockSurfY <= -1e6) {
-            rockSurfY = this.sampleRockSurfaceAt(obs.rockSurface, rx - res.nx * radius * 0.35, rz - res.nz * radius * 0.35);
-          }
-          if (rockSurfY <= -1e6) {
-            // Empty pocket outside irregular displaced rock contour -> do not phantom-block
-            continue;
-          }
-          if (climbAllowance) {
+            // Empty corner outside irregular displaced silhouette: still enforce tight inner core for tall rocks
+            if (obs.climbable || this.pushOutFromFootprint(rx, rz, radius * 0.45, obs).hit === false) {
+              continue;
+            }
+          } else if (climbAllowance) {
             const localBaseY = Math.max(climbAllowance.vehicleY, obs.rockSurface.originY);
             if (
               (obs.climbable && rockSurfY - localBaseY <= climbAllowance.maxStepM) ||
@@ -883,6 +1099,32 @@ export class CollisionWorld {
         nxOut = res.nx;
         nzOut = res.nz;
         hitTag = obs.id;
+      }
+    }
+
+    // Displaced waterfall cliff surface wall check: block horizontal penetration against steep rock faces
+    if (this.surfacePatches.length > 0 && maxY > minY) {
+      const cliffNorm = new Vec3();
+      const stepAllowance = climbAllowance ? climbAllowance.maxStepM : 0.42;
+      for (let angIdx = 0; angIdx < 6; angIdx++) {
+        const ang = (angIdx / 6) * Math.PI * 2;
+        const px = rx + Math.cos(ang) * radius * 0.85;
+        const pz = rz + Math.sin(ang) * radius * 0.85;
+        const patchY = this.sampleSurfacePatchesAt(px, pz, cliffNorm);
+        if (patchY > minY + stepAllowance && cliffNorm.y < 0.62) {
+          const xzLen = Math.hypot(cliffNorm.x, cliffNorm.z);
+          if (xzLen > 0.05) {
+            const push = Math.min(0.45, radius * 0.55);
+            const pnx = cliffNorm.x / xzLen;
+            const pnz = cliffNorm.z / xzLen;
+            rx += pnx * push;
+            rz += pnz * push;
+            collided = true;
+            nxOut = pnx;
+            nzOut = pnz;
+            hitTag = 'waterfall-cliff';
+          }
+        }
       }
     }
 

@@ -608,9 +608,10 @@ export function buildForestEnvironment(
       geometry: builtLo.geometry,
       transform: trsMatrix(w.x, wy - 0.75, w.z, w.pitchDeg, w.yawDeg, 0),
     });
+    const wallId = `quarry-wall-${i}`;
     collision.addStaticObstacle(
       CollisionWorld.createRockObbObstacle(
-        `quarry-wall-${i}`,
+        wallId,
         w.x,
         wy - 0.75,
         w.z,
@@ -624,6 +625,14 @@ export function buildForestEnvironment(
         false,
       ),
     );
+    collision.registerVisualRock({
+      id: wallId,
+      source: 'quarry-wall',
+      x: w.x,
+      y: wy - 0.75,
+      z: w.z,
+      height: builtHi.height,
+    });
   }
 
   // Mineralized breakable quarry boulders & scoopable broken chunks (2 draw calls total)
@@ -672,9 +681,10 @@ export function buildForestEnvironment(
       geometry: built.geometry,
       transform: trsMatrix(rx, ry - 0.16, rz, 0, rYaw, 0),
     });
+    const rubId = `quarry-rubble-${i}`;
     collision.addStaticObstacle(
       CollisionWorld.createRockObbObstacle(
-        `quarry-rubble-${i}`,
+        rubId,
         rx,
         ry - 0.16,
         rz,
@@ -688,6 +698,14 @@ export function buildForestEnvironment(
         true,
       ),
     );
+    collision.registerVisualRock({
+      id: rubId,
+      source: 'quarry-rubble',
+      x: rx,
+      y: ry - 0.16,
+      z: rz,
+      height: built.height,
+    });
   }
 
   // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, clear of bays/paths/dig piles)
@@ -742,24 +760,32 @@ export function buildForestEnvironment(
     qsMat.setTRS(qsPos, qsRot, qsScl);
     quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
 
+    const qRockId = `quarry-scatter-${nQuarryScatter}`;
     const estH = quarryScatterBase.height * sy * 0.85;
-    if (estH >= 0.22) {
-      collision.addStaticObstacle(
-        CollisionWorld.createRockObbObstacle(
-          `quarry-scatter-${nQuarryScatter}`,
-          wx,
-          wy - 0.12 * sy,
-          wz,
-          qYaw,
-          qPitch,
-          qRoll,
-          sx,
-          sy,
-          sz,
-          quarryScatterBase.profile,
-        ),
-      );
-    }
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        qRockId,
+        wx,
+        wy - 0.12 * sy,
+        wz,
+        qYaw,
+        qPitch,
+        qRoll,
+        sx,
+        sy,
+        sz,
+        quarryScatterBase.profile,
+        true,
+      ),
+    );
+    collision.registerVisualRock({
+      id: qRockId,
+      source: 'quarry-scatter',
+      x: wx,
+      y: wy - 0.12 * sy,
+      z: wz,
+      height: estH,
+    });
   }
   uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter, quarryScatter.entity, 6, 4);
   root.addChild(quarryScatter.entity);
@@ -1306,6 +1332,14 @@ export function buildForestEnvironment(
         built.profile,
       ),
     );
+    collision.registerVisualRock({
+      id: rk.id,
+      source: 'bike-track-rock',
+      x: rk.x,
+      y: baseOffsetY,
+      z: rk.z,
+      height: built.height,
+    });
   }
   const bikeTrackRocksEntity = new Entity('BikeTrackRockGarden');
   if (trackRockParts.length > 0) {
@@ -1390,6 +1424,14 @@ export function buildForestEnvironment(
         built.profile,
       ),
     );
+    collision.registerVisualRock({
+      id: rk.id,
+      source: 'offroad-climb-rock',
+      x: rk.x,
+      y: baseOffsetY,
+      z: rk.z,
+      height: built.height,
+    });
   }
   const offRoadClimbRocksEntity = new Entity('OffRoadClimbRocks');
   if (climbRockParts.length > 0) {
@@ -1901,9 +1943,10 @@ vec3 getWorldPosition() {
             rapidFoamSpots.push({ x: wx, y: proc.waterSurfaceY + 0.18, z: wz });
           }
 
+          const fRockId = `rock-${cx}-${cz}-${i}`;
           streamedObstacles.push(
             CollisionWorld.createRockObbObstacle(
-              `rock-${cx}-${cz}-${i}`,
+              fRockId,
               wx,
               wy - 0.24,
               wz,
@@ -1916,6 +1959,14 @@ vec3 getWorldPosition() {
               rockProfile,
             ),
           );
+          collision.registerVisualRock({
+            id: fRockId,
+            source: 'forest-chunk',
+            x: wx,
+            y: wy - 0.24,
+            z: wz,
+            height: sclY,
+          });
         }
 
         // Fallen Logs
