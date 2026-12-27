@@ -1,4 +1,7 @@
 import {
+  CapsuleGeometry,
+  ConeGeometry,
+  CylinderGeometry,
   Entity,
   GraphicsDevice,
   Mesh,
@@ -35,6 +38,7 @@ const AUTO_WALK_SPEED = 6.8;
 const JUMP_SPEED = 7.2;
 const PLAYER_RADIUS = 0.58;
 const PLAYER_HEIGHT = 1.75;
+const STANDING_HIP_Y = 0.80;
 const MIN_CLIMB_NORMAL_Y = 0.56;
 
 export type WorkerVisualPose =
@@ -71,10 +75,17 @@ export class WorkerPlayer implements IVehicle {
   readonly entity: Entity;
   private readonly hipPivot: Entity;
   private readonly torsoPivot: Entity;
+  private readonly headPivot: Entity;
   private readonly leftLegPivot: Entity;
   private readonly rightLegPivot: Entity;
+  private readonly leftKneePivot: Entity;
+  private readonly rightKneePivot: Entity;
+  private readonly leftFootPivot: Entity;
+  private readonly rightFootPivot: Entity;
   private readonly leftArmPivot: Entity;
   private readonly rightArmPivot: Entity;
+  private readonly leftElbowPivot: Entity;
+  private readonly rightElbowPivot: Entity;
   private readonly meshDevice: GraphicsDevice;
   private readonly workerMat: StandardMaterial;
   private dynamicMeshes: Mesh[] = [];
@@ -113,23 +124,49 @@ export class WorkerPlayer implements IVehicle {
     this.entity = new Entity('WorkerPlayer');
     this.hipPivot = new Entity('WorkerHip');
     this.torsoPivot = new Entity('WorkerTorso');
+    this.headPivot = new Entity('WorkerHead');
     this.leftLegPivot = new Entity('WorkerLegL');
     this.rightLegPivot = new Entity('WorkerLegR');
+    this.leftKneePivot = new Entity('WorkerKneeL');
+    this.rightKneePivot = new Entity('WorkerKneeR');
+    this.leftFootPivot = new Entity('WorkerFootL');
+    this.rightFootPivot = new Entity('WorkerFootR');
     this.leftArmPivot = new Entity('WorkerArmL');
     this.rightArmPivot = new Entity('WorkerArmR');
+    this.leftElbowPivot = new Entity('WorkerElbowL');
+    this.rightElbowPivot = new Entity('WorkerElbowR');
 
-    this.hipPivot.setLocalPosition(0, 0.58, 0);
-    this.leftLegPivot.setLocalPosition(-0.15, 0, 0);
-    this.rightLegPivot.setLocalPosition(0.15, 0, 0);
-    this.leftArmPivot.setLocalPosition(-0.37, 0.52, 0);
-    this.rightArmPivot.setLocalPosition(0.37, 0.52, 0);
+    this.hipPivot.setLocalPosition(0, STANDING_HIP_Y, 0);
+    this.torsoPivot.setLocalPosition(0, 0.05, 0);
+    this.headPivot.setLocalPosition(0, 0.49, 0);
+
+    this.leftLegPivot.setLocalPosition(-0.105, -0.01, 0);
+    this.rightLegPivot.setLocalPosition(0.105, -0.01, 0);
+    this.leftKneePivot.setLocalPosition(0, -0.39, 0);
+    this.rightKneePivot.setLocalPosition(0, -0.39, 0);
+    this.leftFootPivot.setLocalPosition(0, -0.32, 0);
+    this.rightFootPivot.setLocalPosition(0, -0.32, 0);
+
+    this.leftArmPivot.setLocalPosition(-0.235, 0.415, 0);
+    this.rightArmPivot.setLocalPosition(0.235, 0.415, 0);
+    this.leftElbowPivot.setLocalPosition(0, -0.27, 0);
+    this.rightElbowPivot.setLocalPosition(0, -0.27, 0);
 
     this.entity.addChild(this.hipPivot);
     this.hipPivot.addChild(this.torsoPivot);
+    this.torsoPivot.addChild(this.headPivot);
+
     this.hipPivot.addChild(this.leftLegPivot);
     this.hipPivot.addChild(this.rightLegPivot);
+    this.leftLegPivot.addChild(this.leftKneePivot);
+    this.rightLegPivot.addChild(this.rightKneePivot);
+    this.leftKneePivot.addChild(this.leftFootPivot);
+    this.rightKneePivot.addChild(this.rightFootPivot);
+
     this.torsoPivot.addChild(this.leftArmPivot);
     this.torsoPivot.addChild(this.rightArmPivot);
+    this.leftArmPivot.addChild(this.leftElbowPivot);
+    this.rightArmPivot.addChild(this.rightElbowPivot);
 
     this.workerMat = materials.getToonMaterial({
       color: '#FFFFFF',
@@ -162,40 +199,46 @@ export class WorkerPlayer implements IVehicle {
     if (resolved.helmetStyle === 'bike') {
       helmetParts.push(
         {
-          geometry: new SphereGeometry({ radius: 0.27, latitudeBands: 8, longitudeBands: 10 }),
-          transform: trsMatrix(0, 0.86, -0.01, 0, 0, 0, 1.06, 0.94, 1.15),
+          geometry: new SphereGeometry({ radius: 0.145, latitudeBands: 10, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.175, -0.008, 0, 0, 0, 1.04, 0.96, 1.15),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.04, 0.16), radius: 0.02 }),
-          transform: trsMatrix(0, 0.96, 0.22, -16, 0, 0),
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.125, 0.022, 0.095), radius: 0.015 }),
+          transform: trsMatrix(0, 0.255, 0.12, -16, 0, 0),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.07, 0.08), radius: 0.03 }),
-          transform: trsMatrix(0, 0.74, 0.22),
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.102, 0.04, 0.048), radius: 0.02 }),
+          transform: trsMatrix(0, 0.085, 0.122),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.17, 0.06, 0.05), radius: 0.02 }),
-          transform: trsMatrix(0, 0.84, 0.22),
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.096, 0.036, 0.026), radius: 0.012 }),
+          transform: trsMatrix(0, 0.16, 0.128),
           colorHex: '#1E252D',
         },
       );
     } else {
       helmetParts.push(
         {
-          geometry: new SphereGeometry({ radius: 0.25, latitudeBands: 7, longitudeBands: 10 }),
-          transform: trsMatrix(0, 0.9, 0, 0, 0, 0, 1.05, 0.72, 1.15),
+          geometry: new SphereGeometry({ radius: 0.136, latitudeBands: 9, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.195, -0.005, 0, 0, 0, 1.03, 0.74, 1.12),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.2, 0.035, 0.13), radius: 0.02 }),
-          transform: trsMatrix(0, 0.87, 0.2),
+          geometry: new CapsuleGeometry({ radius: 0.022, height: 0.18 }),
+          transform: trsMatrix(0, 0.278, 0.0, 90, 0, 0, 0.9, 1, 0.9),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.115, 0.016, 0.075), radius: 0.01 }),
+          transform: trsMatrix(0, 0.165, 0.118, 6, 0, 0),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
@@ -203,98 +246,288 @@ export class WorkerPlayer implements IVehicle {
       if (resolved.helmetStyle === 'earmuffs') {
         helmetParts.push(
           {
-            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.09, 0.08), radius: 0.03 }),
-            transform: trsMatrix(-0.26, 0.8, 0),
+            geometry: new CylinderGeometry({ radius: 0.048, height: 0.045, capSegments: 12 }),
+            transform: trsMatrix(-0.145, 0.135, 0, 0, 0, 90),
             colorHex: '#222428',
           },
           {
-            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.09, 0.08), radius: 0.03 }),
-            transform: trsMatrix(0.26, 0.8, 0),
+            geometry: new CylinderGeometry({ radius: 0.048, height: 0.045, capSegments: 12 }),
+            transform: trsMatrix(0.145, 0.135, 0, 0, 0, 90),
             colorHex: '#222428',
           },
           {
-            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.03, 0.04), radius: 0.015 }),
-            transform: trsMatrix(0, 1.06, 0),
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.15, 0.016, 0.022), radius: 0.01 }),
+            transform: trsMatrix(0, 0.295, 0),
             colorHex: PALETTE.truckRed,
           },
         );
       }
     }
 
+    const skinHex = '#F6C9A5';
+    const skinShadeHex = '#DDA983';
+    const eyeHex = '#232830';
+    const browHex = '#4B3526';
+    const hairHex = '#3D2B1F';
+
     const torsoParts: GeometryPart[] = [
+      // Rounded hips/pelvis base (bridges legs cleanly in all stride angles)
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.31, 0.2), radius: 0.08 }),
-        transform: trsMatrix(0, 0.31, 0),
+        geometry: new CapsuleGeometry({ radius: 0.118, height: 0.26 }),
+        transform: trsMatrix(0, -0.015, 0, 0, 0, 90, 0.85, 1.0, 0.92),
+        colorHex: resolved.pantHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Waist belt + buckle
+      {
+        geometry: new CylinderGeometry({ radius: 0.142, height: 0.055, capSegments: 14 }),
+        transform: trsMatrix(0, 0.055, 0, 0, 0, 0, 1.06, 1.0, 0.78),
+        colorHex: '#2C2824',
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.032, 0.024, 0.012), radius: 0.006 }),
+        transform: trsMatrix(0, 0.055, 0.115),
+        colorHex: '#C9CED4',
+      },
+      // Anatomical tapered chest / torso
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.145, peakRadius: 0.195, height: 0.36, heightSegments: 2, capSegments: 14 }),
+        transform: trsMatrix(0, 0.245, 0, 0, 0, 0, 1.06, 1.0, 0.70),
         colorHex: resolved.outfit.shirtHex,
         atlasTile: [0, 0, 2, 2],
       },
+      // Rounded upper chest / trapezius cap
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.29, 0.19, 0.22), radius: 0.06 }),
-        transform: trsMatrix(0, 0.33, 0),
+        geometry: new CapsuleGeometry({ radius: 0.115, height: 0.34 }),
+        transform: trsMatrix(0, 0.405, 0, 0, 0, 90, 0.75, 1.0, 1.02),
+        colorHex: resolved.outfit.shirtHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Safety vest / work bib layer
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.153, peakRadius: 0.188, height: 0.30, heightSegments: 2, capSegments: 14 }),
+        transform: trsMatrix(0, 0.245, 0, 0, 0, 0, 1.06, 1.0, 0.72),
         colorHex: resolved.outfit.vestHex,
         atlasTile: [1, 1, 2, 2],
       },
+      // Reflective high-visibility chest stripe
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.295, 0.032, 0.225), radius: 0.01 }),
-        transform: trsMatrix(0, 0.23, 0),
+        geometry: new CylinderGeometry({ radius: 0.168, height: 0.044, capSegments: 14 }),
+        transform: trsMatrix(0, 0.22, 0, 0, 0, 0, 1.05, 1.0, 0.72),
         colorHex: resolved.outfit.accentHex,
       },
+      // Collar trim + cylindrical neck
       {
-        geometry: new SphereGeometry({ radius: 0.22, latitudeBands: 8, longitudeBands: 10 }),
-        transform: trsMatrix(0, 0.82, 0),
-        colorHex: '#FAD3B2',
-        atlasTile: [0, 0, 2, 2],
+        geometry: new CylinderGeometry({ radius: 0.072, height: 0.04, capSegments: 12 }),
+        transform: trsMatrix(0, 0.445, 0),
+        colorHex: resolved.outfit.shirtHex,
+      },
+      {
+        geometry: new CylinderGeometry({ radius: 0.056, height: 0.11, capSegments: 12 }),
+        transform: trsMatrix(0, 0.485, 0.004),
+        colorHex: skinHex,
+      },
+    ];
+
+    const headParts: GeometryPart[] = [
+      // Rounded skull
+      {
+        geometry: new SphereGeometry({ radius: 0.116, latitudeBands: 10, longitudeBands: 14 }),
+        transform: trsMatrix(0, 0.132, 0, 0, 0, 0, 0.92, 1.08, 0.98),
+        colorHex: skinHex,
+      },
+      // Rounded jaw / chin
+      {
+        geometry: new SphereGeometry({ radius: 0.084, latitudeBands: 8, longitudeBands: 12 }),
+        transform: trsMatrix(0, 0.075, 0.024, 0, 0, 0, 0.90, 0.88, 0.96),
+        colorHex: skinHex,
+      },
+      // Hair fringe peeking at nape / temples
+      {
+        geometry: new SphereGeometry({ radius: 0.114, latitudeBands: 8, longitudeBands: 12 }),
+        transform: trsMatrix(0, 0.145, -0.022, 0, 0, 0, 0.92, 0.86, 0.92),
+        colorHex: hairHex,
+      },
+      // Ears
+      {
+        geometry: new SphereGeometry({ radius: 0.024, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(-0.106, 0.125, -0.005, 0, 0, 0, 0.55, 1.15, 0.85),
+        colorHex: skinShadeHex,
+      },
+      {
+        geometry: new SphereGeometry({ radius: 0.024, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(0.106, 0.125, -0.005, 0, 0, 0, 0.55, 1.15, 0.85),
+        colorHex: skinShadeHex,
+      },
+      // Nose
+      {
+        geometry: new SphereGeometry({ radius: 0.020, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(0, 0.116, 0.114, 0, 0, 0, 0.8, 0.95, 1.15),
+        colorHex: skinShadeHex,
+      },
+      // Friendly eyes + brows + smile
+      {
+        geometry: new SphereGeometry({ radius: 0.015, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(-0.042, 0.138, 0.103, 0, 0, 0, 0.95, 1.15, 0.65),
+        colorHex: eyeHex,
+      },
+      {
+        geometry: new SphereGeometry({ radius: 0.015, latitudeBands: 6, longitudeBands: 8 }),
+        transform: trsMatrix(0.042, 0.138, 0.103, 0, 0, 0, 0.95, 1.15, 0.65),
+        colorHex: eyeHex,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.006, 0.008), radius: 0.003 }),
+        transform: trsMatrix(-0.042, 0.162, 0.102, 0, 0, 6),
+        colorHex: browHex,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.006, 0.008), radius: 0.003 }),
+        transform: trsMatrix(0.042, 0.162, 0.102, 0, 0, -6),
+        colorHex: browHex,
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.024, 0.0055, 0.008), radius: 0.004 }),
+        transform: trsMatrix(0, 0.078, 0.105),
+        colorHex: '#B96B54',
       },
       ...helmetParts,
     ];
 
-    const torsoMesh = mergeGeometries(this.meshDevice, torsoParts, true);
-    const legMesh = mergeGeometries(
-      this.meshDevice,
-      [
-        {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.23, 0.1), radius: 0.04 }),
-          transform: trsMatrix(0, -0.23, 0),
-          colorHex: resolved.pantHex,
-          atlasTile: [0, 0, 2, 2],
-        },
-        {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.15), radius: 0.04 }),
-          transform: trsMatrix(0, -0.49, 0.04),
-          colorHex: resolved.boot.upperHex,
-          atlasTile: [1, 0, 2, 2],
-        },
-        {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.114, 0.025, 0.155), radius: 0.01 }),
-          transform: trsMatrix(0, -0.56, 0.04),
-          colorHex: resolved.boot.soleHex,
-        },
-        {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.106, 0.055, 0.05), radius: 0.02 }),
-          transform: trsMatrix(0, -0.505, 0.15),
-          colorHex: resolved.boot.toeHex,
-        },
-      ],
-      true,
-    );
-    const armMesh = mergeGeometries(
-      this.meshDevice,
-      [
-        {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.08, 0.21, 0.08), radius: 0.04 }),
-          transform: trsMatrix(0, -0.2, 0),
-          colorHex: resolved.outfit.sleevesHex,
-        },
-        {
-          geometry: new SphereGeometry({ radius: 0.085, latitudeBands: 6, longitudeBands: 8 }),
-          transform: trsMatrix(0, -0.43, 0),
-          colorHex: '#FAD3B2',
-        },
-      ],
-      true,
-    );
+    const armUpperParts: GeometryPart[] = [
+      // Rounded shoulder deltoid cap
+      {
+        geometry: new SphereGeometry({ radius: 0.068, latitudeBands: 8, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0, 0, 0, 0, 0, 0.96, 1.04, 0.96),
+        colorHex: resolved.outfit.sleevesHex,
+      },
+      // Tapered upper arm
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.048, peakRadius: 0.062, height: 0.25, heightSegments: 2, capSegments: 10 }),
+        transform: trsMatrix(0, -0.135, 0),
+        colorHex: resolved.outfit.sleevesHex,
+      },
+    ];
 
-    this.dynamicMeshes.push(torsoMesh, legMesh, armMesh);
+    const makeArmLowerParts = (sideSign: number): GeometryPart[] => [
+      // Elbow joint sphere
+      {
+        geometry: new SphereGeometry({ radius: 0.047, latitudeBands: 7, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0, 0),
+        colorHex: resolved.outfit.sleevesHex,
+      },
+      // Tapered forearm
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.036, peakRadius: 0.047, height: 0.23, heightSegments: 2, capSegments: 10 }),
+        transform: trsMatrix(0, -0.125, 0),
+        colorHex: resolved.outfit.sleevesHex,
+      },
+      // Wrist & palm
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.024, 0.036, 0.034), radius: 0.015 }),
+        transform: trsMatrix(0, -0.262, 0.004),
+        colorHex: skinHex,
+      },
+      // Fingers + angled thumb
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.021, 0.026, 0.028), radius: 0.012 }),
+        transform: trsMatrix(0, -0.305, 0.008, 10, 0, 0),
+        colorHex: skinShadeHex,
+      },
+      {
+        geometry: new CapsuleGeometry({ radius: 0.012, height: 0.046 }),
+        transform: trsMatrix(-sideSign * 0.02, -0.268, 0.035, 42, 0, sideSign * 18),
+        colorHex: skinHex,
+      },
+    ];
+
+    const thighParts: GeometryPart[] = [
+      // Hip joint ball + tapered thigh
+      {
+        geometry: new SphereGeometry({ radius: 0.086, latitudeBands: 8, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0, 0),
+        colorHex: resolved.pantHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.064, peakRadius: 0.086, height: 0.37, heightSegments: 2, capSegments: 12 }),
+        transform: trsMatrix(0, -0.195, 0),
+        colorHex: resolved.pantHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+    ];
+
+    const shinParts: GeometryPart[] = [
+      // Rounded knee joint + tapered calf/shin
+      {
+        geometry: new SphereGeometry({ radius: 0.062, latitudeBands: 8, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0, 0),
+        colorHex: resolved.pantHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+      {
+        geometry: new ConeGeometry({ baseRadius: 0.048, peakRadius: 0.063, height: 0.30, heightSegments: 2, capSegments: 12 }),
+        transform: trsMatrix(0, -0.16, 0),
+        colorHex: resolved.pantHex,
+        atlasTile: [0, 0, 2, 2],
+      },
+      // Boot collar cuff
+      {
+        geometry: new CylinderGeometry({ radius: 0.056, height: 0.065, capSegments: 12 }),
+        transform: trsMatrix(0, -0.295, 0),
+        colorHex: resolved.boot.upperHex,
+        atlasTile: [1, 0, 2, 2],
+      },
+    ];
+
+    const footParts: GeometryPart[] = [
+      // Rounded ankle sphere
+      {
+        geometry: new SphereGeometry({ radius: 0.051, latitudeBands: 7, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0, 0),
+        colorHex: resolved.boot.upperHex,
+        atlasTile: [1, 0, 2, 2],
+      },
+      // Boot heel & upper
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.056, 0.036, 0.095), radius: 0.022 }),
+        transform: trsMatrix(0, -0.038, 0.036),
+        colorHex: resolved.boot.upperHex,
+        atlasTile: [1, 0, 2, 2],
+      },
+      // Rounded steel/leather toe box
+      {
+        geometry: new SphereGeometry({ radius: 0.056, latitudeBands: 7, longitudeBands: 10 }),
+        transform: trsMatrix(0, -0.044, 0.118, 0, 0, 0, 1.0, 0.68, 1.2),
+        colorHex: resolved.boot.toeHex,
+      },
+      // Sole (bottom at y = -0.080)
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.011, 0.115), radius: 0.006 }),
+        transform: trsMatrix(0, -0.069, 0.052),
+        colorHex: resolved.boot.soleHex,
+      },
+    ];
+
+    const torsoMesh = mergeGeometries(this.meshDevice, torsoParts, true);
+    const headMesh = mergeGeometries(this.meshDevice, headParts, true);
+    const thighMesh = mergeGeometries(this.meshDevice, thighParts, true);
+    const shinMesh = mergeGeometries(this.meshDevice, shinParts, true);
+    const footMesh = mergeGeometries(this.meshDevice, footParts, true);
+    const armUpperMesh = mergeGeometries(this.meshDevice, armUpperParts, true);
+    const leftArmLowerMesh = mergeGeometries(this.meshDevice, makeArmLowerParts(-1), true);
+    const rightArmLowerMesh = mergeGeometries(this.meshDevice, makeArmLowerParts(1), true);
+
+    this.dynamicMeshes.push(
+      torsoMesh,
+      headMesh,
+      thighMesh,
+      shinMesh,
+      footMesh,
+      armUpperMesh,
+      leftArmLowerMesh,
+      rightArmLowerMesh,
+    );
 
     const setRenderMesh = (pivot: Entity, mesh: Mesh, shadows: boolean) => {
       if (pivot.render) {
@@ -308,24 +541,39 @@ export class WorkerPlayer implements IVehicle {
       }
     };
     setRenderMesh(this.torsoPivot, torsoMesh, true);
-    setRenderMesh(this.leftLegPivot, legMesh, false);
-    setRenderMesh(this.rightLegPivot, legMesh, false);
-    setRenderMesh(this.leftArmPivot, armMesh, false);
-    setRenderMesh(this.rightArmPivot, armMesh, false);
+    setRenderMesh(this.headPivot, headMesh, true);
+    setRenderMesh(this.leftLegPivot, thighMesh, false);
+    setRenderMesh(this.rightLegPivot, thighMesh, false);
+    setRenderMesh(this.leftKneePivot, shinMesh, false);
+    setRenderMesh(this.rightKneePivot, shinMesh, false);
+    setRenderMesh(this.leftFootPivot, footMesh, false);
+    setRenderMesh(this.rightFootPivot, footMesh, false);
+    setRenderMesh(this.leftArmPivot, armUpperMesh, false);
+    setRenderMesh(this.rightArmPivot, armUpperMesh, false);
+    setRenderMesh(this.leftElbowPivot, leftArmLowerMesh, false);
+    setRenderMesh(this.rightElbowPivot, rightArmLowerMesh, false);
   }
 
   updateMenuHeroWave(timeSec: number): void {
-    const breath = Math.sin(timeSec * 2.1) * 0.018;
+    const breath = Math.sin(timeSec * 2.1) * 0.012;
     const waveCycle = (Math.sin(timeSec * 2.4) + 1) * 0.5;
-    const armLift = -142 + Math.sin(timeSec * 5.8) * (16 * waveCycle + 6);
+    const shoulderLift = -112 + Math.sin(timeSec * 4.2) * (10 * waveCycle);
+    const elbowWave = -62 + Math.sin(timeSec * 6.4) * (24 * waveCycle + 8);
     this.entity.setPosition(this.pos);
     this.entity.setEulerAngles(0, this.yawDeg, 0);
-    this.hipPivot.setLocalPosition(0, 0.58 + breath, 0);
-    this.torsoPivot.setLocalEulerAngles(Math.sin(timeSec * 1.4) * 2.5, Math.sin(timeSec * 0.9) * 5, 0);
+    this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + breath, 0);
+    this.torsoPivot.setLocalEulerAngles(Math.sin(timeSec * 1.4) * 2.2, Math.sin(timeSec * 0.9) * 5, 0);
+    this.headPivot.setLocalEulerAngles(-2 + Math.sin(timeSec * 1.7) * 2, Math.sin(timeSec * 0.7) * 6, 0);
     this.leftLegPivot.setLocalEulerAngles(-2, 0, -2);
     this.rightLegPivot.setLocalEulerAngles(2, 0, 2);
-    this.leftArmPivot.setLocalEulerAngles(-6, 0, -8);
-    this.rightArmPivot.setLocalEulerAngles(armLift, 0, 22);
+    this.leftKneePivot.setLocalEulerAngles(4, 0, 0);
+    this.rightKneePivot.setLocalEulerAngles(4, 0, 0);
+    this.leftFootPivot.setLocalEulerAngles(-2, 0, 0);
+    this.rightFootPivot.setLocalEulerAngles(-2, 0, 0);
+    this.leftArmPivot.setLocalEulerAngles(-5, 0, -7);
+    this.leftElbowPivot.setLocalEulerAngles(-14, 0, 0);
+    this.rightArmPivot.setLocalEulerAngles(shoulderLift, 0, 24);
+    this.rightElbowPivot.setLocalEulerAngles(elbowWave, 0, -8);
   }
 
   getPosition(): Vec3 {
@@ -831,14 +1079,28 @@ export class WorkerPlayer implements IVehicle {
 
       const swing = this.grounded ? Math.sin(this.walkPhase) : 0.35;
       const moveScale = this.grounded ? Math.min(1, this.speedKmh / 14) : 1;
-      const bobY = this.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.06 * moveScale : 0;
+      const bobY = this.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.05 * moveScale : 0;
 
-      this.hipPivot.setLocalPosition(0, 0.58 + bobY, 0);
+      this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + bobY, 0);
       this.torsoPivot.setLocalEulerAngles(moveScale * 6, 0, Math.sin(this.walkPhase) * 3 * moveScale);
-      this.leftLegPivot.setLocalEulerAngles(-swing * 38 * moveScale, 0, 0);
-      this.rightLegPivot.setLocalEulerAngles(swing * 38 * moveScale, 0, 0);
-      this.leftArmPivot.setLocalEulerAngles(swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, -6);
-      this.rightArmPivot.setLocalEulerAngles(-swing * 34 * moveScale - (this.grounded ? 0 : 35), 0, 6);
+      this.headPivot.setLocalEulerAngles(-moveScale * 4, 0, 0);
+
+      const lThigh = -swing * 34 * moveScale;
+      const rThigh = swing * 34 * moveScale;
+      const lKnee = this.grounded ? Math.max(0, Math.cos(this.walkPhase)) * 34 * moveScale : 32;
+      const rKnee = this.grounded ? Math.max(0, -Math.cos(this.walkPhase)) * 34 * moveScale : 16;
+
+      this.leftLegPivot.setLocalEulerAngles(lThigh, 0, 0);
+      this.rightLegPivot.setLocalEulerAngles(rThigh, 0, 0);
+      this.leftKneePivot.setLocalEulerAngles(lKnee, 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(rKnee, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(-lKnee * 0.35, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(-rKnee * 0.35, 0, 0);
+
+      this.leftArmPivot.setLocalEulerAngles(swing * 32 * moveScale - (this.grounded ? 0 : 32), 0, -5);
+      this.rightArmPivot.setLocalEulerAngles(-swing * 32 * moveScale - (this.grounded ? 0 : 32), 0, 5);
+      this.leftElbowPivot.setLocalEulerAngles(-16 - Math.max(0, swing) * 26 * moveScale, 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(-16 - Math.max(0, -swing) * 26 * moveScale, 0, 0);
       return;
     }
 
@@ -847,24 +1109,38 @@ export class WorkerPlayer implements IVehicle {
       const kick = Math.sin(this.walkPhase * 2.3);
       this.entity.setPosition(this.pos.x, this.pos.y + 0.15, this.pos.z);
       this.entity.setEulerAngles(68, this.yawDeg, stroke * 10);
-      this.hipPivot.setLocalPosition(0, 0.56, 0);
+      this.hipPivot.setLocalPosition(0, 0.72, 0);
       this.torsoPivot.setLocalEulerAngles(8, stroke * 14, 0);
-      this.leftLegPivot.setLocalEulerAngles(kick * 28, 0, -6);
-      this.rightLegPivot.setLocalEulerAngles(-kick * 28, 0, 6);
+      this.headPivot.setLocalEulerAngles(-42, 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(kick * 26, 0, -5);
+      this.rightLegPivot.setLocalEulerAngles(-kick * 26, 0, 5);
+      this.leftKneePivot.setLocalEulerAngles(Math.max(0, -kick) * 26, 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(Math.max(0, kick) * 26, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(25, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(25, 0, 0);
       this.leftArmPivot.setLocalEulerAngles(-125 + stroke * 48, 0, -24);
       this.rightArmPivot.setLocalEulerAngles(-125 - stroke * 48, 0, 24);
+      this.leftElbowPivot.setLocalEulerAngles(-24, 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(-24, 0, 0);
       return;
     }
 
     if (this.visualPose === 'ragdoll') {
       this.entity.setPosition(this.pos.x, this.pos.y + 0.25, this.pos.z);
       this.entity.setEulerAngles(this.fallRollDeg, this.yawDeg, this.fallRollDeg * 0.45);
-      this.hipPivot.setLocalPosition(0, 0.36, 0);
+      this.hipPivot.setLocalPosition(0, 0.44, 0);
       this.torsoPivot.setLocalEulerAngles(25, 0, 0);
-      this.leftLegPivot.setLocalEulerAngles(-32, 0, -24);
-      this.rightLegPivot.setLocalEulerAngles(28, 0, 26);
-      this.leftArmPivot.setLocalEulerAngles(-115, 0, -45);
-      this.rightArmPivot.setLocalEulerAngles(40, 0, 48);
+      this.headPivot.setLocalEulerAngles(-15, 0, 12);
+      this.leftLegPivot.setLocalEulerAngles(-32, 0, -20);
+      this.rightLegPivot.setLocalEulerAngles(28, 0, 22);
+      this.leftKneePivot.setLocalEulerAngles(48, 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(28, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(10, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(12, 0, 0);
+      this.leftArmPivot.setLocalEulerAngles(-115, 0, -40);
+      this.rightArmPivot.setLocalEulerAngles(40, 0, 42);
+      this.leftElbowPivot.setLocalEulerAngles(-35, 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(-25, 0, 0);
       return;
     }
 
@@ -873,45 +1149,73 @@ export class WorkerPlayer implements IVehicle {
       const ease = t * t * (3 - 2 * t);
       this.entity.setPosition(this.pos);
       this.entity.setEulerAngles(lerp(82, 0, ease), this.yawDeg, lerp(24, 0, ease));
-      this.hipPivot.setLocalPosition(0, lerp(0.28, 0.58, ease), 0);
+      this.hipPivot.setLocalPosition(0, lerp(0.36, STANDING_HIP_Y, ease), 0);
       this.torsoPivot.setLocalEulerAngles(lerp(42, 0, ease), 0, 0);
-      this.leftLegPivot.setLocalEulerAngles(lerp(-58, 0, ease), 0, lerp(-14, 0, ease));
-      this.rightLegPivot.setLocalEulerAngles(lerp(-24, 0, ease), 0, lerp(14, 0, ease));
-      this.leftArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(-18, 0, ease));
-      this.rightArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(18, 0, ease));
+      this.headPivot.setLocalEulerAngles(lerp(-28, 0, ease), 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(lerp(-58, 0, ease), 0, lerp(-12, 0, ease));
+      this.rightLegPivot.setLocalEulerAngles(lerp(-24, 0, ease), 0, lerp(12, 0, ease));
+      this.leftKneePivot.setLocalEulerAngles(lerp(72, 0, ease), 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(lerp(44, 0, ease), 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(0, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(0, 0, 0);
+      this.leftArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(-16, 0, ease));
+      this.rightArmPivot.setLocalEulerAngles(lerp(-85, 0, ease), 0, lerp(16, 0, ease));
+      this.leftElbowPivot.setLocalEulerAngles(lerp(-40, 0, ease), 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(lerp(-40, 0, ease), 0, 0);
       return;
     }
 
     if (this.visualPose === 'climbing') {
       const k = Math.sin(this.climbPhase * Math.PI);
-      this.hipPivot.setLocalPosition(0, 0.52 - 0.1 * this.climbPhase, 0);
+      this.hipPivot.setLocalPosition(0, 0.72 - 0.14 * this.climbPhase, 0);
       this.torsoPivot.setLocalEulerAngles(14 * k, 0, 0);
+      this.headPivot.setLocalEulerAngles(-10 * k, 0, 0);
       this.leftLegPivot.setLocalEulerAngles(-52 * k - 35 * this.climbPhase, 0, 0);
       this.rightLegPivot.setLocalEulerAngles(-24 - 45 * this.climbPhase, 0, 0);
+      this.leftKneePivot.setLocalEulerAngles(58 * k + 26 * this.climbPhase, 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(36 + 24 * this.climbPhase, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(-14, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(-14, 0, 0);
       this.leftArmPivot.setLocalEulerAngles(-75 * k - 25 * this.climbPhase, 0, -8);
       this.rightArmPivot.setLocalEulerAngles(-48 * k - 35 * this.climbPhase, 0, 8);
+      this.leftElbowPivot.setLocalEulerAngles(-45, 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(-45, 0, 0);
       return;
     }
 
     if (this.visualPose === 'cab') {
-      // Compact seated cab driving pose inside excavator or truck cab
-      this.hipPivot.setLocalPosition(0, 0.24, 0);
+      // Compact seated cab driving pose inside excavator, loader, jeep, or haul truck
+      this.hipPivot.setLocalPosition(0, 0.22, 0);
       this.torsoPivot.setLocalEulerAngles(4, 0, 0);
-      this.leftLegPivot.setLocalEulerAngles(-78, 0, -4);
-      this.rightLegPivot.setLocalEulerAngles(-78, 0, 4);
-      this.leftArmPivot.setLocalEulerAngles(-62, 0, -10);
-      this.rightArmPivot.setLocalEulerAngles(-62, 0, 10);
+      this.headPivot.setLocalEulerAngles(-4, 0, 0);
+      this.leftLegPivot.setLocalEulerAngles(-80, 0, -4);
+      this.rightLegPivot.setLocalEulerAngles(-80, 0, 4);
+      this.leftKneePivot.setLocalEulerAngles(76, 0, 0);
+      this.rightKneePivot.setLocalEulerAngles(76, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(-12, 0, 0);
+      this.rightFootPivot.setLocalEulerAngles(-12, 0, 0);
+      this.leftArmPivot.setLocalEulerAngles(-50, 0, -8);
+      this.rightArmPivot.setLocalEulerAngles(-50, 0, 8);
+      this.leftElbowPivot.setLocalEulerAngles(-42, 0, 0);
+      this.rightElbowPivot.setLocalEulerAngles(-42, 0, 0);
       return;
     }
 
-    // Bike straddle pose: knees out, torso tucked forward, arms gripping bars
+    // Bike straddle pose: knees bent around tank, torso tucked forward, elbows angled to bars
     const tuck = lerp(16, 24, 0.5);
-    this.hipPivot.setLocalPosition(0, 0.28, 0);
+    this.hipPivot.setLocalPosition(0, 0.34, 0);
     this.torsoPivot.setLocalEulerAngles(tuck, 0, 0);
-    this.leftLegPivot.setLocalEulerAngles(-42, 0, -22);
-    this.rightLegPivot.setLocalEulerAngles(-42, 0, 22);
-    this.leftArmPivot.setLocalEulerAngles(-72, 0, -14);
-    this.rightArmPivot.setLocalEulerAngles(-72, 0, 14);
+    this.headPivot.setLocalEulerAngles(-tuck * 0.75, 0, 0);
+    this.leftLegPivot.setLocalEulerAngles(-48, 0, -18);
+    this.rightLegPivot.setLocalEulerAngles(-48, 0, 18);
+    this.leftKneePivot.setLocalEulerAngles(64, 0, 0);
+    this.rightKneePivot.setLocalEulerAngles(64, 0, 0);
+    this.leftFootPivot.setLocalEulerAngles(-10, 0, 0);
+    this.rightFootPivot.setLocalEulerAngles(-10, 0, 0);
+    this.leftArmPivot.setLocalEulerAngles(-56, 0, -12);
+    this.rightArmPivot.setLocalEulerAngles(-56, 0, 12);
+    this.leftElbowPivot.setLocalEulerAngles(-38, 0, 0);
+    this.rightElbowPivot.setLocalEulerAngles(-38, 0, 0);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {
