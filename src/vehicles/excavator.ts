@@ -371,6 +371,15 @@ export class Excavator implements IVehicle {
   private swapAnimTimer = 0;
   private pendingSwapAttachment: ExcavatorAttachment | null = null;
 
+  // Smooth track motion + Drive-to-Travel cab return & arm fold state
+  private turnRateDegSec = 0;
+  private travelFoldActive = false;
+  private cabReturnActive = false;
+  private cabReturnStartYawDeg = 0;
+  private cabReturnTimer = 0;
+  private cabReturnDurationSec = 1.0;
+  private postCabReturnEaseTimer = 0;
+
   // Hover marker preview state (moving the mouse updates ONLY this preview, never the excavator)
   private hasHoverTarget = false;
   private hoverInReach = false;
@@ -1093,6 +1102,26 @@ export class Excavator implements IVehicle {
     return this.cabSlewSpeedDegSec;
   }
 
+  isCabReturningToFront(): boolean {
+    return this.cabReturnActive;
+  }
+
+  isTravelFoldActive(): boolean {
+    return this.travelFoldActive;
+  }
+
+  getTurnRateDegSec(): number {
+    return this.turnRateDegSec;
+  }
+
+  getArmPoseAngles(): { boomPitchDeg: number; stickPitchDeg: number; bucketCurlDeg: number } {
+    return {
+      boomPitchDeg: this.boomPitchDeg,
+      stickPitchDeg: this.stickPitchDeg,
+      bucketCurlDeg: this.bucketCurlDeg,
+    };
+  }
+
   getTeethWorldPosition(out = new Vec3()): Vec3 {
     this.syncTransforms();
     return out.copy(this.getBucketTeethWorld());
@@ -1267,6 +1296,11 @@ export class Excavator implements IVehicle {
     this.isActive = false;
     this.speed = 0;
     this.speedKmh = 0;
+    this.turnRateDegSec = 0;
+    this.travelFoldActive = false;
+    this.cabReturnActive = false;
+    this.cabReturnTimer = 0;
+    this.postCabReturnEaseTimer = 0;
     this.cancelActiveJob(true);
   }
 
@@ -1288,6 +1322,11 @@ export class Excavator implements IVehicle {
     this.digResistance = 0;
     this.speed = 0;
     this.speedKmh = 0;
+    this.turnRateDegSec = 0;
+    this.travelFoldActive = false;
+    this.cabReturnActive = false;
+    this.cabReturnTimer = 0;
+    this.postCabReturnEaseTimer = 0;
     this.cancelActiveJob(true);
     this.boomPitchDeg = -28;
     this.stickPitchDeg = 76;
@@ -1335,13 +1374,48 @@ export class Excavator implements IVehicle {
     this.lastThrottle = throttle;
     this.lastSteer = turn;
     this.isBraking =
-      this.parkingBrake || (!passive && Math.abs(throttle) < 0.05 && Math.abs(this.speed) < 0.15 && Math.abs(turn) < 0.05 ? false : this.parkingBrake || (!passive && ((throttle < -0.15 && this.speed > 0.25) || (throttle > 0.15 && this.speed < -0.25))));
+      this.parkingBrake ||
+      (!passive &&
+        ((throttle < -0.15 && this.speed > 0.25) || (throttle > 0.15 && this.speed < -0.25)));
 
-    if (!passive && (Math.abs(turn) > 0.04 || Math.abs(throttle) > 0.04)) {
+    if (this.postCabReturnEaseTimer > 0) {
+      this.postCabReturnEaseTimer = Math.max(0, this.postCabReturnEaseTimer - dt);
+    }
+
+    const drivingForwardOrBack = !passive && Math.abs(throttle) > 0.04;
+    const turningTracks = !passive && Math.abs(turn) > 0.04;
+
+    if (drivingForwardOrBack) {
+      // Pressing W/S cancels any active job safely (keeping bucket dirt!), folds arm into travel posture,
+      // and smoothly swings cab back to face front of tracks (~1s eased) while driving starts immediately.
+      this.cancelActiveJob(true);
+      this.travelFoldActive = true;
+      const cabRel = normalizeAngleDeg(this.cabLocalYawDeg);
+      if (Math.abs(cabRel) > 1.2) {
+        if (!this.cabReturnActive) {
+          this.cabReturnActive = true;
+          this.cabReturnStartYawDeg = cabRel;
+          this.cabReturnTimer = 0;
+          this.cabReturnDurationSec =
+            Math.abs(cabRel) >= 30 ? 1.0 : clamp(Math.abs(cabRel) / 30, 0.35, 0.9);
+        }
+      } else {
+        this.cabLocalYawDeg = 0;
+        this.cabReturnActive = false;
+      }
+    } else if (turningTracks) {
       this.cancelActiveJob(true);
     }
-    if (!passive && Math.abs(turn) > 0.04) {
-      this.yawDeg -= turn * TRACK_TURN_SPEED * dt;
+
+    // Smooth track angular velocity ramp (prevents jerky snapping on A/D press/release)
+    const targetTurnRate = !passive && Math.abs(turn) > 0.04 ? -turn * TRACK_TURN_SPEED : 0;
+    const turnBlend = 1 - Math.exp(-(Math.abs(targetTurnRate) > 0.1 ? 10.5 : 14.0) * dt);
+    this.turnRateDegSec += (targetTurnRate - this.turnRateDegSec) * turnBlend;
+    if (Math.abs(this.turnRateDegSec) < 0.25 && Math.abs(targetTurnRate) < 0.1) {
+      this.turnRateDegSec = 0;
+    }
+    if (Math.abs(this.turnRateDegSec) > 0.01) {
+      this.yawDeg += this.turnRateDegSec * dt;
     }
 
     const yawRad = (this.yawDeg * Math.PI) / 180;
@@ -1362,15 +1436,19 @@ export class Excavator implements IVehicle {
     const steepSlipThreshold = 0.31; // sin(~18°)
 
     if (this.parkingBrake) {
-      this.speed = moveToward(this.speed, 0, 22 * dt);
-    } else if (!passive && Math.abs(throttle) > 0.04) {
+      this.speed += (0 - this.speed) * (1 - Math.exp(-12.0 * dt));
+      if (Math.abs(this.speed) < 0.03) this.speed = 0;
+    } else if (drivingForwardOrBack) {
+      // Smooth exponential acceleration & immediate drive start relative to tracks
       const targetSpeed = throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow;
-      this.speed = moveToward(this.speed, targetSpeed, 14 * dt);
+      this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-6.2 * dt));
     } else if (Math.abs(downhillFwd) > steepSlipThreshold) {
       const excessSlip = (Math.abs(downhillFwd) - steepSlipThreshold) * Math.sign(downhillFwd);
       this.speed = (this.speed + excessSlip * 11.5 * dt) * Math.exp(-(2.4 + this.waterDepth * 1.4) * dt);
     } else {
-      this.speed = moveToward(this.speed, 0, 18 * dt);
+      // Smooth hydraulic coast-to-stop with zero jitter
+      this.speed *= Math.exp(-8.8 * dt);
+      if (Math.abs(this.speed) < 0.03) this.speed = 0;
     }
 
     let vx = fwdX * this.speed;
@@ -1381,7 +1459,7 @@ export class Excavator implements IVehicle {
       vz += water.flowZ * water.flowSpeed * flowWeight;
     }
 
-    if (Math.hypot(vx, vz) > 0.02 || Math.abs(turn) > 0.04) {
+    if (Math.hypot(vx, vz) > 0.015 || Math.abs(this.turnRateDegSec) > 0.1) {
       const moveDist = Math.hypot(vx, vz) * dt;
       const substeps = Math.min(4, Math.max(1, Math.ceil(moveDist / 0.35)));
       const subDt = dt / substeps;
@@ -1587,10 +1665,11 @@ export class Excavator implements IVehicle {
 
     const wantsDig = Boolean(input.digJustPressed || input.actionJustPressed);
     const wantsDrop = Boolean(input.dropJustPressed);
-    if (wantsDrop) {
+    const drivingActive = Math.abs(input.moveZ) > 0.04;
+    if (!drivingActive && wantsDrop) {
       const msg = tryValidateAndSubmit('drop');
       if (msg) this.cycleStatusMsg = msg;
-    } else if (wantsDig) {
+    } else if (!drivingActive && wantsDig) {
       const msg = tryValidateAndSubmit('dig');
       if (msg) this.cycleStatusMsg = msg;
     }
@@ -1897,6 +1976,10 @@ export class Excavator implements IVehicle {
 
   private startLockedJob(job: ExcavatorJobTarget): void {
     this.manualBoomOffsetM = 0;
+    this.travelFoldActive = false;
+    this.cabReturnActive = false;
+    this.cabReturnTimer = 0;
+    this.postCabReturnEaseTimer = 0;
     this.lockedTargetWorld.set(job.x, job.y, job.z);
     this.lockedIsTruck = job.isTruck;
     this.cycleMode =
@@ -2121,11 +2204,20 @@ export class Excavator implements IVehicle {
       desiredBucketCurl = -35 + swingLift * 110;
       this.hydAudioRate = Math.max(this.hydAudioRate, 0.78);
     } else if (this.jobState === 'idle') {
-      // Hovering never turns or moves the arm; keep steady carry posture facing cabLocalYawDeg
-      aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
-      aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
-      aimWorldY = this.pos.y + 1.95 + (this.isActive ? this.manualBoomOffsetM : 0);
-      desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 10;
+      if (this.travelFoldActive) {
+        // Folded upright travel carry posture: boom raised back, stick tucked cleanly, bucket curled so dirt stays safe
+        const travelDist = 3.15;
+        aimWorldX = this.pos.x + Math.sin(curCabRad) * travelDist;
+        aimWorldZ = this.pos.z + Math.cos(curCabRad) * travelDist;
+        aimWorldY = this.pos.y + 2.55 + (this.isActive ? this.manualBoomOffsetM * 0.4 : 0);
+        desiredBucketCurl = 84;
+      } else {
+        // Hovering never turns or moves the arm; keep steady carry posture facing cabLocalYawDeg
+        aimWorldX = this.pos.x + Math.sin(curCabRad) * defaultDist;
+        aimWorldZ = this.pos.z + Math.cos(curCabRad) * defaultDist;
+        aimWorldY = this.pos.y + 1.95 + (this.isActive ? this.manualBoomOffsetM : 0);
+        desiredBucketCurl = this.bucketM3 > 0.05 ? 82 : 10;
+      }
     } else if (this.jobState === 'turning') {
       shouldTurnCabToLocked = true;
       aimWorldX = this.lockedTargetWorld.x;
@@ -2188,7 +2280,22 @@ export class Excavator implements IVehicle {
     const dz = aimWorldZ - this.pos.z;
     const rawDist = Math.hypot(dx, dz);
 
-    if (shouldTurnCabToLocked && rawDist > 0.5) {
+    if (this.cabReturnActive) {
+      this.cabReturnTimer = Math.min(this.cabReturnDurationSec, this.cabReturnTimer + dt);
+      const t = clamp(this.cabReturnTimer / Math.max(this.cabReturnDurationSec, 0.1), 0, 1);
+      // Smooth cubic ease-in-out back to 0° (front of tracks) over ~1 second
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const prevCab = this.cabLocalYawDeg;
+      this.cabLocalYawDeg = this.cabReturnStartYawDeg * (1 - ease);
+      this.cabSlewSpeedDegSec =
+        Math.abs(normalizeAngleDeg(this.cabLocalYawDeg - prevCab)) / Math.max(dt, 1e-4);
+      if (t >= 1) {
+        this.cabLocalYawDeg = 0;
+        this.cabReturnActive = false;
+        this.cabSlewSpeedDegSec = 0;
+        this.postCabReturnEaseTimer = 1.6;
+      }
+    } else if (shouldTurnCabToLocked && rawDist > 0.5) {
       const desiredWorldYaw = (Math.atan2(dx, dz) * 180) / Math.PI;
       const desiredLocalCabYaw = normalizeAngleDeg(desiredWorldYaw - this.yawDeg);
       const err = normalizeAngleDeg(desiredLocalCabYaw - this.cabLocalYawDeg);
@@ -2399,8 +2506,11 @@ export class Excavator implements IVehicle {
       throttleInput: this.lastThrottle,
       steerInput: this.lastSteer,
       mode: 'excavator',
-      freezeAutoFollow: this.jobState !== 'idle',
-      isRotatingCab: this.jobState === 'idle' && Math.abs(this.lastSteer) > 0.05,
+      freezeAutoFollow: this.jobState !== 'idle' || this.cabReturnActive,
+      isRotatingCab:
+        this.jobState === 'idle' &&
+        !this.cabReturnActive &&
+        this.postCabReturnEaseTimer > 0,
     };
   }
 
