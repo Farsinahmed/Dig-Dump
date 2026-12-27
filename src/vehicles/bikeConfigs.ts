@@ -10,10 +10,10 @@ export const BIKE_FALL_CONFIG = {
   lowSpeedBumpImmuneMs: 8.5,
   /** Impact normal alignment |v · n| separating glancing slides (<) from head-on hits (>=). */
   headOnImpactDotMin: 0.68,
-  /** Downward velocity (m/s, negative) that forces a fall on severe flat drop. */
-  hardLandingVelMs: -17.5,
+  /** Downward velocity (m/s, negative) that forces a fall on severe flat drop (9.81 m/s² gravity). */
+  hardLandingVelMs: -12.5,
   /** Combined bad-pitch downward impact velocity threshold (m/s, negative). */
-  badLandingVelMs: -6.2,
+  badLandingVelMs: -4.8,
   /** Max small-rock bump height (m) rideable without throttle climb boost. */
   smallBumpStepM: 0.48,
   /** Max medium rock/ledge climb height (m) with throttle & suitable approach angle. */
@@ -50,8 +50,8 @@ export const BIKE_CONFIGS: readonly BikeConfig[] = [
     accel: 15.0,
     steerRateDeg: 112,
     maxLeanDeg: 32,
-    hopSpeed: 6.35,
-    rampBoost: 1.12,
+    hopSpeed: 4.28,
+    rampBoost: 1.18,
     wheelieDeg: 14,
     airPitchRateDeg: 115,
     minClimbNormalY: 0.5,
@@ -67,8 +67,8 @@ export const BIKE_CONFIGS: readonly BikeConfig[] = [
     accel: 19.5,
     steerRateDeg: 120,
     maxLeanDeg: 26,
-    hopSpeed: 6.15,
-    rampBoost: 1.05,
+    hopSpeed: 4.2,
+    rampBoost: 1.12,
     wheelieDeg: 10,
     airPitchRateDeg: 95,
     minClimbNormalY: 0.34,
@@ -84,8 +84,8 @@ export const BIKE_CONFIGS: readonly BikeConfig[] = [
     accel: 17.8,
     steerRateDeg: 124,
     maxLeanDeg: 40,
-    hopSpeed: 6.6,
-    rampBoost: 1.28,
+    hopSpeed: 4.42,
+    rampBoost: 1.32,
     wheelieDeg: 22,
     airPitchRateDeg: 145,
     minClimbNormalY: 0.56,

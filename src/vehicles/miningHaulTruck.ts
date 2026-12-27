@@ -44,6 +44,12 @@ import {
   type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
+import {
+  DIRT_DENSITY_KG_PER_M3,
+  GRAVITY_VECTOR_Y,
+  VEHICLE_PHYSICS_CONFIG,
+  computeLongitudinalSlopeStep,
+} from './physicsConfig';
 
 import { EXCAVATION_CONFIG } from './excavationConfig';
 
@@ -143,6 +149,8 @@ export class MiningHaulTruck implements IVehicle {
   private readonly paintHandles: PaintableMeshHandle[] = [];
   private dumpParticleTimer = 0;
   private dustTimer = 0;
+  private wheelSpinFactor = 0;
+  private engineStrainFactor = 0;
   private readonly lampRig: VehicleLampRig | null = null;
 
   private readonly camTarget = new Vec3();
@@ -677,10 +685,35 @@ export class MiningHaulTruck implements IVehicle {
       bedLifting: this.isDumping || Math.abs(this.bedTiltDeg) > 4,
       dumping: this.activeDumping,
       isReversing: this.speed < -0.45 || (this.lastThrottle < -0.15 && this.speed <= -0.08),
-      loadStrain: clamp(loadFrac * 0.55 + slopeStrain * 0.48 + this.waterDepth * 0.55, 0, 1),
-      signedSpeed: this.speed,
+      loadStrain: clamp(
+        Math.max(this.engineStrainFactor, loadFrac * 0.55 + slopeStrain * 0.48) + this.waterDepth * 0.55,
+        0,
+        1,
+      ),
+      signedSpeed: this.speed + this.wheelSpinFactor * 5,
       throttle: this.lastThrottle,
     };
+  }
+
+  getTotalMassKg(): number {
+    return VEHICLE_PHYSICS_CONFIG.haulTruck.baseMassKg + this.loadM3 * DIRT_DENSITY_KG_PER_M3;
+  }
+
+  getHorizontalVelocity(): { vx: number; vz: number } {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    return { vx: Math.sin(yawRad) * this.speed, vz: Math.cos(yawRad) * this.speed };
+  }
+
+  applyDepenetration(dx: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  applyMomentumImpulse(dvx: number, dvz: number): void {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    this.speed = clamp(this.speed + dvx * fwdX + dvz * fwdZ, -8, 14);
   }
 
   getBoardingMountInfo(terrain: TerrainSurface): BoardingMountInfo {
@@ -886,28 +919,28 @@ export class MiningHaulTruck implements IVehicle {
       slopeNormal,
     );
     const downhillFwd = slopeNormal.x * fwdX + slopeNormal.z * fwdZ;
-    const slopePull = downhillFwd * (10.5 + loadFrac * 7.5);
-
-    if (this.parkingBrake || footBrake) {
-      // Heavy vehicle -> noticeably longer braking distance under full 40 m³ load!
-      const brakeDecel = (11.5 - loadFrac * 3.8) * weatherGrip;
-      this.speed = moveToward(this.speed, 0, brakeDecel * dt);
-      if (Math.abs(slopePull) > 6.4 && !footBrake) {
-        this.speed += (slopePull - Math.sign(slopePull) * 6.4) * 0.28 * dt;
-      }
-    } else if (!passive && Math.abs(throttle) > 0.05) {
-      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
-      const uphillPenalty =
-        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * (0.045 + loadFrac * 0.035), 0.36, 1.0) : 1.0;
-      this.speed = moveToward(this.speed, targetSpeed * uphillPenalty, accel * dt);
-      this.speed += slopePull * 0.25 * dt;
-    } else {
-      const rollingDrag = Math.exp(-(0.48 + loadFrac * 0.28 + looseDepth * 1.0 + this.waterDepth * 1.5) * dt);
-      this.speed = (this.speed + slopePull * dt) * rollingDrag;
-      if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.85) {
-        this.speed = 0;
-      }
-    }
+    const haulSlope = computeLongitudinalSlopeStep({
+      profile: VEHICLE_PHYSICS_CONFIG.haulTruck,
+      totalMassKg: this.getTotalMassKg(),
+      currentSpeedMs: this.speed,
+      throttle: passive ? 0 : throttle,
+      maxFwdSpeedMs: 12.2 - loadFrac * 3.4,
+      maxRevSpeedMs: 5.4 - loadFrac * 1.4,
+      downhillFwd,
+      normalY: slopeNormal.y,
+      surfaceGripMul: weatherGrip,
+      waterDepth: this.waterDepth,
+      looseDepth,
+      parkingBrake: this.parkingBrake,
+      footBrake: !passive && footBrake,
+      dt,
+    });
+    this.speed = haulSlope.nextSpeedMs;
+    this.wheelSpinFactor = haulSlope.wheelSpin;
+    this.engineStrainFactor = haulSlope.engineStrain;
+    void accel;
+    void maxFwdSpeed;
+    void maxRevSpeed;
 
     if (!passive && Math.abs(this.speed) > 0.25 && Math.abs(steerInput) > 0.04) {
       const speedFactor = clamp(Math.abs(this.speed) / 4.8, 0.22, 1.0);
@@ -998,7 +1031,7 @@ export class MiningHaulTruck implements IVehicle {
           damperC: 9.0 + loadFrac * 2.5,
           rotSpringK: 38 - loadFrac * 8,
           rotDamperC: 8.2,
-          gravity: -21,
+          gravity: GRAVITY_VECTOR_Y,
           allowAirborne: true,
         },
         this.suspState,
@@ -1013,7 +1046,7 @@ export class MiningHaulTruck implements IVehicle {
     this.pitchVel = this.suspState.pitchVel;
     this.rollVel = this.suspState.rollVel;
 
-    this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
+    this.wheelSpinDeg += (((this.speed + this.wheelSpinFactor * 9) * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     // Slow heavy hydraulic dump bed tipping (only tips its own hauled dirt)
     this.activeDumping = false;

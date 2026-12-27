@@ -41,6 +41,11 @@ import {
 } from './vehicleLighting';
 
 import { EXCAVATION_CONFIG } from './excavationConfig';
+import {
+  DIRT_DENSITY_KG_PER_M3,
+  VEHICLE_PHYSICS_CONFIG,
+  computeLongitudinalSlopeStep,
+} from './physicsConfig';
 
 export const EXCAVATOR_BUCKET_CAPACITY_M3 = EXCAVATION_CONFIG.excavator.bucketCapacityM3;
 export const EXCAVATOR_MIN_REACH = 2.6;
@@ -1028,6 +1033,27 @@ export class Excavator implements IVehicle {
     };
   }
 
+  getTotalMassKg(): number {
+    return VEHICLE_PHYSICS_CONFIG.excavator.baseMassKg + this.bucketM3 * DIRT_DENSITY_KG_PER_M3;
+  }
+
+  getHorizontalVelocity(): { vx: number; vz: number } {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    return { vx: Math.sin(yawRad) * this.speed, vz: Math.cos(yawRad) * this.speed };
+  }
+
+  applyDepenetration(dx: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  applyMomentumImpulse(dvx: number, dvz: number): void {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    this.speed = clamp(this.speed + dvx * fwdX + dvz * fwdZ, -6, 6);
+  }
+
   getBucketM3(): number {
     return this.bucketM3;
   }
@@ -1429,26 +1455,48 @@ export class Excavator implements IVehicle {
     this.slopeNormalScratch.set(0, 1, 0);
     collision.queryGroundSurface(terrain, this.pos.x, this.pos.z, this.pos.y, 0.72, this.slopeNormalScratch);
     const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
-
-    // Tracked cleats hold gentle slopes (<= 18 deg) firmly; slide only on very steep slopes
-    const pitchSlopeFactor = clamp(1 - Math.abs(this.pitchDeg) / 72, 0.55, 1.0);
-    const waterSlow = 1 / (1 + this.waterDepth * 0.9);
-    const steepSlipThreshold = 0.31; // sin(~18°)
+    const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
 
     if (this.parkingBrake) {
       this.speed += (0 - this.speed) * (1 - Math.exp(-12.0 * dt));
       if (Math.abs(this.speed) < 0.03) this.speed = 0;
     } else if (drivingForwardOrBack) {
-      // Smooth exponential acceleration & immediate drive start relative to tracks
-      const targetSpeed = throttle * TRACK_DRIVE_SPEED * pitchSlopeFactor * waterSlow;
-      this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-6.2 * dt));
-    } else if (Math.abs(downhillFwd) > steepSlipThreshold) {
-      const excessSlip = (Math.abs(downhillFwd) - steepSlipThreshold) * Math.sign(downhillFwd);
-      this.speed = (this.speed + excessSlip * 11.5 * dt) * Math.exp(-(2.4 + this.waterDepth * 1.4) * dt);
+      const excSlope = computeLongitudinalSlopeStep({
+        profile: VEHICLE_PHYSICS_CONFIG.excavator,
+        totalMassKg: this.getTotalMassKg(),
+        currentSpeedMs: this.speed,
+        throttle,
+        maxFwdSpeedMs: TRACK_DRIVE_SPEED,
+        maxRevSpeedMs: TRACK_DRIVE_SPEED,
+        downhillFwd,
+        normalY: this.slopeNormalScratch.y,
+        surfaceGripMul: weatherGrip,
+        waterDepth: this.waterDepth,
+        looseDepth: 0,
+        parkingBrake: false,
+        footBrake: false,
+        dt,
+      });
+      this.speed = excSlope.nextSpeedMs;
     } else {
-      // Smooth hydraulic coast-to-stop with zero jitter
-      this.speed *= Math.exp(-8.8 * dt);
-      if (Math.abs(this.speed) < 0.03) this.speed = 0;
+      const coastSlope = computeLongitudinalSlopeStep({
+        profile: VEHICLE_PHYSICS_CONFIG.excavator,
+        totalMassKg: this.getTotalMassKg(),
+        currentSpeedMs: this.speed,
+        throttle: 0,
+        maxFwdSpeedMs: TRACK_DRIVE_SPEED,
+        maxRevSpeedMs: TRACK_DRIVE_SPEED,
+        downhillFwd,
+        normalY: this.slopeNormalScratch.y,
+        surfaceGripMul: weatherGrip,
+        waterDepth: this.waterDepth,
+        looseDepth: 0,
+        parkingBrake: false,
+        footBrake: false,
+        dt,
+      });
+      this.speed = coastSlope.nextSpeedMs;
+      if (Math.abs(this.speed) < 0.03 && Math.abs(downhillFwd) < 0.31) this.speed = 0;
     }
 
     let vx = fwdX * this.speed;

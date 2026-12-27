@@ -364,6 +364,107 @@ export class VehicleManager {
     }
   }
 
+  private resolveDynamicMomentumCollisions(dt: number, collision: CollisionWorld): void {
+    const list = Array.from(this.vehicles.values());
+    const playerSeated = this.isVehicleSeated();
+
+    const getSpinePoints = (fp: ProtectedFootprint): { points: Array<[number, number]>; r: number } => {
+      if (fp.kind === 'circle') {
+        return { points: [[fp.x, fp.z]], r: fp.radius };
+      }
+      const r = Math.max(0.35, fp.halfWidth);
+      const offset = Math.max(0, fp.halfLength - r);
+      const s = Math.sin(fp.yawRad);
+      const c = Math.cos(fp.yawRad);
+      if (offset < 0.25) {
+        return { points: [[fp.x, fp.z]], r: Math.max(fp.halfWidth, fp.halfLength) * 0.92 };
+      }
+      return {
+        points: [
+          [fp.x + s * offset, fp.z + c * offset],
+          [fp.x, fp.z],
+          [fp.x - s * offset, fp.z - c * offset],
+        ],
+        r,
+      };
+    };
+
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.id === 'player' && (playerSeated || this.boardingState !== 'onFoot')) continue;
+      if (!a.getTotalMassKg || !a.getHorizontalVelocity) continue;
+      const colA = a.getCollider();
+      const spineA = getSpinePoints(colA);
+      const velA = a.getHorizontalVelocity();
+      const massA = Math.max(50, a.getTotalMassKg());
+      const invMassA = (a.isParkingBrakeOn?.() ? 0.35 : 1.0) / massA;
+      const aY = a.getTransform().position.y;
+
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (b.id === 'player' && (playerSeated || this.boardingState !== 'onFoot')) continue;
+        if (!b.getTotalMassKg || !b.getHorizontalVelocity) continue;
+        const bY = b.getTransform().position.y;
+        if (Math.abs(aY - bY) > 3.6) continue;
+
+        const colB = b.getCollider();
+        const velB = b.getHorizontalVelocity();
+
+        // Advance predicted contact slightly (+dt) along relative velocity so fast collisions transfer momentum BEFORE wall-stop
+        let bestHit: { nx: number; nz: number; pushX: number; pushZ: number } | null = null;
+        let bestMag = -1;
+        const pad = 0.16;
+        for (const [px, pz] of spineA.points) {
+          const predX = px + (velA.vx - velB.vx) * dt;
+          const predZ = pz + (velA.vz - velB.vz) * dt;
+          const push = collision.pushOutFromFootprint(predX, predZ, spineA.r + pad, colB);
+          if (push.hit) {
+            const dx = push.x - predX;
+            const dz = push.z - predZ;
+            const mag = Math.hypot(dx, dz);
+            if (mag > bestMag) {
+              bestMag = mag;
+              bestHit = { nx: push.nx, nz: push.nz, pushX: dx, pushZ: dz };
+            }
+          }
+        }
+        if (!bestHit) continue;
+
+        const massB = Math.max(50, b.getTotalMassKg());
+        const invMassB = (b.isParkingBrakeOn?.() ? 0.35 : 1.0) / massB;
+        const invSum = invMassA + invMassB;
+        if (invSum <= 0) continue;
+
+        // `push.nx, push.nz` points out from B toward A; `nAB` points from A -> B
+        const nABx = -bestHit.nx;
+        const nABz = -bestHit.nz;
+        const closingVel = (velA.vx - velB.vx) * nABx + (velA.vz - velB.vz) * nABz;
+
+        // Separate any overlap proportionally by inverse mass (zero interpenetration)
+        const realPen = Math.max(0, bestMag - pad);
+        if (realPen > 0.01) {
+          const sepA = realPen * (invMassA / invSum);
+          const sepB = realPen * (invMassB / invSum);
+          a.applyDepenetration?.(bestHit.nx * sepA, bestHit.nz * sepA);
+          b.applyDepenetration?.(-bestHit.nx * sepB, -bestHit.nz * sepB);
+        }
+
+        if (closingVel > 0.08) {
+          const minMass = Math.min(massA, massB);
+          const restitution = minMass <= 250 ? 0.42 : 0.22;
+          const impulseJ = ((1 + restitution) * closingVel) / invSum;
+          const dvAx = clamp(-impulseJ * invMassA * nABx, -16, 16);
+          const dvAz = clamp(-impulseJ * invMassA * nABz, -16, 16);
+          const dvBx = clamp(impulseJ * invMassB * nABx, -16, 16);
+          const dvBz = clamp(impulseJ * invMassB * nABz, -16, 16);
+
+          a.applyMomentumImpulse?.(dvAx, dvAz, closingVel, massB);
+          b.applyMomentumImpulse?.(dvBx, dvBz, closingVel, massA);
+        }
+      }
+    }
+  }
+
   fixedUpdate(
     dt: number,
     input: ControlInput,
@@ -388,6 +489,7 @@ export class VehicleManager {
       statusMessage = `Reset ${active.label}`;
     }
 
+    this.resolveDynamicMomentumCollisions(dt, collision);
     this.stepPassiveVehicles(dt, terrain, collision, active.id);
 
     const player = this.getWorkerPlayer();

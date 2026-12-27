@@ -1,4 +1,5 @@
 import { Quat, Vec3 } from 'playcanvas';
+import { GRAVITY_VECTOR_Y } from './physicsConfig';
 
 export interface WheelContactSpec {
   localX: number;
@@ -295,7 +296,7 @@ export function solveGroundSuspensionStep(
 
   // 4. Vertical integration: ballistic if airborne, damped coil spring when supported, hard stop at travel limit
   const targetRideY = Math.max(wheelAvgY - sag, minChassisY);
-  const gravity = cfg.gravity ?? -22;
+  const gravity = cfg.gravity ?? GRAVITY_VECTOR_Y;
 
   if (cfg.allowAirborne && state.posY > targetRideY + cfg.maxDroopM + 0.025) {
     state.grounded = false;

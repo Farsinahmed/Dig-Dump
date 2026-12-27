@@ -182,6 +182,19 @@ export interface IVehicle {
   /** World-space forward headlight beam origin, direction, and brake state. */
   getHeadlightPose?(): VehicleLightingState;
   updateLights?(mode: LightMode, isRealLightActive: boolean, ambientBeamStrength: number): void;
+  /** Total vehicle/character operating mass in kg (curb weight + current dirt load). */
+  getTotalMassKg?: () => number;
+  /** Current horizontal world velocity in m/s (for pairwise momentum collisions). */
+  getHorizontalVelocity?: () => { vx: number; vz: number };
+  /** Separates horizontal overlap proportionally by inverse mass (prevents interpenetration). */
+  applyDepenetration?: (dx: number, dz: number) => void;
+  /** Applies horizontal momentum impulse from colliding vehicle (never launches skyward). */
+  applyMomentumImpulse?: (
+    dvx: number,
+    dvz: number,
+    impactSpeedMs: number,
+    hitterMassKg: number,
+  ) => void;
   updateVisuals(dt: number): void;
   getTransform(): { position: Vec3; yaw: number; speedKmh: number };
   getCameraConfig(): CameraTargetConfig;

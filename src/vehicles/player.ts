@@ -23,6 +23,7 @@ import {
   sanitizeCharacterAppearance,
   type CharacterAppearance,
 } from './characterAppearance';
+import { GRAVITY_VECTOR_Y, VEHICLE_PHYSICS_CONFIG } from './physicsConfig';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type {
@@ -33,15 +34,16 @@ import type {
   VehicleSaveData,
 } from './types';
 
-const GRAVITY = -21;
+const GRAVITY = GRAVITY_VECTOR_Y;
 const WALK_SPEED = 1.6;
 const RUN_SPEED = 4.5;
 const AUTO_WALK_SPEED = 2.8;
-const JUMP_SPEED = 7.2;
+const JUMP_SPEED = 4.75;
 const PLAYER_RADIUS = 0.58;
 const PLAYER_HEIGHT = 1.75;
 const STANDING_HIP_Y = 0.80;
-const MIN_CLIMB_NORMAL_Y = 0.56;
+const MIN_CLIMB_NORMAL_Y = 0.78;
+const STEEP_SLIDE_NORMAL_Y = 0.72;
 const WALK_STRIDE_M = 1.32;
 const RUN_STRIDE_M = 2.58;
 
@@ -1292,16 +1294,33 @@ export class WorkerPlayer implements IVehicle {
       this.normalScratch,
     );
     const nextGroundY = nextQuery.height;
-    if (this.grounded && this.normalScratch.y < MIN_CLIMB_NORMAL_Y && nextGroundY > this.pos.y + 0.15) {
-      const nx2d = this.normalScratch.x;
-      const nz2d = this.normalScratch.z;
-      const nLen = Math.hypot(nx2d, nz2d) || 1;
-      const snx = nx2d / nLen;
-      const snz = nz2d / nLen;
-      const dot = this.vel.x * snx + this.vel.z * snz;
-      if (dot < 0) {
-        this.vel.x -= dot * snx;
-        this.vel.z -= dot * snz;
+    // Character slope physics: slow uphill progress, prevent climbing near-vertical walls, slide down very steep slopes
+    if (this.grounded && !this.isSwimming) {
+      const slopeFwd =
+        wishLen > 0.05
+          ? (this.normalScratch.x * (wishX / wishLen) + this.normalScratch.z * (wishZ / wishLen))
+          : 0;
+      if (slopeFwd < -0.22 && nextGroundY >= this.pos.y) {
+        const uphillSlow = clamp(1 - (Math.abs(slopeFwd) - 0.22) * 0.95, 0.36, 1.0);
+        this.vel.x *= uphillSlow;
+        this.vel.z *= uphillSlow;
+      }
+      if (this.normalScratch.y < MIN_CLIMB_NORMAL_Y && nextGroundY > this.pos.y + 0.12) {
+        const nx2d = this.normalScratch.x;
+        const nz2d = this.normalScratch.z;
+        const nLen = Math.hypot(nx2d, nz2d) || 1;
+        const snx = nx2d / nLen;
+        const snz = nz2d / nLen;
+        const dot = this.vel.x * snx + this.vel.z * snz;
+        if (dot < 0) {
+          this.vel.x -= dot * snx;
+          this.vel.z -= dot * snz;
+        }
+      }
+      if (this.normalScratch.y < STEEP_SLIDE_NORMAL_Y) {
+        const slideMul = clamp((STEEP_SLIDE_NORMAL_Y - this.normalScratch.y) * 18, 0.8, 7.5);
+        this.vel.x += this.normalScratch.x * slideMul * dt * 8;
+        this.vel.z += this.normalScratch.z * slideMul * dt * 8;
       }
     }
 
@@ -1724,6 +1743,44 @@ export class WorkerPlayer implements IVehicle {
     this.rightArmPivot.setLocalEulerAngles(-56, 0, 12);
     this.leftElbowPivot.setLocalEulerAngles(-38, 0, 0);
     this.rightElbowPivot.setLocalEulerAngles(-38, 0, 0);
+  }
+
+  getTotalMassKg(): number {
+    return VEHICLE_PHYSICS_CONFIG.player.baseMassKg;
+  }
+
+  getHorizontalVelocity(): { vx: number; vz: number } {
+    return { vx: this.vel.x, vz: this.vel.z };
+  }
+
+  applyDepenetration(dx: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  applyMomentumImpulse(
+    dvx: number,
+    dvz: number,
+    impactSpeedMs: number,
+    hitterMassKg: number,
+  ): void {
+    if (this.seated) return;
+    if (hitterMassKg >= 500 && impactSpeedMs >= 4.2 && this.fallPhase === 'none') {
+      const speedCap = Math.min(11, Math.hypot(dvx, dvz));
+      const ang = Math.atan2(dvx, dvz);
+      this.fallFromCrash(
+        this.pos.x,
+        this.pos.y + 0.15,
+        this.pos.z,
+        Math.sin(ang) * speedCap,
+        2.6,
+        Math.cos(ang) * speedCap,
+        this.yawDeg,
+      );
+      return;
+    }
+    this.vel.x = clamp(this.vel.x + dvx, -12, 12);
+    this.vel.z = clamp(this.vel.z + dvz, -12, 12);
   }
 
   getTransform(): { position: Vec3; yaw: number; speedKmh: number } {

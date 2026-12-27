@@ -1523,7 +1523,7 @@ export class CollisionWorld {
     vb.unlock();
   }
 
-  private pushOutFromFootprint(
+  pushOutFromFootprint(
     cx: number,
     cz: number,
     radius: number,

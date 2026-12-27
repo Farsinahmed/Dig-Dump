@@ -45,6 +45,11 @@ import {
   type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
+import {
+  GRAVITY_VECTOR_Y,
+  VEHICLE_PHYSICS_CONFIG,
+  computeLongitudinalSlopeStep,
+} from './physicsConfig';
 
 export const JEEP_CLIMB_CONFIG = {
   smallBumpStepM: 0.56,
@@ -80,11 +85,6 @@ const JEEP_WINDSHIELD = '#A7E2FA';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
-}
-
-function moveToward(cur: number, target: number, maxDelta: number): number {
-  if (Math.abs(target - cur) <= maxDelta) return target;
-  return cur + Math.sign(target - cur) * maxDelta;
 }
 
 /**
@@ -136,6 +136,9 @@ export class OffRoadJeep implements IVehicle {
   private windVx = 0;
   private windVz = 0;
   private windTime = 0;
+  private wheelSpinFactor = 0;
+  private engineStrainFactor = 0;
+  private seatedDriverPresent = false;
   private lastThrottle = 0;
   private lastSteer = 0;
   private verticalVel = 0;
@@ -526,12 +529,37 @@ export class OffRoadJeep implements IVehicle {
   } {
     const slopeStrain = clamp(Math.abs(this.pitchDeg) / 26, 0, 1);
     return {
-      loadStrain: clamp(slopeStrain * 0.55 + this.waterDepth * 0.5, 0, 1),
-      signedSpeed: this.speed,
+      loadStrain: clamp(Math.max(this.engineStrainFactor, slopeStrain * 0.55) + this.waterDepth * 0.5, 0, 1),
+      signedSpeed: this.speed + this.wheelSpinFactor * 9,
       throttle: this.lastThrottle,
-      skidIntensity: this.driftIntensity,
+      skidIntensity: Math.max(this.driftIntensity, this.wheelSpinFactor * 0.45),
       skidSurface: this.driftSurface,
     };
+  }
+
+  getTotalMassKg(): number {
+    return (
+      VEHICLE_PHYSICS_CONFIG.jeep.baseMassKg +
+      (this.seatedDriverPresent ? VEHICLE_PHYSICS_CONFIG.player.baseMassKg : 0)
+    );
+  }
+
+  getHorizontalVelocity(): { vx: number; vz: number } {
+    return { vx: this.velX, vz: this.velZ };
+  }
+
+  applyDepenetration(dx: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  applyMomentumImpulse(dvx: number, dvz: number): void {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    this.velX = clamp(this.velX + dvx, -26, 26);
+    this.velZ = clamp(this.velZ + dvz, -26, 26);
+    this.speed = this.velX * fwdX + this.velZ * fwdZ;
   }
 
   getDriftState(): {
@@ -614,10 +642,11 @@ export class OffRoadJeep implements IVehicle {
   }
 
   enter(): void {
-    // Managed by VehicleManager
+    this.seatedDriverPresent = true;
   }
 
   exit(): void {
+    this.seatedDriverPresent = false;
     this.speed *= 0.25;
   }
 
@@ -769,28 +798,51 @@ export class OffRoadJeep implements IVehicle {
       this.slopeNormalScratch,
     );
     const downhillFwd = this.slopeNormalScratch.x * fwdX0 + this.slopeNormalScratch.z * fwdZ0;
-    const slopePull = downhillFwd * 10.8;
 
     const prevSpeed = this.speed;
     if (this.parkingBrake || (footBrake && !driftBrakingSuppress)) {
-      this.speed = moveToward(this.speed, 0, 30 * dt);
-      if (Math.abs(slopePull) > 6.5 && !footBrake) {
-        this.speed += (slopePull - Math.sign(slopePull) * 6.5) * 0.25 * dt;
-      }
+      const slopeBraked = computeLongitudinalSlopeStep({
+        profile: VEHICLE_PHYSICS_CONFIG.jeep,
+        totalMassKg: this.getTotalMassKg(),
+        currentSpeedMs: this.speed,
+        throttle: 0,
+        maxFwdSpeedMs: maxFwdSpeed,
+        maxRevSpeedMs: maxRevSpeed,
+        downhillFwd,
+        normalY: this.slopeNormalScratch.y,
+        surfaceGripMul: weatherGrip,
+        waterDepth: this.waterDepth,
+        looseDepth,
+        parkingBrake: this.parkingBrake,
+        footBrake: footBrake && !driftBrakingSuppress,
+        dt,
+      });
+      this.speed = slopeBraked.nextSpeedMs;
+      this.wheelSpinFactor = 0;
+      this.engineStrainFactor = 0;
       this.velX = fwdX0 * this.speed;
       this.velZ = fwdZ0 * this.speed;
     } else if (!passive && (wantsDriftHold || this.driftIntensity > 0.04)) {
-      // Drift longitudinal thrust + surface-specific drag (throttle maintains corner speed cleanly)
-      const climbPenalty =
-        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * 0.025, 0.72, 1.0) : 1.0;
-      let curFwd = fwdVel0;
-      if (Math.abs(throttle) > 0.05) {
-        const target = throttle > 0 ? throttle * maxFwdSpeed * 0.94 : throttle * maxRevSpeed;
-        curFwd = moveToward(curFwd, target * climbPenalty, accel * 0.95 * dt);
-      } else {
-        curFwd *= Math.exp(-surfCfg.drag * dt);
-      }
-      curFwd += slopePull * 0.2 * dt;
+      const driftSlope = computeLongitudinalSlopeStep({
+        profile: VEHICLE_PHYSICS_CONFIG.jeep,
+        totalMassKg: this.getTotalMassKg(),
+        currentSpeedMs: fwdVel0,
+        throttle,
+        maxFwdSpeedMs: maxFwdSpeed * 0.94,
+        maxRevSpeedMs: maxRevSpeed,
+        downhillFwd,
+        normalY: this.slopeNormalScratch.y,
+        surfaceGripMul: weatherGrip * 0.92,
+        waterDepth: this.waterDepth,
+        looseDepth,
+        parkingBrake: false,
+        footBrake: false,
+        dt,
+      });
+      let curFwd =
+        Math.abs(throttle) > 0.05 ? driftSlope.nextSpeedMs : fwdVel0 * Math.exp(-surfCfg.drag * dt) + driftSlope.nextSpeedMs * 0.04;
+      this.wheelSpinFactor = driftSlope.wheelSpin;
+      this.engineStrainFactor = driftSlope.engineStrain;
 
       // Rotate vehicle yaw freely while velocity keeps sliding laterally
       if (Math.abs(steerInput) > 0.04 && Math.abs(curFwd) > 0.4) {
@@ -808,39 +860,37 @@ export class OffRoadJeep implements IVehicle {
       // Kick lateral momentum on active handbrake steer, recover progressive lateral grip on release
       let curLat = (this.velX * nlX + this.velZ * nlZ);
       if (wantsDriftHold) {
-        // Steering + handbrake initiates rear breakaway & allows angle modulation by steer + throttle
         curLat += steerInput * Math.max(0, curFwd) * 0.58 * dt;
         const capLat = Math.max(1.5, Math.abs(curFwd)) * Math.tan((surfCfg.maxSlipDeg * Math.PI) / 180);
         curLat = clamp(curLat, -capLat, capLat);
         curLat *= Math.exp(-surfCfg.latGrip * 0.35 * dt);
       } else {
-        // Smooth progressive grip recovery when handbrake is released
         curLat *= Math.exp(-surfCfg.latGrip * 2.2 * dt);
       }
 
       this.velX = nfX * curFwd + nlX * curLat;
       this.velZ = nfZ * curFwd + nlZ * curLat;
       this.speed = curFwd;
-    } else if (!passive && Math.abs(throttle) > 0.05) {
-      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
-      const climbPenalty =
-        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * 0.025, 0.72, 1.0) : 1.0;
-      this.speed = moveToward(this.speed, targetSpeed * climbPenalty, accel * dt);
-      this.speed += slopePull * 0.18 * dt;
-      if (Math.abs(this.speed) > 0.22 && Math.abs(steerInput) > 0.04) {
-        const speedFactor = clamp(Math.abs(this.speed) / 5.0, 0.3, 1.0);
-        const dirSign = this.speed >= 0 ? 1 : -1;
-        this.yawDeg -= steerInput * steerRate * speedFactor * dirSign * dt;
-      }
-      const nRad = (this.yawDeg * Math.PI) / 180;
-      this.velX = Math.sin(nRad) * this.speed;
-      this.velZ = Math.cos(nRad) * this.speed;
     } else {
-      const drag = Math.exp(-(0.62 + looseDepth * 0.75 + this.waterDepth * 1.5) * dt);
-      this.speed = (this.speed + slopePull * dt) * drag;
-      if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.9) {
-        this.speed = 0;
-      }
+      const slopeDrive = computeLongitudinalSlopeStep({
+        profile: VEHICLE_PHYSICS_CONFIG.jeep,
+        totalMassKg: this.getTotalMassKg(),
+        currentSpeedMs: this.speed,
+        throttle: passive ? 0 : throttle,
+        maxFwdSpeedMs: 22.0,
+        maxRevSpeedMs: 10.2,
+        downhillFwd,
+        normalY: this.slopeNormalScratch.y,
+        surfaceGripMul: weatherGrip,
+        waterDepth: this.waterDepth,
+        looseDepth,
+        parkingBrake: false,
+        footBrake: false,
+        dt,
+      });
+      this.speed = slopeDrive.nextSpeedMs;
+      this.wheelSpinFactor = slopeDrive.wheelSpin;
+      this.engineStrainFactor = slopeDrive.engineStrain;
       if (!passive && Math.abs(this.speed) > 0.22 && Math.abs(steerInput) > 0.04) {
         const speedFactor = clamp(Math.abs(this.speed) / 5.0, 0.3, 1.0);
         const dirSign = this.speed >= 0 ? 1 : -1;
@@ -850,6 +900,7 @@ export class OffRoadJeep implements IVehicle {
       this.velX = Math.sin(nRad) * this.speed;
       this.velZ = Math.cos(nRad) * this.speed;
     }
+    void accel;
 
     const activeYawRad = (this.yawDeg * Math.PI) / 180;
     const afwdX = Math.sin(activeYawRad);
@@ -976,7 +1027,7 @@ export class OffRoadJeep implements IVehicle {
           damperC: 9.5,
           rotSpringK: 52,
           rotDamperC: 9.0,
-          gravity: -21,
+          gravity: GRAVITY_VECTOR_Y,
           allowAirborne: true,
         },
         this.suspState,
@@ -992,7 +1043,7 @@ export class OffRoadJeep implements IVehicle {
     this.rollVel = this.suspState.rollVel;
 
     this.speedKmh = Math.hypot(this.velX, this.velZ) * 3.6;
-    this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
+    this.wheelSpinDeg += (((this.speed + this.wheelSpinFactor * 16) * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     // Emit surface-specific drift spray (mud clumps, wet splashes, dust clouds) + normal driving dust
     if (this.driftIntensity > 0.22 && this.particles) {

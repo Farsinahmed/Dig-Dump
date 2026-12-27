@@ -44,6 +44,12 @@ import {
   type LightMode,
   type VehicleLightingState,
 } from './vehicleLighting';
+import {
+  DIRT_DENSITY_KG_PER_M3,
+  GRAVITY_VECTOR_Y,
+  VEHICLE_PHYSICS_CONFIG,
+  computeLongitudinalSlopeStep,
+} from './physicsConfig';
 
 import { EXCAVATION_CONFIG } from './excavationConfig';
 
@@ -65,11 +71,6 @@ const STEEL_EDGE = '#4A525D';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
-}
-
-function moveToward(cur: number, target: number, maxDelta: number): number {
-  if (Math.abs(target - cur) <= maxDelta) return target;
-  return cur + Math.sign(target - cur) * maxDelta;
 }
 
 export interface LoaderTransferHost {
@@ -129,6 +130,8 @@ export class WheelLoader implements IVehicle {
   private scoopActive = false;
   private pourActive = false;
   private hydAudioRate = 0;
+  private wheelSpinFactor = 0;
+  private engineStrainFactor = 0;
   private dustTimer = 0;
   private particleTimer = 0;
 
@@ -633,10 +636,35 @@ export class WheelLoader implements IVehicle {
       hydRate: this.hydAudioRate,
       scraping: this.pushActive || this.scoopActive,
       pouring: this.pourActive,
-      loadStrain: clamp(loadFrac * 0.48 + slopeStrain * 0.48 + this.waterDepth * 0.55, 0, 1),
-      signedSpeed: this.speed,
+      loadStrain: clamp(
+        Math.max(this.engineStrainFactor, loadFrac * 0.48 + slopeStrain * 0.48) + this.waterDepth * 0.55,
+        0,
+        1,
+      ),
+      signedSpeed: this.speed + this.wheelSpinFactor * 6,
       throttle: this.lastThrottle,
     };
+  }
+
+  getTotalMassKg(): number {
+    return VEHICLE_PHYSICS_CONFIG.wheelLoader.baseMassKg + this.bucketM3 * DIRT_DENSITY_KG_PER_M3;
+  }
+
+  getHorizontalVelocity(): { vx: number; vz: number } {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    return { vx: Math.sin(yawRad) * this.speed, vz: Math.cos(yawRad) * this.speed };
+  }
+
+  applyDepenetration(dx: number, dz: number): void {
+    this.pos.x += dx;
+    this.pos.z += dz;
+  }
+
+  applyMomentumImpulse(dvx: number, dvz: number): void {
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const fwdX = Math.sin(yawRad);
+    const fwdZ = Math.cos(yawRad);
+    this.speed = clamp(this.speed + dvx * fwdX + dvz * fwdZ, -12, 16);
   }
 
   getCollider(): ProtectedFootprint {
@@ -834,13 +862,8 @@ export class WheelLoader implements IVehicle {
     if (water) {
       this.waterDepth = water.depth;
     }
-    const waterSlow = 1 / (1 + this.waterDepth * 0.92);
     const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
-    const sandFactor = clamp(1 - looseDepth * 0.14, 0.74, 1.0) * waterSlow * (0.7 + 0.3 * weatherGrip);
-
-    const maxFwdSpeed = (14.5 - loadFrac * 3.2) * sandFactor;
-    const maxRevSpeed = (8.2 - loadFrac * 1.4) * sandFactor;
-    const accel = (12.8 - loadFrac * 3.8) * sandFactor;
+    const accel = (12.8 - loadFrac * 3.8) * (1 / (1 + this.waterDepth * 0.92)) * (0.7 + 0.3 * weatherGrip);
 
     this.lastThrottle = passive ? 0 : throttle;
     this.lastSteer = passive ? 0 : steerInput;
@@ -864,26 +887,26 @@ export class WheelLoader implements IVehicle {
       this.slopeNormalScratch,
     );
     const downhillFwd = this.slopeNormalScratch.x * fwdX + this.slopeNormalScratch.z * fwdZ;
-    const slopePull = downhillFwd * (10.5 + loadFrac * 4.5);
-
-    if (this.parkingBrake || footBrake) {
-      this.speed = moveToward(this.speed, 0, 26 * dt);
-      if (Math.abs(slopePull) > 5.8 && !footBrake) {
-        this.speed += (slopePull - Math.sign(slopePull) * 5.8) * 0.32 * dt;
-      }
-    } else if (!passive && Math.abs(throttle) > 0.05) {
-      const targetSpeed = throttle > 0 ? throttle * maxFwdSpeed : throttle * maxRevSpeed;
-      const uphillPenalty =
-        throttle * slopePull < 0 ? clamp(1 - Math.abs(slopePull) * (0.04 + loadFrac * 0.025), 0.45, 1.0) : 1.0;
-      this.speed = moveToward(this.speed, targetSpeed * uphillPenalty, accel * dt);
-      this.speed += slopePull * 0.22 * dt;
-    } else {
-      const rollingDrag = Math.exp(-(0.7 + loadFrac * 0.35 + looseDepth * 1.1 + this.waterDepth * 1.7) * dt);
-      this.speed = (this.speed + slopePull * dt) * rollingDrag;
-      if (Math.abs(this.speed) < 0.05 && Math.abs(slopePull) < 0.85) {
-        this.speed = 0;
-      }
-    }
+    const loaderSlope = computeLongitudinalSlopeStep({
+      profile: VEHICLE_PHYSICS_CONFIG.wheelLoader,
+      totalMassKg: this.getTotalMassKg(),
+      currentSpeedMs: this.speed,
+      throttle: passive ? 0 : throttle,
+      maxFwdSpeedMs: 14.5 - loadFrac * 2.5,
+      maxRevSpeedMs: 8.2 - loadFrac * 1.1,
+      downhillFwd,
+      normalY: this.slopeNormalScratch.y,
+      surfaceGripMul: weatherGrip,
+      waterDepth: this.waterDepth,
+      looseDepth,
+      parkingBrake: this.parkingBrake,
+      footBrake: !passive && footBrake,
+      dt,
+    });
+    this.speed = loaderSlope.nextSpeedMs;
+    this.wheelSpinFactor = loaderSlope.wheelSpin;
+    this.engineStrainFactor = loaderSlope.engineStrain;
+    void accel;
 
     if (!passive && Math.abs(this.speed) > 0.2 && Math.abs(this.articulationDeg) > 1.0) {
       const turnDir = this.speed >= 0 ? 1 : -1;
@@ -990,7 +1013,7 @@ export class WheelLoader implements IVehicle {
           damperC: 9.5,
           rotSpringK: 44,
           rotDamperC: 8.5,
-          gravity: -21,
+          gravity: GRAVITY_VECTOR_Y,
           allowAirborne: true,
         },
         this.suspState,
@@ -1006,7 +1029,7 @@ export class WheelLoader implements IVehicle {
     this.rollVel = this.suspState.rollVel;
 
     this.speedKmh = Math.abs(this.speed) * 3.6;
-    this.wheelSpinDeg += ((this.speed * dt) / WHEEL_RADIUS) * (180 / Math.PI);
+    this.wheelSpinDeg += (((this.speed + this.wheelSpinFactor * 11) * dt) / WHEEL_RADIUS) * (180 / Math.PI);
 
     // Hydraulic boom raise/lower (PageUp/Down, Shift+Wheel, or Mobile Arm Up/Down)
     if (!passive) {
