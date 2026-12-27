@@ -297,6 +297,7 @@ export class HudController {
             <span><i style="background:#d8a24a"></i>Bridge</span>
             <span><i style="background:#df964a"></i>Quarry Base</span>
             <span><i style="background:#e89c52"></i>Bike Track</span>
+            <span><i style="background:#cd8650"></i>Off-Road Climb</span>
             <span><i style="background:#19c8c8"></i>Excavator</span>
             <span><i style="background:#f2ae1a"></i>Haul Truck</span>
             <span><i style="background:#f2a91a"></i>Wheel Loader</span>

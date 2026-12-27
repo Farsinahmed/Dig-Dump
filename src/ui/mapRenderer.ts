@@ -6,7 +6,12 @@ import {
   WATERFALL_POS,
   getRiverPathPoints,
 } from '../world/forestTerrain';
-import { getBikeAccessPathPolyline, getBikeTrackPolyline } from '../world/bikeTrackAndClimb';
+import {
+  OFFROAD_SUMMIT_CENTER,
+  getBikeAccessPathPolyline,
+  getBikeTrackPolyline,
+  getOffRoadClimbPolyline,
+} from '../world/bikeTrackAndClimb';
 
 export interface MapVehicleMarker {
   id: VehicleId;
@@ -185,6 +190,26 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     ctx.stroke();
   }
 
+  // Winding South Off-Road Climb Route & Summit Overlook
+  const climbPts = getOffRoadClimbPolyline(2);
+  if (climbPts.length > 1) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(104, 62, 30, 0.92)';
+    ctx.lineWidth = Math.max(2.2, 8.8 * pxPerMeter);
+    ctx.beginPath();
+    for (let i = 0; i < climbPts.length; i++) {
+      const m = toMap(climbPts[i].x, climbPts[i].z);
+      if (i === 0) ctx.moveTo(m.px, m.py);
+      else ctx.lineTo(m.px, m.py);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = '#cd8650';
+    ctx.lineWidth = Math.max(1.2, 5.2 * pxPerMeter);
+    ctx.stroke();
+  }
+
   // Riverbank & variable-width flowing river polygon + Terminal Lake
   const pts = getRiverPathPoints();
   if (pts.length > 1) {
@@ -249,9 +274,12 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     };
     label('Waterfall', wfPt, -wfR - 6);
     label('Quarry Base', basePt, -baseRad - 6);
-    label('Bike Track', toMap(-80, -88), -6);
-    label('Bridge', toMap(FOREST_BRIDGE.x, FOREST_BRIDGE.z), 15);
     label('Lake', toMap(LAKE_CENTER.x, LAKE_CENTER.z), 4);
+    if (viewSpanMeters < 1100) {
+      label('Bike Track', toMap(-80, -88), -6);
+      label('Summit Climb', toMap(OFFROAD_SUMMIT_CENTER.x, OFFROAD_SUMMIT_CENTER.z), 12);
+      label('Bridge', toMap(FOREST_BRIDGE.x, FOREST_BRIDGE.z), 15);
+    }
   }
 
   // Vehicle & Player Directional Markers

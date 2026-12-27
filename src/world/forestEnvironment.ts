@@ -36,7 +36,7 @@ import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator'
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
 import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
-import { getBikeTrackStaticProps } from './bikeTrackAndClimb';
+import { getBikeTrackStaticProps, getOffRoadClimbStaticProps } from './bikeTrackAndClimb';
 import {
   FOREST_BRIDGE,
   FOREST_CHUNKS_PER_SIDE,
@@ -1193,14 +1193,54 @@ export function buildForestEnvironment(
       climbable: false,
     });
   }
+  const qHorizCyl = new Quat().setFromEulerAngles(90, 0, 0);
+  const horizontalSlopeMat = (px: number, py: number, pz: number, yawDeg: number, pitchDeg = 0): Mat4 => {
+    const q = new Quat();
+    setSlopeRotationQuat(q, yawDeg, pitchDeg, 0);
+    q.mul(qHorizCyl);
+    const m = new Mat4();
+    m.setTRS(new Vec3(px, py, pz), q, new Vec3(1, 1, 1));
+    return m;
+  };
+  const slopeQuatMat = (
+    px: number,
+    py: number,
+    pz: number,
+    yawDeg: number,
+    pitchDeg: number,
+    rollDeg: number,
+  ): Mat4 => {
+    const q = new Quat();
+    setSlopeRotationQuat(q, yawDeg, pitchDeg, rollDeg);
+    const m = new Mat4();
+    m.setTRS(new Vec3(px, py, pz), q, new Vec3(1, 1, 1));
+    return m;
+  };
+  const sampleSlopePitchRoll = (wx: number, wz: number, yawDeg: number): { pitchDeg: number; rollDeg: number } => {
+    const eps = 1.1;
+    const yr = (yawDeg * Math.PI) / 180;
+    const fx = Math.sin(yr);
+    const fz = Math.cos(yr);
+    const rx = Math.cos(yr);
+    const rz = -Math.sin(yr);
+    const hF = terrain.sampleRawGroundHeight(wx + fx * eps, wz + fz * eps);
+    const hB = terrain.sampleRawGroundHeight(wx - fx * eps, wz - fz * eps);
+    const hR = terrain.sampleRawGroundHeight(wx + rx * eps, wz + rz * eps);
+    const hL = terrain.sampleRawGroundHeight(wx - rx * eps, wz - rz * eps);
+    const pitchDeg = (-Math.atan2(hF - hB, eps * 2) * 180) / Math.PI;
+    const rollDeg = (Math.atan2(hR - hL, eps * 2) * 180) / Math.PI;
+    return { pitchDeg, rollDeg };
+  };
+
   for (let i = 0; i < bikeTrackPropsData.logs.length; i++) {
     const lg = bikeTrackPropsData.logs[i];
     const gy = terrain.sampleRawGroundHeight(lg.x, lg.z);
     const logCyY = gy + lg.crownAboveGround - lg.radius;
+    const { pitchDeg } = sampleSlopePitchRoll(lg.x, lg.z, lg.yawDeg);
     const logGeom = new CylinderGeometry({ radius: lg.radius, height: lg.length, capSegments: 10 });
     trackPropParts.push({
       geometry: logGeom,
-      transform: trsMatrix(lg.x, logCyY, lg.z, 90, lg.yawDeg, 0),
+      transform: horizontalSlopeMat(lg.x, logCyY, lg.z, lg.yawDeg, pitchDeg),
       colorHex: '#7A5130',
     });
     collision.addStaticObstacle({
@@ -1221,7 +1261,7 @@ export function buildForestEnvironment(
   if (trackPropParts.length > 0) {
     bikeTrackPropsEntity.addComponent('render', {
       meshInstances: [new MeshInstance(mergeGeometries(device, trackPropParts, true), trackPropsMat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
   }
@@ -1241,10 +1281,11 @@ export function buildForestEnvironment(
       crackAmount: 0.85,
       detailLevel: 'low',
     });
-    const baseOffsetY = gy - 0.1 * rk.sy;
+    const baseOffsetY = gy - 0.14 * rk.sy;
+    const trkSlope = sampleSlopePitchRoll(rk.x, rk.z, rk.yawDeg);
     trackRockParts.push({
       geometry: built.geometry,
-      transform: trsMatrix(rk.x, baseOffsetY, rk.z, 0, rk.yawDeg, 0),
+      transform: slopeQuatMat(rk.x, baseOffsetY, rk.z, rk.yawDeg, trkSlope.pitchDeg, trkSlope.rollDeg),
     });
     collision.addStaticObstacle(
       CollisionWorld.createRockObbObstacle(
@@ -1253,8 +1294,8 @@ export function buildForestEnvironment(
         baseOffsetY,
         rk.z,
         rk.yawDeg,
-        0,
-        0,
+        trkSlope.pitchDeg,
+        trkSlope.rollDeg,
         1,
         1,
         1,
@@ -1266,11 +1307,95 @@ export function buildForestEnvironment(
   if (trackRockParts.length > 0) {
     bikeTrackRocksEntity.addComponent('render', {
       meshInstances: [new MeshInstance(mergeGeometries(device, trackRockParts, true), boulderMat)],
-      castShadows: true,
+      castShadows: false,
       receiveShadows: true,
     });
   }
   root.addChild(bikeTrackRocksEntity);
+
+  // 6d. South Off-Road Climb Props (exposed gnarled tree roots, embedded rocks & small climbable ledges)
+  const climbPropsData = getOffRoadClimbStaticProps();
+  const climbRootParts: GeometryPart[] = [];
+  for (let i = 0; i < climbPropsData.roots.length; i++) {
+    const rt = climbPropsData.roots[i];
+    const gy = terrain.sampleRawGroundHeight(rt.x, rt.z);
+    const rootCyY = gy + rt.crownAboveGround - rt.radius - 0.03;
+    const { pitchDeg } = sampleSlopePitchRoll(rt.x, rt.z, rt.yawDeg);
+    const rootGeom = new CylinderGeometry({ radius: rt.radius, height: rt.length, capSegments: 8 });
+    climbRootParts.push({
+      geometry: rootGeom,
+      transform: horizontalSlopeMat(rt.x, rootCyY, rt.z, rt.yawDeg, pitchDeg),
+      colorHex: '#634227',
+    });
+    collision.addStaticObstacle({
+      id: rt.id,
+      kind: 'obb',
+      x: rt.x,
+      z: rt.z,
+      halfWidth: rt.radius * 1.15,
+      halfLength: rt.length * 0.5,
+      yawRad: (rt.yawDeg * Math.PI) / 180,
+      minY: gy - 0.35,
+      maxY: gy + rt.crownAboveGround,
+      climbable: true,
+      topY: gy + rt.crownAboveGround,
+    });
+  }
+  const offRoadClimbRootsEntity = new Entity('OffRoadClimbRoots');
+  if (climbRootParts.length > 0) {
+    offRoadClimbRootsEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, climbRootParts, true), trackPropsMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+  }
+  root.addChild(offRoadClimbRootsEntity);
+
+  const climbRockParts: GeometryPart[] = [];
+  for (let i = 0; i < climbPropsData.rocks.length; i++) {
+    const rk = climbPropsData.rocks[i];
+    const gy = terrain.sampleRawGroundHeight(rk.x, rk.z);
+    const built = buildFracturedRockGeometry({
+      kind: rk.kind,
+      seed: 9700 + i * 37,
+      scaleX: rk.sx,
+      scaleY: rk.sy,
+      scaleZ: rk.sz,
+      mossAmount: rk.isLedge ? 0.08 : 0.14,
+      crackAmount: 0.88,
+      detailLevel: 'low',
+    });
+    const baseOffsetY = gy - (rk.isLedge ? 0.2 : 0.18) * rk.sy;
+    const clSlope = sampleSlopePitchRoll(rk.x, rk.z, rk.yawDeg);
+    climbRockParts.push({
+      geometry: built.geometry,
+      transform: slopeQuatMat(rk.x, baseOffsetY, rk.z, rk.yawDeg, clSlope.pitchDeg, clSlope.rollDeg),
+    });
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        rk.id,
+        rk.x,
+        baseOffsetY,
+        rk.z,
+        rk.yawDeg,
+        clSlope.pitchDeg,
+        clSlope.rollDeg,
+        1,
+        1,
+        1,
+        built.profile,
+      ),
+    );
+  }
+  const offRoadClimbRocksEntity = new Entity('OffRoadClimbRocks');
+  if (climbRockParts.length > 0) {
+    offRoadClimbRocksEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, climbRockParts, true), boulderMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+  }
+  root.addChild(offRoadClimbRocksEntity);
 
   // 7. Varied Instanced Forest Vegetation, Reeds, Rocks & Fallen Logs (streamed per 48m chunk)
   const treeTexMat = materials.getToonMaterial({
@@ -1578,7 +1703,7 @@ export function buildForestEnvironment(
           const wz = baseWz + rz * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
 
-          if (proc.clearingFactor > 0.22 || proc.trackBlend > 0.18 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.22 || proc.trackBlend > 0.18 || proc.climbBlend > 0.16 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
           if (proc.meadowFactor > 0.72 && hash2d(cx, cz, 99 + i) > 0.35) continue;
 
@@ -1644,7 +1769,7 @@ export function buildForestEnvironment(
             continue;
           }
 
-          if (proc.clearingFactor > 0.6 || proc.trackBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.6 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 6.5 && wx > 32 && wx < 116) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -1659,7 +1784,7 @@ export function buildForestEnvironment(
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
           if (nGrass < MAX_GRASS) grass.matrices.set(tmpMat.data, nGrass++ * 16);
 
-          if (i < 6 && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
+          if (i < 6 && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
             bushes.matrices.set(tmpMat.data, nBush++ * 16);
           }
         }
@@ -1669,7 +1794,7 @@ export function buildForestEnvironment(
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.35 || proc.trackBlend > 0.2 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.35 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -1729,7 +1854,7 @@ export function buildForestEnvironment(
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 471 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.28 || proc.trackBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.28 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 7.5 && wx > 30 && wx < 115) continue;
 
           terrain.sampleNormal(wx, wz, tmpNorm);
@@ -1861,6 +1986,9 @@ export function buildForestEnvironment(
       const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < 280;
       bikeTrackPropsEntity.enabled = nearBikeTrack;
       bikeTrackRocksEntity.enabled = nearBikeTrack;
+      const nearOffRoadClimb = Math.hypot(playerX - 8, playerZ - 58) < 240;
+      offRoadClimbRootsEntity.enabled = nearOffRoadClimb;
+      offRoadClimbRocksEntity.enabled = nearOffRoadClimb;
       breakableRocks.setActiveRange(playerX, playerZ);
       bridgeEntity.enabled =
         Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;

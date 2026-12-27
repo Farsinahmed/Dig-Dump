@@ -17,7 +17,7 @@ import type {
   TerrainSurface,
   WaterSample,
 } from './terrainTypes';
-import { sampleBikeTrack } from './bikeTrackAndClimb';
+import { sampleBikeTrack, sampleOffRoadClimb, sampleSouthHillsideCorridor } from './bikeTrackAndClimb';
 import { EXCAVATION_CONFIG } from '../vehicles/excavationConfig';
 
 export const FOREST_WORLD_SIZE = 2400;
@@ -65,6 +65,8 @@ const COLOR_ROCK = new Color().fromString('#7D7F80');
 const COLOR_QUARRY_GRAVEL = new Color().fromString('#8F918F');
 const COLOR_TRACK_DIRT = new Color().fromString('#B86D35');
 const COLOR_TRACK_BERM = new Color().fromString('#8A4A20');
+const COLOR_CLIMB_TRAIL = new Color().fromString('#AD6E3E');
+const COLOR_CLIMB_MUD = new Color().fromString('#553720');
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -401,6 +403,10 @@ export interface ProceduralSample {
   trackFactor: number;
   trackBermFactor: number;
   trackBlend: number;
+  climbRouteFactor: number;
+  climbMudFactor: number;
+  climbBlend: number;
+  climbCorridor: number;
 }
 
 /**
@@ -510,16 +516,20 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
 
   const isEastBridgeRoad = x > 14 && Math.abs(z) < 10.5;
   const nearWorkstation = x >= -31.0 && x <= -14.5 && z >= -28.0 && z <= -6.0;
+  const southHill = sampleSouthHillsideCorridor(x, z);
   const onQuarryArc = (x < 16 || Math.abs(z) > 13) && !isEastBridgeRoad && !nearWorkstation;
   if (onQuarryArc && baseDist > 24 && baseDist < 48) {
     // Irregular broken quarry bench ledges (varied heights with natural rock shelves)
-    const isRampGap = x > 4 && z > 12 && z < 26;
+    const isRampGap = (x > 4 && z > 12 && z < 26) || (z > 14 && x > -24 && southHill.corridorWeight > 0.25);
     if (!isRampGap) {
       const shelfWave = 0.82 + 0.34 * Math.sin(x * 0.19 - z * 0.17);
       const bench1 = smoothstep(25.5, 29.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
       const bench2 = smoothstep(32.5, 36.0, baseDist) * (1 - smoothstep(42.5, 47.0, baseDist));
       base = Math.max(base, 0.25 + (bench1 * 1.9 + bench2 * 2.15) * shelfWave);
     }
+  }
+  if (southHill.corridorWeight > 0.002) {
+    base = lerp(base, southHill.hillTargetHeight, southHill.corridorWeight);
   }
 
   // Guarantee completely flat quarry slab floor under the enlarged Vehicle Workshop & Outdoor Haul Paint Bay
@@ -567,21 +577,35 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     base = lerp(base, bikeTrack.targetHeight, bikeTrack.blendWeight);
   }
 
-  // Riverbed, bridge abutments, workstation slab, bike track surface, and solid waterfall cliff rock CANNOT be dug
+  // Sculpt Winding South Off-Road Climb Route above quarry base (18-25 deg + switchbacks + mud bog)
+  const offRoadClimb = sampleOffRoadClimb(x, z);
+  if (offRoadClimb.blendWeight > 0.002) {
+    base = lerp(base, offRoadClimb.targetHeight, offRoadClimb.blendWeight);
+  }
+
+  // Riverbed, bridge abutments, workstation slab, bike track surface, climb route, and waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
   const inRiverChannel = activeRiverDist <= activeRiverHalfW + 2.5;
   const isSolidCliff = waterfallBlocked || isHighlandZone;
 
+  const finalLoose =
+    offRoadClimb.mudFactor > 0.08
+      ? offRoadClimb.mudFactor * 0.65
+      : bikeTrack.blendWeight > 0.35 || offRoadClimb.blendWeight > 0.35
+        ? 0
+        : loose;
+
   return {
     base,
-    loose: bikeTrack.blendWeight > 0.35 ? 0 : loose,
+    loose: finalLoose,
     diggable:
       !nearBridgeAbutment &&
       !inRiverChannel &&
       !isSolidCliff &&
       !nearWorkstation &&
-      bikeTrack.diggable,
+      bikeTrack.diggable &&
+      offRoadClimb.diggable,
     clearingFactor,
     riverDist: activeRiverDist,
     riverHalfW: activeRiverHalfW,
@@ -591,6 +615,10 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     trackFactor: Math.max(bikeTrack.trackFactor, bikeTrack.pathFactor),
     trackBermFactor: bikeTrack.bermFactor,
     trackBlend: bikeTrack.blendWeight,
+    climbRouteFactor: offRoadClimb.routeFactor,
+    climbMudFactor: offRoadClimb.mudFactor,
+    climbBlend: offRoadClimb.blendWeight,
+    climbCorridor: southHill.corridorWeight,
   };
 }
 
@@ -1384,6 +1412,31 @@ export class ForestTerrain implements TerrainSurface {
       const baseRef = this.getOrCreateSparseChunk(rec.cx, rec.cz);
       baseRef.base.set(rec.base);
       baseRef.loose.set(rec.loose);
+
+      // Protect new Bike Track & redesigned South Off-Road Climb from stale pre-update saved chunk data
+      const side = this.vertsPerChunkSide;
+      const originX = -this.halfSize + rec.cx * FOREST_CHUNK_WORLD;
+      const originZ = -this.halfSize + rec.cz * FOREST_CHUNK_WORLD;
+      for (let lz = 0; lz < side; lz++) {
+        const wz = originZ + lz * this.cellSize;
+        for (let lx = 0; lx < side; lx++) {
+          const wx = originX + lx * this.cellSize;
+          const idx = lz * side + lx;
+          const proc = sampleProceduralForest(wx, wz);
+          const isProtectedRoad =
+            proc.trackBlend > 0.02 ||
+            proc.climbBlend > 0.02 ||
+            (proc.climbCorridor > 0.08 && wz > 21.5);
+          if (isProtectedRoad || !proc.diggable) {
+            baseRef.base[idx] = proc.base;
+            baseRef.initialBase[idx] = proc.base;
+            baseRef.diggable[idx] = proc.diggable ? 1 : 0;
+            if (!proc.diggable) {
+              baseRef.loose[idx] = proc.loose;
+            }
+          }
+        }
+      }
       baseRef.dirtyMesh = true;
     }
     this.rebuildVisiblePool(true);
@@ -1745,6 +1798,10 @@ export class ForestTerrain implements TerrainSurface {
 
         if (v.dugDepth > 0.14) {
           lerpColorBytes(COLOR_CLEARING, COLOR_DUG, smoothstep(0.1, 1.0, v.dugDepth), slot.colors, l4);
+        } else if (proc.climbMudFactor > 0.16) {
+          lerpColorBytes(COLOR_CLIMB_TRAIL, COLOR_CLIMB_MUD, clamp(proc.climbMudFactor * 1.25, 0, 1), slot.colors, l4);
+        } else if (proc.climbRouteFactor > 0.15) {
+          lerpColorBytes(COLOR_GRASS_LUSH, COLOR_CLIMB_TRAIL, clamp(proc.climbRouteFactor * 1.1, 0, 1), slot.colors, l4);
         } else if (v.loose > 0.2) {
           lerpColorBytes(COLOR_CLEARING, COLOR_LOOSE, smoothstep(0.15, 1.2, v.loose), slot.colors, l4);
         } else if (proc.trackBermFactor > 0.18 || proc.trackFactor > 0.16) {

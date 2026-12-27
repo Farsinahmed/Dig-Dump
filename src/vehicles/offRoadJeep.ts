@@ -712,7 +712,7 @@ export class OffRoadJeep implements IVehicle {
     }
     const waterSlow = 1 / (1 + this.waterDepth * 0.62);
     const weatherGrip = terrain.getWeatherGripFactor?.() ?? 1.0;
-    const mudGrip = clamp(1 - looseDepth * 0.08, 0.82, 1.0) * waterSlow * (0.72 + 0.28 * weatherGrip);
+    const mudGrip = clamp(1 - looseDepth * 0.22, 0.64, 1.0) * waterSlow * (0.7 + 0.3 * weatherGrip);
     this.driftSurface = this.detectSurfaceKind(looseDepth, weatherGrip);
     const surfCfg = JEEP_DRIFT_CONFIG.surfaces[this.driftSurface];
 

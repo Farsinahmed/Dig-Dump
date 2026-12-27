@@ -638,19 +638,388 @@ export function getBikeTrackStaticProps(sampleGroundHeight: (x: number, z: numbe
   return { logs, rocks, tyres };
 }
 
-// Section 3 stubs (populated in Off-road Slope Climb step)
-export function sampleOffRoadClimb(_x: number, _z: number): OffRoadClimbSample {
+// ---------------------------------------------------------------------------
+// Section 3: Winding South Off-Road Climb Route Above Base (SE Quarry Mouth -> Summit)
+// ---------------------------------------------------------------------------
+
+export interface OffRoadClimbLogOrRootProp {
+  id: string;
+  x: number;
+  z: number;
+  yawDeg: number;
+  radius: number;
+  length: number;
+  crownAboveGround: number;
+}
+
+export interface OffRoadClimbRockProp {
+  id: string;
+  x: number;
+  z: number;
+  yawDeg: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  kind: 'flatSlab' | 'wideOutcrop' | 'sharpChunk';
+  isLedge: boolean;
+}
+
+export const OFFROAD_SUMMIT_CENTER: Readonly<WorldPoint2D> = { x: 4, z: 94 };
+export const OFFROAD_CLIMB_HALF_WIDTH = 4.4; // 8.8m trail width (+ flares at switchbacks)
+
+const CLIMB_CONTROL_POINTS: readonly ControlPoint3D[] = [
+  { x: 14, y: 0.3, z: 18 },   // SE Quarry mouth exit (flat base approach)
+  { x: 18, y: 2.0, z: 26 },   // Entry transition ramp (~12 deg)
+  { x: 26, y: 6.8, z: 35 },   // Pitch 1 climb (~21 deg)
+  { x: 29, y: 11.3, z: 46 },  // Pitch 1b (~21.5 deg)
+  { x: 24, y: 11.7, z: 54 },  // Switchback 1 Hairpin flat rest bay entry
+  { x: 16, y: 12.2, z: 56 },  // Switchback 1 Hairpin flat rest bay exit (~3 deg across wide bend)
+  { x: 4, y: 16.9, z: 59 },   // Leg 2 traverse (~21 deg) + Muddy Bog patch
+  { x: -7, y: 21.8, z: 63 },  // Pitch 2 rocky climb (~22 deg)
+  { x: -16, y: 22.2, z: 71 }, // Switchback 2 Hairpin flat rest bay entry
+  { x: -12, y: 22.7, z: 78 }, // Switchback 2 Hairpin flat rest bay exit (~3 deg across wide bend)
+  { x: -2, y: 28.1, z: 87 },  // Final Summit Push (~22 deg) + small rock ledges
+  { x: 4, y: 29.0, z: 96 },   // Summit Overlook flat turnaround (~3 deg)
+];
+
+const CLIMB_LUT: Array<LutSample & { halfWidth: number; isRestPad: boolean }> = [];
+let CLIMB_TOTAL_LENGTH = 0;
+
+function buildClimbLut(): void {
+  const n = CLIMB_CONTROL_POINTS.length;
+  const raw: Array<{ x: number; y: number; z: number; segIdx: number }> = [];
+  const segSteps = 18;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = CLIMB_CONTROL_POINTS[Math.max(0, i - 1)];
+    const p1 = CLIMB_CONTROL_POINTS[i];
+    const p2 = CLIMB_CONTROL_POINTS[i + 1];
+    const p3 = CLIMB_CONTROL_POINTS[Math.min(n - 1, i + 2)];
+    const count = i === n - 2 ? segSteps + 1 : segSteps;
+    for (let j = 0; j < count; j++) {
+      const t = j / segSteps;
+      raw.push({
+        x: catmullRom1D(p0.x, p1.x, p2.x, p3.x, t),
+        y: catmullRom1D(p0.y, p1.y, p2.y, p3.y, t),
+        z: catmullRom1D(p0.z, p1.z, p2.z, p3.z, t),
+        segIdx: i + t,
+      });
+    }
+  }
+  let s = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const prev = raw[Math.max(0, i - 1)];
+    const cur = raw[i];
+    const next = raw[Math.min(raw.length - 1, i + 1)];
+    if (i > 0) s += Math.hypot(cur.x - prev.x, cur.z - prev.z);
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    const dirX = tx / tLen;
+    const dirZ = tz / tLen;
+    // Widen cleanly at Switchback 1 (23, 53), Switchback 2 (-14, 70), and Summit (4, 94)
+    const dSw1 = Math.hypot(cur.x - 23, cur.z - 53);
+    const dSw2 = Math.hypot(cur.x + 14, cur.z - 70);
+    const dSum = Math.hypot(cur.x - 4, cur.z - 94);
+    const restBoost = Math.max(
+      1 - smoothstep(4, 12, dSw1),
+      1 - smoothstep(4, 12, dSw2),
+      1 - smoothstep(5, 14, dSum),
+    );
+    const isRestPad = restBoost > 0.35 || Math.hypot(cur.x - 14, cur.z - 18) < 6;
+    const halfWidth = OFFROAD_CLIMB_HALF_WIDTH + restBoost * 2.8;
+    CLIMB_LUT.push({
+      s,
+      x: cur.x,
+      y: cur.y,
+      z: cur.z,
+      dirX,
+      dirZ,
+      outX: -dirZ,
+      outZ: dirX,
+      curvOut: 0,
+      halfWidth,
+      isRestPad,
+    });
+  }
+  CLIMB_TOTAL_LENGTH = s;
+}
+
+buildClimbLut();
+
+export const OFFROAD_CLIMB_TOTAL_LENGTH = CLIMB_TOTAL_LENGTH;
+
+export function getOffRoadClimbPointAtFraction(frac: number): {
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  outX: number;
+  outZ: number;
+  halfWidth: number;
+} {
+  const f = clamp(frac, 0, 1);
+  const targetS = f * CLIMB_TOTAL_LENGTH;
+  for (let i = 0; i < CLIMB_LUT.length - 1; i++) {
+    const a = CLIMB_LUT[i];
+    const b = CLIMB_LUT[i + 1];
+    if (targetS >= a.s && targetS <= b.s) {
+      const segLen = Math.max(1e-5, b.s - a.s);
+      const t = (targetS - a.s) / segLen;
+      return {
+        s: targetS,
+        x: lerp(a.x, b.x, t),
+        y: lerp(a.y, b.y, t),
+        z: lerp(a.z, b.z, t),
+        dirX: lerp(a.dirX, b.dirX, t),
+        dirZ: lerp(a.dirZ, b.dirZ, t),
+        outX: lerp(a.outX, b.outX, t),
+        outZ: lerp(a.outZ, b.outZ, t),
+        halfWidth: lerp(a.halfWidth, b.halfWidth, t),
+      };
+    }
+  }
+  const last = CLIMB_LUT[CLIMB_LUT.length - 1];
+  return last;
+}
+
+export function getOffRoadClimbWaypoints(): ControlPoint3D[] {
+  return CLIMB_CONTROL_POINTS.map((p) => ({ ...p }));
+}
+
+export function getOffRoadClimbPolyline(step = 3): WorldPoint2D[] {
+  const pts: WorldPoint2D[] = [];
+  for (let i = 0; i < CLIMB_LUT.length; i += step) {
+    pts.push({ x: CLIMB_LUT[i].x, z: CLIMB_LUT[i].z });
+  }
+  const last = CLIMB_LUT[CLIMB_LUT.length - 1];
+  pts.push({ x: last.x, z: last.z });
+  return pts;
+}
+
+/**
+ * Evaluates the winding South climb surface height, twin ruts, muddy bog patch,
+ * short steeper pitch undulations, and hillside blend mask.
+ */
+export function sampleOffRoadClimb(x: number, z: number): OffRoadClimbSample {
+  if (x < -46 || x > 58 || z < 10 || z > 130) {
+    return {
+      onRoute: false,
+      routeFactor: 0,
+      mudFactor: 0,
+      rutFactor: 0,
+      targetHeight: 0,
+      blendWeight: 0,
+      diggable: true,
+    };
+  }
+
+  let bestIdx = 0;
+  let bestDistSq = Infinity;
+  let bestT = 0;
+  let bestX = CLIMB_LUT[0].x;
+  let bestZ = CLIMB_LUT[0].z;
+
+  for (let i = 0; i < CLIMB_LUT.length - 1; i++) {
+    const a = CLIMB_LUT[i];
+    const b = CLIMB_LUT[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + abz * abz || 1e-6;
+    const t = clamp(((x - a.x) * abx + (z - a.z) * abz) / abLenSq, 0, 1);
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestIdx = i;
+      bestT = t;
+      bestX = px;
+      bestZ = pz;
+    }
+  }
+
+  const a = CLIMB_LUT[bestIdx];
+  const b = CLIMB_LUT[bestIdx + 1];
+  const s = lerp(a.s, b.s, bestT);
+  const frac = s / Math.max(1, CLIMB_TOTAL_LENGTH);
+  const centerY = lerp(a.y, b.y, bestT);
+  const outX = lerp(a.outX, b.outX, bestT);
+  const outZ = lerp(a.outZ, b.outZ, bestT);
+  const halfW = lerp(a.halfWidth, b.halfWidth, bestT);
+  const dist = Math.sqrt(bestDistSq);
+  const signedLat = (x - bestX) * outX + (z - bestZ) * outZ;
+
+  // Summit turnaround disk at (4, 94) widens cleanly to radius 11 m
+  const summitDist = Math.hypot(x - OFFROAD_SUMMIT_CENTER.x, z - OFFROAD_SUMMIT_CENTER.z);
+  const effDist = Math.min(dist, Math.max(0, summitDist - 5.2));
+  const blendWeight =
+    (1 - smoothstep(halfW + 1.5, halfW + 12.0, effDist)) *
+    smoothstep(14.5, 20.5, z);
+
+  if (blendWeight <= 0.002) {
+    return {
+      onRoute: false,
+      routeFactor: 0,
+      mudFactor: 0,
+      rutFactor: 0,
+      targetHeight: 0,
+      blendWeight: 0,
+      diggable: true,
+    };
+  }
+
+  const routeFactor =
+    (1 - smoothstep(halfW - 0.3, halfW + 1.6, effDist)) *
+    smoothstep(14.5, 20.0, z);
+
+  // Subtle short steeper pitch waves (creates brief 26-29 deg pushes separated by gentler sections)
+  // Suppressed on Switchback 1 (frac ~0.36), Switchback 2 (frac ~0.72), Summit (frac > 0.90), and entry (< 0.08)
+  const restSuppress =
+    1 -
+    Math.max(
+      1 - smoothstep(0.04, 0.10, frac),
+      smoothstep(0.89, 0.95, frac),
+      1 - smoothstep(0.04, 0.09, Math.abs(frac - 0.36)),
+      1 - smoothstep(0.04, 0.09, Math.abs(frac - 0.72)),
+    );
+  const pitchWave = Math.sin(s * 0.22) * 0.22 * restSuppress;
+  const trailBump = Math.sin(s * 0.55 + signedLat * 0.4) * 0.09 * restSuppress * routeFactor;
+
+  // Twin wheel ruts offset around +/- 1.35 m along climbing stretches (subtle concave tracks)
+  const rutEnvL = Math.exp(-((signedLat - 1.35) * (signedLat - 1.35)) / 0.42);
+  const rutEnvR = Math.exp(-((signedLat + 1.35) * (signedLat + 1.35)) / 0.42);
+  const rutRaw = Math.max(rutEnvL, rutEnvR) * restSuppress * routeFactor;
+  const rutDepth = rutRaw * 0.17;
+
+  // Muddy bog patch along Leg 2 (~frac 0.47 .. 0.57 near (9, 57))
+  const mudLon = smoothstep(0.45, 0.49, frac) * (1 - smoothstep(0.55, 0.59, frac));
+  const mudFactor = clamp(mudLon * (1 - smoothstep(halfW * 0.55, halfW + 0.8, dist)), 0, 1);
+  const mudSag = mudFactor * 0.16;
+
+  // Side shoulder camber lip (slight natural earth bank outer side)
+  const targetHeight = centerY + pitchWave + trailBump - rutDepth - mudSag;
+
+  const protectRoad = effDist < halfW + 3.0 && z >= 16;
+
   return {
-    onRoute: false,
-    routeFactor: 0,
-    mudFactor: 0,
-    rutFactor: 0,
-    targetHeight: 0,
-    blendWeight: 0,
-    diggable: true,
+    onRoute: routeFactor > 0.25,
+    routeFactor,
+    mudFactor,
+    rutFactor: clamp(rutRaw, 0, 1),
+    targetHeight,
+    blendWeight,
+    diggable: !protectRoad,
   };
 }
 
-export function getOffRoadClimbPolyline(): WorldPoint2D[] {
-  return [];
+/**
+ * Computes broad hillside baseline mask for the South Climb corridor above base (z > 14),
+ * converting the former 45-degree cliff wall into a natural 16-24 degree forested ridge.
+ */
+export function sampleSouthHillsideCorridor(x: number, z: number): {
+  corridorWeight: number;
+  hillTargetHeight: number;
+} {
+  if (z < 12 || z > 158 || x < -68 || x > 74) {
+    return { corridorWeight: 0, hillTargetHeight: 0 };
+  }
+  const baseDist = Math.hypot(x, z);
+  const latFactor =
+    (1 - smoothstep(34, 72, Math.abs(x - 8))) *
+    smoothstep(21.5, 29.5, z) *
+    smoothstep(24, 30, baseDist) *
+    (1 - smoothstep(110, 158, z));
+  if (latFactor <= 0.002) {
+    return { corridorWeight: 0, hillTargetHeight: 0 };
+  }
+  // Smooth continuous slope rising from 0.25 at z=16 to 29.3 at z=94 (Summit Overlook), tapering cleanly down to forest hills behind z=94..152
+  const riseT = smoothstep(16, 94, z);
+  const backFalloff = 1 - smoothstep(98, 154, z);
+  const ridgeLat = 1 - smoothstep(20, 68, Math.abs(x - 7));
+  const undulation = Math.sin(x * 0.08 + 0.5) * Math.cos(z * 0.07 - 0.3) * 1.1;
+  const target = lerp(0.25, 28.8 * backFalloff + 15.8 * (1 - backFalloff), riseT * (0.45 + 0.55 * ridgeLat)) + undulation * riseT;
+  return {
+    corridorWeight: clamp(latFactor, 0, 1),
+    hillTargetHeight: target,
+  };
+}
+
+/**
+ * Deterministic embedded climb rocks, exposed gnarled tree roots, and small stepped rock ledges
+ * along the South off-road climb route (keeping main driving line passable for Loader & Excavator).
+ */
+export function getOffRoadClimbStaticProps(): {
+  roots: OffRoadClimbLogOrRootProp[];
+  rocks: OffRoadClimbRockProp[];
+} {
+  const roots: OffRoadClimbLogOrRootProp[] = [];
+  const rocks: OffRoadClimbRockProp[] = [];
+
+  // Exposed gnarled tree roots along wooded trail shoulders
+  const rootDefs: ReadonlyArray<{ frac: number; lat: number; yawOff: number; len: number; rad: number }> = [
+    { frac: 0.19, lat: -2.4, yawOff: 58, len: 3.1, rad: 0.17 },
+    { frac: 0.30, lat: 2.3, yawOff: -52, len: 3.4, rad: 0.19 },
+    { frac: 0.55, lat: -2.1, yawOff: 64, len: 3.2, rad: 0.18 },
+    { frac: 0.65, lat: 2.2, yawOff: -68, len: 3.0, rad: 0.17 },
+    { frac: 0.80, lat: -2.0, yawOff: 55, len: 3.5, rad: 0.2 },
+  ];
+  for (let i = 0; i < rootDefs.length; i++) {
+    const rd = rootDefs[i];
+    const pt = getOffRoadClimbPointAtFraction(rd.frac);
+    const trailYaw = (Math.atan2(pt.dirX, pt.dirZ) * 180) / Math.PI;
+    roots.push({
+      id: `climb-root-${i}`,
+      x: pt.x + pt.outX * rd.lat,
+      z: pt.z + pt.outZ * rd.lat,
+      yawDeg: trailYaw + rd.yawOff,
+      radius: rd.rad,
+      length: rd.len,
+      crownAboveGround: rd.rad * 1.12,
+    });
+  }
+
+  // Embedded side rocks + 3 small stepped climbable ledges on steeper rock pitches
+  const rockDefs: ReadonlyArray<{
+    frac: number;
+    lat: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    yawOff: number;
+    kind: 'flatSlab' | 'wideOutcrop' | 'sharpChunk';
+    isLedge: boolean;
+  }> = [
+    // Small climbable rock ledges (step height <= 0.32m so Jeep, Bikes, Loader, Excavator climb smoothly)
+    { frac: 0.25, lat: 0.3, sx: 3.2, sy: 0.34, sz: 1.5, yawOff: 8, kind: 'flatSlab', isLedge: true },
+    { frac: 0.61, lat: -0.2, sx: 3.4, sy: 0.36, sz: 1.6, yawOff: -6, kind: 'flatSlab', isLedge: true },
+    { frac: 0.85, lat: 0.2, sx: 3.3, sy: 0.38, sz: 1.7, yawOff: 5, kind: 'flatSlab', isLedge: true },
+    // Embedded boulder ribs along sides of trail
+    { frac: 0.14, lat: 2.9, sx: 1.6, sy: 0.38, sz: 1.3, yawOff: 35, kind: 'wideOutcrop', isLedge: false },
+    { frac: 0.34, lat: -2.8, sx: 1.7, sy: 0.42, sz: 1.4, yawOff: -42, kind: 'sharpChunk', isLedge: false },
+    { frac: 0.44, lat: 2.6, sx: 1.5, sy: 0.36, sz: 1.3, yawOff: 19, kind: 'wideOutcrop', isLedge: false },
+    { frac: 0.68, lat: 2.7, sx: 1.8, sy: 0.44, sz: 1.4, yawOff: -28, kind: 'sharpChunk', isLedge: false },
+    { frac: 0.77, lat: -2.6, sx: 1.6, sy: 0.38, sz: 1.3, yawOff: 65, kind: 'wideOutcrop', isLedge: false },
+    { frac: 0.91, lat: 2.8, sx: 1.7, sy: 0.40, sz: 1.5, yawOff: -55, kind: 'wideOutcrop', isLedge: false },
+  ];
+
+  for (let i = 0; i < rockDefs.length; i++) {
+    const rk = rockDefs[i];
+    const pt = getOffRoadClimbPointAtFraction(rk.frac);
+    const trailYaw = (Math.atan2(pt.dirX, pt.dirZ) * 180) / Math.PI;
+    rocks.push({
+      id: rk.isLedge ? `climb-ledge-${i}` : `climb-rock-${i}`,
+      x: pt.x + pt.outX * rk.lat,
+      z: pt.z + pt.outZ * rk.lat,
+      yawDeg: trailYaw + rk.yawOff,
+      sx: rk.sx,
+      sy: rk.sy,
+      sz: rk.sz,
+      kind: rk.kind,
+      isLedge: rk.isLedge,
+    });
+  }
+
+  return { roots, rocks };
 }
