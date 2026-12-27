@@ -638,6 +638,11 @@ export class InputManager {
 
     const moveX = Math.max(-1, Math.min(1, kx + this.joyX));
     const moveZ = Math.max(-1, Math.min(1, kz + this.joyY));
+    const kbHasMove = kx !== 0 || kz !== 0;
+    const kbSprint =
+      this.keys.has(b.sprint) || (b.sprint === 'ShiftLeft' && this.keys.has('ShiftRight'));
+    const joyMag = Math.hypot(this.joyX, this.joyY);
+    const sprintHeld = kbHasMove ? kbSprint : joyMag >= 0.68 ? true : kbSprint;
 
     // If user holds right mouse stationary (<6px) past orbit threshold in Excavator mode, trigger Drop + pour hold
     if (
@@ -679,6 +684,7 @@ export class InputManager {
       moveZ,
       jumpHeld: this.keys.has(b.jump) || this.touchJumpHeld,
       driftHeld: this.keys.has(b.jump) || this.keys.has('Space') || this.touchDriftHeld,
+      sprintHeld,
       jumpJustPressed: this.jumpQueued,
       actionHeld: this.keys.has('KeyE') || this.mouseLeftHeld || this.touchActionHeld,
       actionJustPressed: this.actionQueued,

@@ -3,6 +3,7 @@ export type KeyActionId =
   | 'moveBack'
   | 'moveLeft'
   | 'moveRight'
+  | 'sprint'
   | 'enterExit'
   | 'jump'
   | 'brake'
@@ -26,6 +27,7 @@ export const KEY_ACTION_LIST: readonly KeyActionMeta[] = [
   { id: 'moveBack', label: 'Move Backward', defaultCode: 'KeyS' },
   { id: 'moveLeft', label: 'Move Left / Steer Left', defaultCode: 'KeyA' },
   { id: 'moveRight', label: 'Move Right / Steer Right', defaultCode: 'KeyD' },
+  { id: 'sprint', label: 'Sprint / Run', defaultCode: 'ShiftLeft' },
   { id: 'enterExit', label: 'Enter / Exit Vehicle', defaultCode: 'KeyF' },
   { id: 'jump', label: 'Jump / Hop', defaultCode: 'Space' },
   { id: 'brake', label: 'Parking Brake', defaultCode: 'KeyB' },
@@ -43,6 +45,7 @@ export function createDefaultKeyBindings(): KeyBindingsMap {
     moveBack: 'KeyS',
     moveLeft: 'KeyA',
     moveRight: 'KeyD',
+    sprint: 'ShiftLeft',
     enterExit: 'KeyF',
     jump: 'Space',
     brake: 'KeyB',
@@ -142,6 +145,7 @@ export function applyBindingsToHint(hint: string, b: KeyBindingsMap): string {
   const replacements: Record<string, string> = {
     'WASD/Arrows': `${moveLabel}/Arrows`,
     WASD: moveLabel,
+    Shift: formatKeyCode(b.sprint),
     Space: formatKeyCode(b.jump),
     B: formatKeyCode(b.brake),
     L: formatKeyCode(b.lights),
@@ -153,7 +157,7 @@ export function applyBindingsToHint(hint: string, b: KeyBindingsMap): string {
     P: formatKeyCode(b.photo),
   };
   return hint.replace(
-    /\b(WASD\/Arrows|WASD|Space|B|L|H|F|R|C|X|P)\b/g,
+    /\b(WASD\/Arrows|WASD|Shift|Space|B|L|H|F|R|C|X|P)\b/g,
     (tok) => replacements[tok] ?? tok,
   );
 }

@@ -32,6 +32,8 @@ export interface ControlInput {
   jumpHeld: boolean;
   /** True while Space / Handbrake / mobile Drift button is held for Jeep drifting. */
   driftHeld?: boolean;
+  /** True while Sprint (rebindable Shift) is held or mobile joystick is pushed past run threshold. */
+  sprintHeld?: boolean;
   /** Edge-triggered jump press for the current fixed step. */
   jumpJustPressed: boolean;
   /** True while E / Dig button / primary pointer hold is active. */

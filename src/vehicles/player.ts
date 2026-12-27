@@ -1,4 +1,5 @@
 import {
+  AppBase,
   CapsuleGeometry,
   ConeGeometry,
   CylinderGeometry,
@@ -33,13 +34,16 @@ import type {
 } from './types';
 
 const GRAVITY = -21;
-const RUN_SPEED = 7.6;
-const AUTO_WALK_SPEED = 6.8;
+const WALK_SPEED = 1.6;
+const RUN_SPEED = 4.5;
+const AUTO_WALK_SPEED = 2.8;
 const JUMP_SPEED = 7.2;
 const PLAYER_RADIUS = 0.58;
 const PLAYER_HEIGHT = 1.75;
 const STANDING_HIP_Y = 0.80;
 const MIN_CLIMB_NORMAL_Y = 0.56;
+const WALK_STRIDE_M = 1.32;
+const RUN_STRIDE_M = 2.58;
 
 export type WorkerVisualPose =
   | 'standing'
@@ -102,6 +106,13 @@ export class WorkerPlayer implements IVehicle {
   private speedKmh = 0;
   private lastMoveX = 0;
   private lastMoveZ = 0;
+  private idleTimeSec = 0;
+  private gaitBlend = 0;
+  private runBlend = 0;
+  private yawRateDeg = 0;
+  private accelLeanDeg = 0;
+  private groundSlopePitchDeg = 0;
+  private groundSlopeRollDeg = 0;
   private seated = false;
   private fallPhase: 'none' | 'flying' | 'down' | 'getup' = 'none';
   private fallTimer = 0;
@@ -530,6 +541,7 @@ export class WorkerPlayer implements IVehicle {
     );
 
     const setRenderMesh = (pivot: Entity, mesh: Mesh, shadows: boolean) => {
+      if (!AppBase.getApplication()) return;
       if (pivot.render) {
         pivot.render.meshInstances = [new MeshInstance(mesh, this.workerMat)];
       } else {
@@ -790,7 +802,10 @@ export class WorkerPlayer implements IVehicle {
 
     const horizSpeed = Math.hypot(this.pos.x - prevX, this.pos.z - prevZ) / Math.max(dt, 1e-4);
     this.speedKmh = horizSpeed * 3.6;
-    this.walkPhase += Math.max(2.2, horizSpeed) * dt * 2.1;
+    this.gaitBlend = lerp(this.gaitBlend, clamp(horizSpeed / 1.1, 0, 1), 1 - Math.exp(-12 * dt));
+    this.runBlend = lerp(this.runBlend, clamp((horizSpeed - 2.1) / 2.0, 0, 1), 1 - Math.exp(-10 * dt));
+    const stride = lerp(WALK_STRIDE_M, RUN_STRIDE_M, this.runBlend);
+    this.walkPhase += (horizSpeed / stride) * Math.PI * 2 * dt;
     return Math.hypot(targetX - this.pos.x, targetZ - this.pos.z) <= 0.48;
   }
 
@@ -801,6 +816,7 @@ export class WorkerPlayer implements IVehicle {
     collision: CollisionWorld,
     otherVehicles: readonly DynamicVehicleCollider[],
   ): void {
+    this.idleTimeSec += dt;
     if (this.fallPhase !== 'none') {
       this.stepFallState(dt, terrain, collision, otherVehicles);
       return;
@@ -838,16 +854,25 @@ export class WorkerPlayer implements IVehicle {
 
     let targetVx = 0;
     let targetVz = 0;
+    const prevYawDeg = this.yawDeg;
     if (wishLen > 0.05) {
       const dirX = wishX / wishLen;
       const dirZ = wishZ / wishLen;
       const mag = Math.min(1, wishLen);
-      targetVx = dirX * RUN_SPEED * speedScale * mag;
-      targetVz = dirZ * RUN_SPEED * speedScale * mag;
+      const isSprinting = Boolean(input.sprintHeld);
+      const baseSpeed = isSprinting
+        ? lerp(WALK_SPEED, RUN_SPEED, mag >= 0.82 ? 1 : clamp((mag - 0.5) / 0.35, 0.72, 1))
+        : WALK_SPEED * (mag >= 0.55 ? 1 : clamp(mag / 0.55, 0.38, 1));
+      targetVx = dirX * baseSpeed * speedScale;
+      targetVz = dirZ * baseSpeed * speedScale;
 
       const targetYaw = (Math.atan2(dirX, dirZ) * 180) / Math.PI;
-      this.yawDeg = lerpAngleDeg(this.yawDeg, targetYaw, 1 - Math.exp(-14 * dt));
+      const turnRate = isSprinting ? 9.5 : 11.5;
+      this.yawDeg = lerpAngleDeg(this.yawDeg, targetYaw, 1 - Math.exp(-turnRate * dt));
     }
+    const rawYawDiff = ((this.yawDeg - prevYawDeg + 540) % 360) - 180;
+    const instYawRate = dt > 1e-4 ? rawYawDiff / dt : 0;
+    this.yawRateDeg = lerp(this.yawRateDeg, instYawRate, 1 - Math.exp(-10 * dt));
 
     if (water && waterDepth > 0.2 && water.flowSpeed > 0.02) {
       const currentFactor = this.isSwimming ? 1.0 : clamp((waterDepth - 0.15) * 0.75, 0, 0.7);
@@ -855,10 +880,21 @@ export class WorkerPlayer implements IVehicle {
       targetVz += water.flowZ * water.flowSpeed * currentFactor;
     }
 
-    const accel = this.isSwimming ? 5.5 : this.grounded ? 16 : 6;
+    const prevSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const targetSpeed = Math.hypot(targetVx, targetVz);
+    const accel = this.isSwimming
+      ? 5.5
+      : this.grounded
+        ? targetSpeed < prevSpeed
+          ? 13.5
+          : 9.0
+        : 5.0;
     const blend = 1 - Math.exp(-accel * dt);
     this.vel.x += (targetVx - this.vel.x) * blend;
     this.vel.z += (targetVz - this.vel.z) * blend;
+    const nextSpeed = Math.hypot(this.vel.x, this.vel.z);
+    const accelDelta = dt > 1e-4 ? clamp((nextSpeed - prevSpeed) / dt, -8, 12) : 0;
+    this.accelLeanDeg = lerp(this.accelLeanDeg, accelDelta * 0.55, 1 - Math.exp(-9 * dt));
 
     const nextX = this.pos.x + this.vel.x * dt;
     const nextZ = this.pos.z + this.vel.z * dt;
@@ -935,13 +971,28 @@ export class WorkerPlayer implements IVehicle {
     }
 
     this.pos.y += this.vel.y * dt;
-    const groundY = collision.queryGroundSurface(
+    const groundInfo = collision.queryGroundSurface(
       terrain,
       this.pos.x,
       this.pos.z,
       this.pos.y,
       0.52,
-    ).height;
+      this.normalScratch,
+    );
+    const groundY = groundInfo.height;
+    // Project surface slope into player-local forward & right space for foot & stance planting
+    const yawRad = (this.yawDeg * Math.PI) / 180;
+    const pFwdX = Math.sin(yawRad);
+    const pFwdZ = Math.cos(yawRad);
+    const pRightX = Math.cos(yawRad);
+    const pRightZ = -Math.sin(yawRad);
+    const slopeFwdDot = this.normalScratch.x * pFwdX + this.normalScratch.z * pFwdZ;
+    const slopeRightDot = this.normalScratch.x * pRightX + this.normalScratch.z * pRightZ;
+    const targetSlopePitch = clamp(Math.asin(clamp(-slopeFwdDot, -0.75, 0.75)) * (180 / Math.PI), -28, 28);
+    const targetSlopeRoll = clamp(Math.asin(clamp(slopeRightDot, -0.65, 0.65)) * (180 / Math.PI), -22, 22);
+    this.groundSlopePitchDeg = lerp(this.groundSlopePitchDeg, targetSlopePitch, 1 - Math.exp(-12 * dt));
+    this.groundSlopeRollDeg = lerp(this.groundSlopeRollDeg, targetSlopeRoll, 1 - Math.exp(-12 * dt));
+
     if (this.isSwimming && water) {
       if (this.pos.y <= groundY) {
         this.pos.y = groundY;
@@ -959,18 +1010,23 @@ export class WorkerPlayer implements IVehicle {
       this.grounded = false;
     }
 
-    const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
-    this.speedKmh = horizSpeed * 3.6;
-    if ((this.grounded || this.isSwimming) && horizSpeed > 0.3) {
-      this.walkPhase += horizSpeed * dt * (this.isSwimming ? 2.6 : 2.1);
+    const horizSpeed = Math.hypot(this.pos.x - prevX, this.pos.z - prevZ) / Math.max(dt, 1e-4);
+    this.speedKmh = Math.hypot(this.vel.x, this.vel.z) * 3.6;
+    const activeRun = clamp((horizSpeed - 2.15) / 2.0, 0, 1);
+    const activeGait = this.grounded || this.isSwimming ? clamp(horizSpeed / 0.75, 0, 1) : 0;
+    this.runBlend = lerp(this.runBlend, activeRun, 1 - Math.exp(-9 * dt));
+    this.gaitBlend = lerp(this.gaitBlend, activeGait, 1 - Math.exp(-12 * dt));
+
+    if ((this.grounded || this.isSwimming) && horizSpeed > 0.14) {
+      const stride = this.isSwimming ? 1.45 : lerp(WALK_STRIDE_M, RUN_STRIDE_M, this.runBlend);
+      this.walkPhase += (horizSpeed / stride) * Math.PI * 2 * dt;
       const bucket = Math.floor(this.walkPhase / Math.PI);
       if (bucket !== this.lastStepBucket) {
         this.lastStepBucket = bucket;
         this.stepTriggered = true;
       }
     } else {
-      this.walkPhase = 0;
-      this.lastStepBucket = 0;
+      this.lastStepBucket = Math.floor(this.walkPhase / Math.PI);
     }
   }
 
@@ -1077,30 +1133,97 @@ export class WorkerPlayer implements IVehicle {
       this.entity.setPosition(this.pos);
       this.entity.setEulerAngles(0, this.yawDeg, 0);
 
-      const swing = this.grounded ? Math.sin(this.walkPhase) : 0.35;
-      const moveScale = this.grounded ? Math.min(1, this.speedKmh / 14) : 1;
-      const bobY = this.grounded ? Math.abs(Math.sin(this.walkPhase)) * 0.05 * moveScale : 0;
+      const moveMix = this.grounded ? this.gaitBlend : 0;
+      const runMix = this.grounded ? this.runBlend : 0;
+      const idleMix = this.grounded ? 1 - moveMix : 0;
 
-      this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + bobY, 0);
-      this.torsoPivot.setLocalEulerAngles(moveScale * 6, 0, Math.sin(this.walkPhase) * 3 * moveScale);
-      this.headPivot.setLocalEulerAngles(-moveScale * 4, 0, 0);
+      const s = Math.sin(this.walkPhase);
+      const c = Math.cos(this.walkPhase);
+      const breath = Math.sin(this.idleTimeSec * 2.1) * 0.008 * idleMix;
+      const idleShift = Math.sin(this.idleTimeSec * 0.85) * 1.4 * idleMix;
 
-      const lThigh = -swing * 34 * moveScale;
-      const rThigh = swing * 34 * moveScale;
-      const lKnee = this.grounded ? Math.max(0, Math.cos(this.walkPhase)) * 34 * moveScale : 32;
-      const rKnee = this.grounded ? Math.max(0, -Math.cos(this.walkPhase)) * 34 * moveScale : 16;
+      if (!this.grounded) {
+        // Crisp airborne jump pose
+        this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + 0.03, 0);
+        this.hipPivot.setLocalEulerAngles(0, 0, 0);
+        this.torsoPivot.setLocalEulerAngles(10, 0, 0);
+        this.headPivot.setLocalEulerAngles(-6, 0, 0);
+        this.leftLegPivot.setLocalEulerAngles(-24, 0, -4);
+        this.rightLegPivot.setLocalEulerAngles(16, 0, 4);
+        this.leftKneePivot.setLocalEulerAngles(44, 0, 0);
+        this.rightKneePivot.setLocalEulerAngles(24, 0, 0);
+        this.leftFootPivot.setLocalEulerAngles(-12, 0, 0);
+        this.rightFootPivot.setLocalEulerAngles(18, 0, 0);
+        this.leftArmPivot.setLocalEulerAngles(-42, 0, -14);
+        this.rightArmPivot.setLocalEulerAngles(-28, 0, 14);
+        this.leftElbowPivot.setLocalEulerAngles(-38, 0, 0);
+        this.rightElbowPivot.setLocalEulerAngles(-32, 0, 0);
+        return;
+      }
 
-      this.leftLegPivot.setLocalEulerAngles(lThigh, 0, 0);
-      this.rightLegPivot.setLocalEulerAngles(rThigh, 0, 0);
+      // Natural walk/run gait + breathing + slope conformity
+      const strideLift = Math.abs(s) * lerp(0.024, 0.056, runMix) * moveMix;
+      const hipTwistDeg = s * lerp(4.5, 9.5, runMix) * moveMix;
+      const hipSwayDeg = c * lerp(2.2, 3.2, runMix) * moveMix + idleShift;
+      const turnBankDeg = clamp(-this.yawRateDeg * 0.065, -9, 9) * moveMix;
+      const forwardLeanDeg =
+        lerp(3.5, 13.5, runMix) * moveMix + this.accelLeanDeg + this.groundSlopePitchDeg * 0.25 * moveMix;
+
+      this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + breath + strideLift - lerp(0, 0.032, runMix) * moveMix, 0);
+      this.hipPivot.setLocalEulerAngles(0, hipTwistDeg, hipSwayDeg + turnBankDeg * 0.35);
+
+      // Spine counters hip twist + leans with acceleration/turns + idle chest breath
+      this.torsoPivot.setLocalEulerAngles(
+        forwardLeanDeg + Math.sin(this.idleTimeSec * 2.1) * 1.4 * idleMix,
+        -hipTwistDeg * 0.72,
+        -hipSwayDeg * 0.45 + turnBankDeg * 0.65,
+      );
+      this.headPivot.setLocalEulerAngles(
+        -forwardLeanDeg * 0.65 + Math.sin(this.idleTimeSec * 1.4) * 1.8 * idleMix,
+        hipTwistDeg * 0.3 + Math.sin(this.idleTimeSec * 0.65) * 4.5 * idleMix,
+        -turnBankDeg * 0.4,
+      );
+
+      // Leg swing (negative = thigh forward, positive = thigh back)
+      const thighAmp = lerp(28, 52, runMix);
+      const lThigh = -s * thighAmp * moveMix - 2 * idleMix;
+      const rThigh = s * thighAmp * moveMix + 2 * idleMix;
+
+      // Knee bend during swing forward + slight stance absorption at heel strike
+      const lSwingKnee = Math.max(0, c) * lerp(40, 74, runMix) + Math.max(0, s) * lerp(10, 18, runMix);
+      const rSwingKnee = Math.max(0, -c) * lerp(40, 74, runMix) + Math.max(0, -s) * lerp(10, 18, runMix);
+      const slopeKneeShift = Math.abs(this.groundSlopePitchDeg) * 0.35;
+      const lKnee = lSwingKnee * moveMix + (3 + slopeKneeShift) * idleMix;
+      const rKnee = rSwingKnee * moveMix + (3 + slopeKneeShift) * idleMix;
+
+      // Heel-to-toe ankle motion + slope foot planting
+      const slopeAnkle = clamp(this.groundSlopePitchDeg * 0.6, -16, 16);
+      const lAnkle =
+        (-s * 18 - Math.max(0, s) * 10 + Math.max(0, -c) * 14) * moveMix + slopeAnkle;
+      const rAnkle =
+        (s * 18 - Math.max(0, -s) * 10 + Math.max(0, c) * 14) * moveMix + slopeAnkle;
+
+      this.leftLegPivot.setLocalEulerAngles(lThigh, 0, -2.5 * idleMix - this.groundSlopeRollDeg * 0.15);
+      this.rightLegPivot.setLocalEulerAngles(rThigh, 0, 2.5 * idleMix - this.groundSlopeRollDeg * 0.15);
       this.leftKneePivot.setLocalEulerAngles(lKnee, 0, 0);
       this.rightKneePivot.setLocalEulerAngles(rKnee, 0, 0);
-      this.leftFootPivot.setLocalEulerAngles(-lKnee * 0.35, 0, 0);
-      this.rightFootPivot.setLocalEulerAngles(-rKnee * 0.35, 0, 0);
+      this.leftFootPivot.setLocalEulerAngles(lAnkle, 0, clamp(this.groundSlopeRollDeg * 0.45, -12, 12));
+      this.rightFootPivot.setLocalEulerAngles(rAnkle, 0, clamp(this.groundSlopeRollDeg * 0.45, -12, 12));
 
-      this.leftArmPivot.setLocalEulerAngles(swing * 32 * moveScale - (this.grounded ? 0 : 32), 0, -5);
-      this.rightArmPivot.setLocalEulerAngles(-swing * 32 * moveScale - (this.grounded ? 0 : 32), 0, 5);
-      this.leftElbowPivot.setLocalEulerAngles(-16 - Math.max(0, swing) * 26 * moveScale, 0, 0);
-      this.rightElbowPivot.setLocalEulerAngles(-16 - Math.max(0, -swing) * 26 * moveScale, 0, 0);
+      // Opposite arm swing + elbow flexion
+      const armAmp = lerp(24, 52, runMix);
+      this.leftArmPivot.setLocalEulerAngles(s * armAmp * moveMix - 3 * idleMix, 0, -5 - runMix * 4);
+      this.rightArmPivot.setLocalEulerAngles(-s * armAmp * moveMix - 3 * idleMix, 0, 5 + runMix * 4);
+      this.leftElbowPivot.setLocalEulerAngles(
+        -12 * idleMix - (16 + lerp(20, 62, runMix) * Math.max(0, -s + 0.25)) * moveMix,
+        0,
+        0,
+      );
+      this.rightElbowPivot.setLocalEulerAngles(
+        -12 * idleMix - (16 + lerp(20, 62, runMix) * Math.max(0, s + 0.25)) * moveMix,
+        0,
+        0,
+      );
       return;
     }
 
@@ -1252,7 +1375,7 @@ export class WorkerPlayer implements IVehicle {
       speedKmh: this.speedKmh,
       loadPercent: null,
       loadLabel: null,
-      hint: `WASD/Joystick ${this.isSwimming ? 'swim' : 'run'} • Space ${this.isSwimming ? 'surface' : 'jump'} • F / 1-5 board vehicle${waterTag} • R bank/unstuck`,
+      hint: `WASD/Joystick walk (${`Shift`}+move run) • Space ${this.isSwimming ? 'surface' : 'jump'} • F / 1-5 board vehicle${waterTag} • R bank/unstuck`,
     };
   }
 
