@@ -1161,6 +1161,12 @@ export class OffRoadJeep implements IVehicle {
     this.paintHandle?.setPaintColor(hex);
   }
 
+  updateHeroIdle(timeSec: number): void {
+    this.antPitchDeg = Math.sin(timeSec * 2.3) * 7.5 + Math.sin(timeSec * 5.4) * 2.2;
+    this.antRollDeg = Math.cos(timeSec * 1.9) * 6.5;
+    this.antennaPivot.setLocalEulerAngles(this.antPitchDeg, 0, this.antRollDeg);
+  }
+
   serialize(): VehicleSaveData {
     return {
       x: this.pos.x,

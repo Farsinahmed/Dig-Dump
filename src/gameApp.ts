@@ -58,6 +58,12 @@ import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import { CheapBeamBatcher } from './vehicles/vehicleLighting';
 import { HudController, type QualityPreset } from './ui/hud';
+import { MainMenuController } from './ui/mainMenu';
+import {
+  loadStoredCharacterAppearance,
+  saveStoredCharacterAppearance,
+  type CharacterAppearance,
+} from './vehicles/characterAppearance';
 import { SaveManager, type SaveStateV1 } from './storage/saveManager';
 import type { VehicleId, VehicleSaveData } from './vehicles/types';
 
@@ -169,11 +175,6 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
 
-  const animals = new AnimalManager(device, materials, terrain);
-  if (animals.root) {
-    app.root.addChild(animals.root);
-  }
-
   const trails = new TrailBatcher(device, materials);
   app.root.addChild(trails.entity);
 
@@ -191,28 +192,117 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   const colliderDebug = new ColliderDebugVisualizer(device);
   app.root.addChild(colliderDebug.entity);
 
+  // Core Hero Trio built immediately so the 3D Main Menu appears fast
   const vehicleManager = new VehicleManager();
   const player = new WorkerPlayer(device, materials, terrain, textures);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
-  const haulTruck = new MiningHaulTruck(device, materials, terrain, particles, wheelBatcher, textures);
-  const wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
   const jeep = new OffRoadJeep(device, materials, terrain, particles, wheelBatcher, textures);
-  const bikeClearingSpot = new Vec3(-18, 0, -14);
-  const dirtBike = new DirtBike(
-    device,
-    materials,
-    terrain,
-    particles,
-    wheelBatcher,
-    bikeClearingSpot,
-    textures,
-  );
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
-  app.root.addChild(haulTruck.entity);
-  app.root.addChild(wheelLoader.entity);
   app.root.addChild(jeep.entity);
-  app.root.addChild(dirtBike.entity);
+  vehicleManager.register(excavator, false);
+  vehicleManager.register(jeep, false);
+  vehicleManager.register(player, true);
+
+  // Heavy secondary world vehicles & wildlife are loaded asynchronously right after the Main Menu appears
+  let haulTruck!: MiningHaulTruck;
+  let wheelLoader!: WheelLoader;
+  let dirtBike!: DirtBike;
+  let animals!: AnimalManager;
+  let heavyWorldReady = false;
+  let heavyWorldPromise: Promise<void> | null = null;
+
+  const ensureHeavyWorldAssets = async (): Promise<void> => {
+    if (heavyWorldReady) return;
+    if (heavyWorldPromise) return heavyWorldPromise;
+    heavyWorldPromise = (async () => {
+      await nextUiFrame();
+      haulTruck = new MiningHaulTruck(device, materials, terrain, particles, wheelBatcher, textures);
+      wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
+      const bikeClearingSpot = new Vec3(-18, 0, -14);
+      dirtBike = new DirtBike(
+        device,
+        materials,
+        terrain,
+        particles,
+        wheelBatcher,
+        bikeClearingSpot,
+        textures,
+      );
+      app.root.addChild(haulTruck.entity);
+      app.root.addChild(wheelLoader.entity);
+      app.root.addChild(dirtBike.entity);
+      vehicleManager.register(haulTruck, false);
+      vehicleManager.register(wheelLoader, false);
+      vehicleManager.register(dirtBike, false);
+
+      haulTruck.setDeliveryHost({
+        isInsideDropOffZone: () => false,
+        onTruckDumped: (dumpedM3) => {
+          dirtMovedM3 += dumpedM3;
+          audio.playDumpRattle();
+          saveManager.markDirty();
+        },
+        onHornPressed: (hx, hy, hz) => {
+          audio.unlock();
+          audio.playTruckHorn(hx, hy, hz);
+        },
+      });
+
+      wheelLoader.setTransferHost({
+        tryLoadDumpTruck: (bx, by, bz, amountM3) => {
+          haulTruck.getBedWorldCenter(bedCenterScratch);
+          const dist = Math.hypot(bx - bedCenterScratch.x, bz - bedCenterScratch.z);
+          if (dist > 6.4) return 0;
+          const added = haulTruck.addLoadM3(amountM3);
+          if (added > 0) {
+            dirtMovedM3 += added;
+            audio.playDumpRattle();
+            saveManager.markDirty();
+            particles.emitDirtChunk(
+              bx,
+              by,
+              bz,
+              (bedCenterScratch.x - bx) * 1.2,
+              2.2,
+              (bedCenterScratch.z - bz) * 1.2,
+              0.9,
+              0.55,
+            );
+          }
+          return added;
+        },
+        tryScoopBrokenRock: (x, z, radius, maxTakeM3) => {
+          const taken = env.breakableRocks.scoopChunks(x, z, radius, maxTakeM3);
+          if (taken > 0) {
+            audio.playDigCrunch();
+            saveManager.markDirty();
+          }
+          return taken;
+        },
+      });
+
+      await nextUiFrame();
+      animals = new AnimalManager(device, materials, terrain);
+      if (animals.root) {
+        app.root.addChild(animals.root);
+      }
+      animals.setBloodEffects(bloodEffects);
+
+      for (const v of [haulTruck, wheelLoader, dirtBike]) {
+        const savedV = activeSaveSnapshot?.vehicles[v.id];
+        if (savedV) v.restore(savedV);
+        committedVehiclePaints.set(v.id, v.getPaintColor?.() ?? null);
+      }
+      if (inMainMenu) {
+        haulTruck.entity.enabled = false;
+        wheelLoader.entity.enabled = false;
+        dirtBike.entity.enabled = false;
+      }
+      heavyWorldReady = true;
+    })();
+    return heavyWorldPromise;
+  };
 
   const saveManager = new SaveManager();
   const audio = new ProceduralAudio();
@@ -226,6 +316,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   let latestNightBeamStrength = 0;
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
+
+  let characterAppearance: CharacterAppearance = loadStoredCharacterAppearance();
+  player.applyAppearance(characterAppearance);
 
   const applyQualityPreset = (preset: QualityPreset) => {
     quality = preset;
@@ -246,6 +339,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
 
   excavator.setTransferHost({
     isTruckBedInRange: (x, z) => {
+      if (!heavyWorldReady) return false;
       haulTruck.getBedWorldCenter(bedCenterScratch);
       const exPos = excavator.getTransform().position;
       const tipToBed = Math.hypot(x - bedCenterScratch.x, z - bedCenterScratch.z);
@@ -253,6 +347,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       return tipToBed <= 6.2 && cabToBed <= 12.2;
     },
     getTruckUnloadTarget: (out) => {
+      if (!heavyWorldReady) {
+        return { center: bedCenterScratch.set(0, 0, 0), topY: 3, radius: 3.1 };
+      }
       const target = haulTruck.getBedWorldCenter(out ?? bedCenterScratch);
       return {
         center: target,
@@ -260,8 +357,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         radius: 3.1,
       };
     },
-    isTruckFull: () => haulTruck.isFull(),
+    isTruckFull: () => (heavyWorldReady ? haulTruck.isFull() : false),
     tryLoadNearbyTruck: (bx, by, bz, amountM3) => {
+      if (!heavyWorldReady) return 0;
       const added = haulTruck.addLoadM3(amountM3);
       if (added > 0) {
         saveManager.markDirty();
@@ -303,79 +401,14 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     },
   });
 
-  haulTruck.setDeliveryHost({
-    isInsideDropOffZone: () => false,
-    onTruckDumped: (dumpedM3) => {
-      dirtMovedM3 += dumpedM3;
-      audio.playDumpRattle();
-      saveManager.markDirty();
-    },
-    onHornPressed: (hx, hy, hz) => {
-      audio.unlock();
-      audio.playTruckHorn(hx, hy, hz);
-    },
-  });
-
-  wheelLoader.setTransferHost({
-    tryLoadDumpTruck: (bx, by, bz, amountM3) => {
-      haulTruck.getBedWorldCenter(bedCenterScratch);
-      const dist = Math.hypot(bx - bedCenterScratch.x, bz - bedCenterScratch.z);
-      if (dist > 6.4) return 0;
-      const added = haulTruck.addLoadM3(amountM3);
-      if (added > 0) {
-        dirtMovedM3 += added;
-        audio.playDumpRattle();
-        saveManager.markDirty();
-        particles.emitDirtChunk(bx, by, bz, (bedCenterScratch.x - bx) * 1.2, 2.2, (bedCenterScratch.z - bz) * 1.2, 0.9, 0.55);
-      }
-      return added;
-    },
-    tryScoopBrokenRock: (x, z, radius, maxTakeM3) => {
-      const taken = env.breakableRocks.scoopChunks(x, z, radius, maxTakeM3);
-      if (taken > 0) {
-        audio.playDigCrunch();
-        saveManager.markDirty();
-      }
-      return taken;
-    },
-  });
-
-  vehicleManager.register(excavator, false);
-  vehicleManager.register(haulTruck, false);
-  vehicleManager.register(wheelLoader, false);
-  vehicleManager.register(jeep, false);
-  vehicleManager.register(dirtBike, false);
-  vehicleManager.register(player, true);
-
   const committedVehiclePaints = new Map<VehicleId, string | null>();
   let workshopPreviewColor: string | null | undefined = undefined;
 
-  // Restore saved state from IndexedDB if present and valid
-  const saved = await saveManager.load().catch(() => null);
+  // Read lightweight saved preferences & check whether a save exists before rendering Landing Menu
+  let activeSaveSnapshot: SaveStateV1 | null = await saveManager.load().catch(() => null);
+  const saved = activeSaveSnapshot;
   if (saved) {
     try {
-      if (saved.terrain.cellSize === terrain.cellSize && saved.terrain.modifiedChunks) {
-        terrain.importModifiedChunks(saved.terrain.modifiedChunks);
-      }
-      if (saved.breakableRocks) {
-        env.breakableRocks.restore(saved.breakableRocks);
-      }
-      for (const v of vehicleManager.getAll()) {
-        const vData = saved.vehicles[v.id];
-        if (vData) v.restore(vData);
-        committedVehiclePaints.set(v.id, v.getPaintColor?.() ?? null);
-      }
-      env.setWorkshopRackAttachment(excavator.getAttachment());
-      vehicleManager.switchImmediate(saved.activeVehicle);
-      vehicleManager.updateVisuals(0, terrain);
-      const startPos = vehicleManager.getActive().getTransform().position;
-      env.update(0, 0, startPos.x, startPos.z, particles);
-      dirtMovedM3 = saved.dirtMovedM3;
-      if (typeof saved.timeOfDay === 'number') {
-        timeOfDay = saved.timeOfDay;
-        latestNightBeamStrength = Math.abs(timeOfDay - 0.5) > 0.24 ? 0.9 : 0;
-      }
-      Object.assign(inventory, saved.inventory);
       quality = saved.settings.quality;
       muted = saved.settings.muted;
       bloodEffects = saved.settings.bloodEffects ?? true;
@@ -386,9 +419,13 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       if (saved.settings.keyBindings) {
         keyBindings = sanitizeKeyBindings(saved.settings.keyBindings);
       }
-      animals.setBloodEffects(bloodEffects);
       if (saved.settings.volumes) {
         audio.setVolumes(saved.settings.volumes);
+      }
+      if (saved.characterAppearance) {
+        characterAppearance = saved.characterAppearance;
+        saveStoredCharacterAppearance(characterAppearance);
+        player.applyAppearance(characterAppearance);
       }
     } catch (err) {
       console.warn('Ignored incompatible saved state; starting fresh:', err);
@@ -480,6 +517,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       timeOfDay,
       inventory: { ...inventory },
       breakableRocks: env.breakableRocks.serialize(),
+      characterAppearance,
       settings: {
         quality,
         muted,
@@ -542,6 +580,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       cameraCtrl.resetBehindTarget(a.getCameraConfig().followYawDeg, a.getCameraConfig().pitchDeg);
       hud.showToast('Returned to Base Clearing');
     },
+    onReturnToMainMenu: () => {
+      void returnToMainMenu();
+    },
     onToggleQuality: () => {
       applyQualityPreset(quality === 'high' ? 'eco' : 'high');
       saveManager.markDirty();
@@ -570,12 +611,14 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       keyBindings = { ...next };
       input.setKeyBindings(keyBindings);
       hud.setKeyBindings(keyBindings);
+      mainMenu.setKeyBindings(keyBindings);
       saveManager.markDirty();
       hud.showToast('Updated key bindings');
     },
     onSettingsOpenChange: (open) => {
-      input.setKeyActionsPaused(open);
-      if (!open) {
+      mainMenu.setSettingsOpen(open);
+      input.setKeyActionsPaused(open || inMainMenu);
+      if (!open && !inMainMenu) {
         flushSaveIfDirty();
       }
     },
@@ -584,44 +627,15 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       env.breakableRocks.reset();
       trails.clear();
       collision.resetProps(terrain);
-      player.resetUpright(terrain);
-      excavator.resetUpright(terrain);
-      haulTruck.resetUpright(terrain);
-      wheelLoader.resetUpright(terrain);
-      jeep.resetUpright(terrain);
-      dirtBike.resetUpright(terrain);
+      for (const v of vehicleManager.getAll()) {
+        v.resetUpright(terrain);
+      }
       saveManager.markDirty();
       void saveManager.saveNow(buildSaveSnapshot);
       hud.showToast('Terrain reset');
     },
     onConfirmNewGame: () => {
-      terrain.reset();
-      env.breakableRocks.reset();
-      excavator.setAttachment('bucket');
-      for (const v of vehicleManager.getAll()) {
-        v.setPaintColor?.(null);
-        committedVehiclePaints.set(v.id, null);
-      }
-      workshopPreviewColor = undefined;
-      env.setWorkshopRackAttachment('bucket');
-      trails.clear();
-      collision.resetProps(terrain);
-      player.resetUpright(terrain);
-      excavator.resetUpright(terrain);
-      excavator.setBucketM3(0);
-      haulTruck.resetUpright(terrain);
-      haulTruck.setLoadM3(0);
-      wheelLoader.resetUpright(terrain);
-      wheelLoader.setBucketM3(0);
-      jeep.resetUpright(terrain);
-      dirtBike.resetUpright(terrain);
-      dirtBike.setVariant('scrambler');
-      dirtMovedM3 = 0;
-      timeOfDay = DEFAULT_TIME_OF_DAY;
-      vehicleManager.switchImmediate('player');
-      env.update(0, 0, 0, 0, particles);
-      void saveManager.clear();
-      hud.showToast('Started new forest sandbox');
+      void startGameplaySession('new');
     },
     onTogglePhotoMode: () => togglePhotoMode(),
     onPhotoSettingsChange: (partial) => {
@@ -681,16 +695,213 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     },
   });
 
+  let inMainMenu = true;
+  let heroTime = 0;
+  let heroLeafTimer = 0;
+  let charPreviewYawDeg = 18;
+
+  const poseHeroTrio = () => {
+    terrain.updateStreamingCenter(-6, -9);
+    terrain.flushPendingMeshesIfDue(true);
+    vehicleManager.switchImmediate('player');
+    player.entity.enabled = true;
+    excavator.entity.enabled = true;
+    jeep.entity.enabled = true;
+    if (heavyWorldReady) {
+      haulTruck.entity.enabled = false;
+      wheelLoader.entity.enabled = false;
+      dirtBike.entity.enabled = false;
+    }
+    const excPaint = committedVehiclePaints.get('excavator');
+    const jeepPaint = committedVehiclePaints.get('jeep');
+    excavator.restore({
+      x: -13.6,
+      y: terrain.sampleHeight(-13.6, -4.2),
+      z: -4.2,
+      yaw: 48,
+      extra: {
+        cabYaw: 12,
+        attachment: excavator.getAttachment(),
+        ...(excPaint ? { paintColor: excPaint } : {}),
+      },
+    });
+    jeep.restore({
+      x: -2.8,
+      y: terrain.sampleHeight(-2.8, -3.2),
+      z: -3.2,
+      yaw: -44,
+      extra: {
+        ...(jeepPaint ? { paintColor: jeepPaint } : {}),
+      },
+    });
+    player.setWorldYawPosition(-6.4, terrain.sampleHeight(-6.4, -9.2), -9.2, 24, 'standing');
+    player.applyAppearance(characterAppearance);
+  };
+
+  const applySavedWorldSnapshot = (snap: SaveStateV1 | null) => {
+    if (!snap) {
+      terrain.reset();
+      env.breakableRocks.reset();
+      excavator.setAttachment('bucket');
+      for (const v of vehicleManager.getAll()) {
+        v.setPaintColor?.(null);
+        committedVehiclePaints.set(v.id, null);
+      }
+      workshopPreviewColor = undefined;
+      env.setWorkshopRackAttachment('bucket');
+      trails.clear();
+      collision.resetProps(terrain);
+      for (const v of vehicleManager.getAll()) {
+        v.resetUpright(terrain);
+      }
+      player.placeAt(-8.8, -5.8, 12, terrain);
+      excavator.setBucketM3(0);
+      haulTruck.setLoadM3(0);
+      wheelLoader.setBucketM3(0);
+      dirtBike.setVariant('scrambler');
+      dirtMovedM3 = 0;
+      timeOfDay = DEFAULT_TIME_OF_DAY;
+      vehicleManager.switchImmediate('player');
+      player.applyAppearance(characterAppearance);
+      return;
+    }
+    if (snap.terrain.cellSize === terrain.cellSize && snap.terrain.modifiedChunks) {
+      terrain.importModifiedChunks(snap.terrain.modifiedChunks);
+    }
+    if (snap.breakableRocks) {
+      env.breakableRocks.restore(snap.breakableRocks);
+    }
+    for (const v of vehicleManager.getAll()) {
+      const vData = snap.vehicles[v.id];
+      if (vData) v.restore(vData);
+      committedVehiclePaints.set(v.id, v.getPaintColor?.() ?? null);
+    }
+    env.setWorkshopRackAttachment(excavator.getAttachment());
+    vehicleManager.switchImmediate(snap.activeVehicle);
+    vehicleManager.updateVisuals(0, terrain);
+    dirtMovedM3 = snap.dirtMovedM3;
+    if (typeof snap.timeOfDay === 'number') {
+      timeOfDay = snap.timeOfDay;
+      latestNightBeamStrength = Math.abs(timeOfDay - 0.5) > 0.24 ? 0.9 : 0;
+    }
+    Object.assign(inventory, snap.inventory);
+    if (snap.characterAppearance) {
+      characterAppearance = snap.characterAppearance;
+      player.applyAppearance(characterAppearance);
+    }
+  };
+
+  const startGameplaySession = async (mode: 'continue' | 'new') => {
+    await ensureHeavyWorldAssets();
+    if (mode === 'new') {
+      await saveManager.clear();
+      activeSaveSnapshot = null;
+      applySavedWorldSnapshot(null);
+      hud.showToast('Started new forest quarry');
+    } else {
+      activeSaveSnapshot = await saveManager.load().catch(() => activeSaveSnapshot);
+      applySavedWorldSnapshot(activeSaveSnapshot);
+      if (activeSaveSnapshot) hud.showToast('Resumed saved quarry');
+    }
+    for (const v of vehicleManager.getAll()) {
+      if ('entity' in v && v.entity instanceof Entity) {
+        v.entity.enabled = true;
+      }
+    }
+    const startPos = vehicleManager.getActive().getTransform().position;
+    terrain.updateStreamingCenter(startPos.x, startPos.z);
+    terrain.flushPendingMeshesIfDue(true);
+    env.update(0, 0, startPos.x, startPos.z, particles);
+    vehicleManager.updateVisuals(0, terrain);
+
+    inMainMenu = false;
+    mainMenu.setOpen(false);
+    hud.setInMainMenu(false);
+    input.releaseAllInputs();
+    input.setKeyActionsPaused(false);
+    cameraCtrl.resetBehindTarget(
+      vehicleManager.getActive().getCameraConfig().followYawDeg,
+      vehicleManager.getActive().getCameraConfig().pitchDeg,
+    );
+    lastSavedActiveId = vehicleManager.getActiveId();
+    lastSavedActivePos.copy(vehicleManager.getActive().getTransform().position);
+  };
+
+  const returnToMainMenu = async () => {
+    if (heavyWorldReady) {
+      await saveManager.saveNow(buildSaveSnapshot);
+      activeSaveSnapshot = await saveManager.load().catch(() => activeSaveSnapshot);
+    }
+    inMainMenu = true;
+    input.releaseAllInputs();
+    input.setKeyActionsPaused(true);
+    poseHeroTrio();
+    mainMenu.syncSaveAvailability(Boolean(activeSaveSnapshot));
+    mainMenu.setAppearance(characterAppearance);
+    mainMenu.setOpen(true);
+    hud.setInMainMenu(true);
+  };
+
+  const menuRoot = document.getElementById('menu-root') ?? document.body;
+  const mainMenu = new MainMenuController(menuRoot, Boolean(saved), {
+    onContinueGame: () => {
+      void startGameplaySession('continue');
+    },
+    onStartNewGame: () => {
+      void startGameplaySession('new');
+    },
+    onOpenSettings: () => {
+      hud.setSettingsOpen(true);
+    },
+    onCharacterModeChange: (active) => {
+      if (active) {
+        charPreviewYawDeg = 16;
+      }
+    },
+    onCharacterPreviewChange: (appLook) => {
+      player.applyAppearance(appLook);
+    },
+    onCharacterSave: (appLook) => {
+      characterAppearance = { ...appLook };
+      saveStoredCharacterAppearance(characterAppearance);
+      player.applyAppearance(characterAppearance);
+      if (heavyWorldReady) {
+        saveManager.markDirty();
+        void saveManager.saveNow(buildSaveSnapshot);
+      }
+    },
+    onCharacterYawDrag: (dx) => {
+      charPreviewYawDeg = (charPreviewYawDeg + dx * 0.65) % 360;
+    },
+    onHoverSfx: () => {
+      audio.playUiHover();
+    },
+    onClickSfx: () => {
+      audio.unlock();
+      audio.playUiClick();
+    },
+    onLockedSfx: () => {
+      audio.unlock();
+      audio.playUiLocked();
+    },
+  });
+  mainMenu.setKeyBindings(keyBindings);
+  mainMenu.setAppearance(characterAppearance);
+
   hud.setMuteSupported(true);
   hud.setKeyBindings(keyBindings);
   hud.setTouchEnabled(activeTouchEnabled);
+  hud.setInMainMenu(true);
   audio.setMuted(muted);
   input.attachTouchControls(hud.touchDom);
+  input.setKeyActionsPaused(true);
   applyQualityPreset(quality);
-  cameraCtrl.update(0.016, vehicleManager.getActive().getCameraConfig(), terrain, 0);
-  if (saved) {
-    hud.showToast('Restored saved sandbox');
-  }
+  poseHeroTrio();
+
+  // Defer building heavy secondary vehicles + animals cleanly until after the first menu frame
+  window.setTimeout(() => {
+    void ensureHeavyWorldAssets();
+  }, 180);
 
   const unlockFirstGesture = () => {
     audio.unlock();
@@ -825,6 +1036,89 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
           hud.showToast('Auto-switched to Low Quality for 30+ FPS');
         }
       }
+    }
+
+    if (inMainMenu) {
+      heroTime += clampedDt;
+      const charCustom = mainMenu.isCharacterCustomizing();
+      const gyWorker = terrain.sampleHeight(-6.4, -9.2);
+      if (charCustom) {
+        excavator.entity.enabled = false;
+        jeep.entity.enabled = false;
+        player.setWorldYawPosition(-6.4, gyWorker, -9.2, charPreviewYawDeg, 'standing');
+        player.updateMenuHeroWave(heroTime);
+
+        const portrait = window.innerWidth <= 680;
+        if (portrait) {
+          cameraEntity.setPosition(-6.4, gyWorker + 1.18, -5.85);
+          cameraEntity.lookAt(-6.4, gyWorker + 0.56, -9.2);
+        } else {
+          // Frame character left of center so the right-docked outfitter panel never covers him
+          cameraEntity.setPosition(-5.35, gyWorker + 1.15, -5.95);
+          cameraEntity.lookAt(-5.65, gyWorker + 0.92, -9.2);
+        }
+      } else {
+        excavator.entity.enabled = true;
+        jeep.entity.enabled = true;
+        player.setWorldYawPosition(-6.4, gyWorker, -9.2, 24, 'standing');
+        player.updateMenuHeroWave(heroTime);
+        excavator.updateHeroIdle(heroTime);
+        jeep.updateHeroIdle(heroTime);
+
+        const driftX = Math.sin(heroTime * 0.22) * 1.35;
+        const driftY = Math.cos(heroTime * 0.17) * 0.24;
+        const camX = -2.2 + driftX;
+        const camY = 3.6 + driftY;
+        const camZ = -18.2;
+        cameraEntity.setPosition(camX, camY, camZ);
+        cameraEntity.lookAt(-9.5, 1.9, -6.2);
+      }
+
+      // Gentle drifting leaves/dust motes across the sunlit quarry background
+      heroLeafTimer += clampedDt;
+      if (heroLeafTimer >= (quality === 'eco' ? 0.35 : 0.18)) {
+        heroLeafTimer = 0;
+        particles.emitDust(
+          -14 + Math.random() * 18,
+          3.4 + Math.random() * 2.2,
+          -14 + Math.random() * 12,
+          0.9 + Math.random() * 0.6,
+          -0.25,
+          0.5 + Math.random() * 0.4,
+          0.22,
+          0.38,
+        );
+      }
+      particles.step(clampedDt, terrain);
+
+      const heroAtmo = atmosphere.update(
+        0.295, // Warm golden morning sunlight + soft valley mist
+        0,
+        null,
+        -6.4,
+        gyWorker,
+        -9.2,
+        24,
+        false,
+        36,
+        10,
+        cameraEntity.getPosition().x,
+        cameraEntity.getPosition().y,
+        cameraEntity.getPosition().z,
+      );
+      env.update(
+        heroTime,
+        clampedDt,
+        -6.4,
+        -9.2,
+        undefined,
+        0,
+        heroAtmo.nightFactor,
+        heroAtmo.fogColor,
+      );
+      cameraComp.clearColor = heroAtmo.skyHorizon;
+      hud.tickToast(rawDt);
+      return;
     }
 
     if (photoMode.isActive()) {
@@ -1713,6 +2007,20 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   const exposeInspect = import.meta.env.DEV || true;
   if (exposeInspect) {
     (window as unknown as Record<string, unknown>).__DEV_INSPECT__ = {
+      async enterGameplayForTest(mode: 'continue' | 'new' = 'new') {
+        await startGameplaySession(mode);
+      },
+      returnToMenuForTest() {
+        void returnToMainMenu();
+      },
+      getMenuInfo() {
+        return {
+          inMainMenu,
+          heavyWorldReady,
+          characterCustomizing: mainMenu.isCharacterCustomizing(),
+          appearance: player.getAppearance(),
+        };
+      },
       setView(opts: {
         active: boolean;
         pos?: [number, number, number];
@@ -1855,7 +2163,11 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         env.setWorkshopRackAttachment(att);
         excavator.updateVisuals();
       },
-      moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0) {
+      async moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0) {
+        if (inMainMenu) {
+          await startGameplaySession('new');
+        }
+        await ensureHeavyWorldAssets();
         for (const v of vehicleManager.getAll()) {
           if (v.id === id) {
             vehicleManager.switchImmediate(id);

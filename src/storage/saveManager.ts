@@ -4,6 +4,10 @@ import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { BreakableRocksSaveData } from '../world/breakableRocks';
 import type { QualityPreset } from '../ui/hud';
+import {
+  sanitizeCharacterAppearance,
+  type CharacterAppearance,
+} from '../vehicles/characterAppearance';
 import { sanitizeKeyBindings, type KeyBindingsMap } from '../input/keyBindings';
 
 export const SAVE_DB_NAME = 'desert-excavation-sandbox';
@@ -27,6 +31,7 @@ export interface SaveStateV1 {
   timeOfDay?: number;
   inventory: Record<string, number>;
   breakableRocks?: BreakableRocksSaveData;
+  characterAppearance?: CharacterAppearance;
   settings: {
     quality: QualityPreset;
     muted: boolean;
@@ -136,6 +141,9 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     obj.inventory && typeof obj.inventory === 'object'
       ? (obj.inventory as Record<string, number>)
       : {};
+  const characterAppearance = obj.characterAppearance
+    ? sanitizeCharacterAppearance(obj.characterAppearance)
+    : undefined;
 
   const settingsRaw =
     obj.settings && typeof obj.settings === 'object'
@@ -177,6 +185,7 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     ...(obj.breakableRocks && typeof obj.breakableRocks === 'object'
       ? { breakableRocks: obj.breakableRocks as BreakableRocksSaveData }
       : {}),
+    ...(characterAppearance ? { characterAppearance } : {}),
     settings: {
       quality,
       muted,

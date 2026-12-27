@@ -12,7 +12,7 @@
       content="Open-world forest excavation and off-road construction sandbox built with PlayCanvas."
     />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
-    <title>Forest Excavation Sandbox</title>
+    <title>Dig &amp; Dump — Forest Quarry Sandbox</title>
     <style>
       html,
       body {
@@ -104,9 +104,16 @@
   </head>
   <body>
     <canvas id="game-canvas" aria-label="3D Forest Excavation Sandbox"></canvas>
+    <div id="menu-root"></div>
     <div id="hud-root" aria-live="polite"></div>
     <div id="boot-loader" role="status" aria-label="Loading game">
-      <div id="boot-title">Forest Excavation Sandbox</div>
+      <svg viewBox="0 0 360 96" width="260" height="70" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 12 L342 8 L352 34 L344 82 L18 88 L8 60 Z" fill="#223125" stroke="#F4C430" stroke-width="4"/>
+        <path d="M6 34 L38 28 L52 46 L42 68 L10 60 Z" fill="#19C8C8" stroke="#102022" stroke-width="3"/>
+        <path d="M38 28 L64 38 L56 50 L42 68 L48 47 Z" fill="#7D8C85" stroke="#111A14" stroke-width="2.5"/>
+        <text x="198" y="54" text-anchor="middle" font-family="Bahnschrift, Impact, sans-serif" font-weight="900" font-size="36" letter-spacing="2" fill="#F4C430">DIG &amp; DUMP</text>
+        <text x="198" y="74" text-anchor="middle" font-family="Bahnschrift, sans-serif" font-weight="800" font-size="11" letter-spacing="3" fill="#8CE04B">LOADING QUARRY</text>
+      </svg>
       <div id="boot-track"><div id="boot-bar"></div></div>
       <div id="boot-label">Downloading 3D engine... 8%</div>
     </div>

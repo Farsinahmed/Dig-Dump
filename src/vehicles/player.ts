@@ -1,16 +1,24 @@
 import {
   Entity,
   GraphicsDevice,
+  Mesh,
   MeshInstance,
   Quat,
   RoundedBoxGeometry,
   SphereGeometry,
+  StandardMaterial,
   Vec3,
 } from 'playcanvas';
 import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
+import {
+  DEFAULT_CHARACTER_APPEARANCE,
+  resolveCharacterColors,
+  sanitizeCharacterAppearance,
+  type CharacterAppearance,
+} from './characterAppearance';
 import type { TerrainSurface, ProtectedFootprint } from '../world/terrainTypes';
 import type { CollisionWorld, DynamicVehicleCollider } from '../world/collisionWorld';
 import type {
@@ -67,8 +75,12 @@ export class WorkerPlayer implements IVehicle {
   private readonly rightLegPivot: Entity;
   private readonly leftArmPivot: Entity;
   private readonly rightArmPivot: Entity;
+  private readonly meshDevice: GraphicsDevice;
+  private readonly workerMat: StandardMaterial;
+  private dynamicMeshes: Mesh[] = [];
+  private appearance: CharacterAppearance = { ...DEFAULT_CHARACTER_APPEARANCE };
 
-  private readonly pos = new Vec3(-10, 0, -14);
+  private readonly pos = new Vec3(-8.8, 0, -5.8);
   private readonly vel = new Vec3(0, 0, 0);
   private yawDeg = 0;
   private grounded = true;
@@ -119,26 +131,113 @@ export class WorkerPlayer implements IVehicle {
     this.torsoPivot.addChild(this.leftArmPivot);
     this.torsoPivot.addChild(this.rightArmPivot);
 
-    const mat = materials.getToonMaterial({
+    this.workerMat = materials.getToonMaterial({
       color: '#FFFFFF',
       vertexColors: true,
       diffuseMap: textures?.vehicleAtlas,
       keyTag: textures ? 'worker-atlas' : 'notex',
     });
+    this.meshDevice = device;
 
-    // Torso, high-vis safety vest with silver strips, collar, head, hard hat
+    this.applyAppearance(this.appearance);
+
+    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.entity.setPosition(this.pos);
+  }
+
+  getAppearance(): CharacterAppearance {
+    return { ...this.appearance };
+  }
+
+  applyAppearance(next: CharacterAppearance): void {
+    this.appearance = sanitizeCharacterAppearance(next);
+    const resolved = resolveCharacterColors(this.appearance);
+
+    for (const m of this.dynamicMeshes) {
+      m.destroy();
+    }
+    this.dynamicMeshes = [];
+
+    const helmetParts: GeometryPart[] = [];
+    if (resolved.helmetStyle === 'bike') {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.27, latitudeBands: 8, longitudeBands: 10 }),
+          transform: trsMatrix(0, 0.86, -0.01, 0, 0, 0, 1.06, 0.94, 1.15),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.22, 0.04, 0.16), radius: 0.02 }),
+          transform: trsMatrix(0, 0.96, 0.22, -16, 0, 0),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.18, 0.07, 0.08), radius: 0.03 }),
+          transform: trsMatrix(0, 0.74, 0.22),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.17, 0.06, 0.05), radius: 0.02 }),
+          transform: trsMatrix(0, 0.84, 0.22),
+          colorHex: '#1E252D',
+        },
+      );
+    } else {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.25, latitudeBands: 7, longitudeBands: 10 }),
+          transform: trsMatrix(0, 0.9, 0, 0, 0, 0, 1.05, 0.72, 1.15),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.2, 0.035, 0.13), radius: 0.02 }),
+          transform: trsMatrix(0, 0.87, 0.2),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+      );
+      if (resolved.helmetStyle === 'earmuffs') {
+        helmetParts.push(
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.09, 0.08), radius: 0.03 }),
+            transform: trsMatrix(-0.26, 0.8, 0),
+            colorHex: '#222428',
+          },
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.06, 0.09, 0.08), radius: 0.03 }),
+            transform: trsMatrix(0.26, 0.8, 0),
+            colorHex: '#222428',
+          },
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.03, 0.04), radius: 0.015 }),
+            transform: trsMatrix(0, 1.06, 0),
+            colorHex: PALETTE.truckRed,
+          },
+        );
+      }
+    }
+
     const torsoParts: GeometryPart[] = [
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.27, 0.31, 0.2), radius: 0.08 }),
         transform: trsMatrix(0, 0.31, 0),
-        colorHex: PALETTE.excavatorTeal,
+        colorHex: resolved.outfit.shirtHex,
         atlasTile: [0, 0, 2, 2],
       },
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.29, 0.19, 0.22), radius: 0.06 }),
         transform: trsMatrix(0, 0.33, 0),
-        colorHex: PALETTE.sand,
+        colorHex: resolved.outfit.vestHex,
         atlasTile: [1, 1, 2, 2],
+      },
+      {
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.295, 0.032, 0.225), radius: 0.01 }),
+        transform: trsMatrix(0, 0.23, 0),
+        colorHex: resolved.outfit.accentHex,
       },
       {
         geometry: new SphereGeometry({ radius: 0.22, latitudeBands: 8, longitudeBands: 10 }),
@@ -146,63 +245,45 @@ export class WorkerPlayer implements IVehicle {
         colorHex: '#FAD3B2',
         atlasTile: [0, 0, 2, 2],
       },
-      {
-        geometry: new SphereGeometry({ radius: 0.25, latitudeBands: 7, longitudeBands: 10 }),
-        transform: trsMatrix(0, 0.9, 0, 0, 0, 0, 1.05, 0.72, 1.15),
-        colorHex: PALETTE.creamWhite,
-        atlasTile: [0, 0, 2, 2],
-      },
-      {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.2, 0.035, 0.13), radius: 0.02 }),
-        transform: trsMatrix(0, 0.87, 0.2),
-        colorHex: PALETTE.truckRed,
-        atlasTile: [0, 0, 2, 2],
-      },
+      ...helmetParts,
     ];
-    this.torsoPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(mergeGeometries(device, torsoParts, true), mat)],
-      castShadows: true,
-      receiveShadows: true,
-    });
 
-    // Shared leg geometry (denim trousers + treaded boots)
+    const torsoMesh = mergeGeometries(this.meshDevice, torsoParts, true);
     const legMesh = mergeGeometries(
-      device,
+      this.meshDevice,
       [
         {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.1, 0.23, 0.1), radius: 0.04 }),
           transform: trsMatrix(0, -0.23, 0),
-          colorHex: '#2C4257',
+          colorHex: resolved.pantHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.11, 0.08, 0.15), radius: 0.04 }),
-          transform: trsMatrix(0, -0.5, 0.04),
-          colorHex: PALETTE.tyreRubber,
+          transform: trsMatrix(0, -0.49, 0.04),
+          colorHex: resolved.boot.upperHex,
           atlasTile: [1, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.114, 0.025, 0.155), radius: 0.01 }),
+          transform: trsMatrix(0, -0.56, 0.04),
+          colorHex: resolved.boot.soleHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.106, 0.055, 0.05), radius: 0.02 }),
+          transform: trsMatrix(0, -0.505, 0.15),
+          colorHex: resolved.boot.toeHex,
         },
       ],
       true,
     );
-    this.leftLegPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(legMesh, mat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
-    this.rightLegPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(legMesh, mat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
-
-    // Shared arm geometry (sleeve + gloved hand, shadow off to save shadow draw calls)
     const armMesh = mergeGeometries(
-      device,
+      this.meshDevice,
       [
         {
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.08, 0.21, 0.08), radius: 0.04 }),
           transform: trsMatrix(0, -0.2, 0),
-          colorHex: PALETTE.excavatorTeal,
+          colorHex: resolved.outfit.sleevesHex,
         },
         {
           geometry: new SphereGeometry({ radius: 0.085, latitudeBands: 6, longitudeBands: 8 }),
@@ -212,19 +293,39 @@ export class WorkerPlayer implements IVehicle {
       ],
       true,
     );
-    this.leftArmPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(armMesh, mat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
-    this.rightArmPivot.addComponent('render', {
-      meshInstances: [new MeshInstance(armMesh, mat)],
-      castShadows: false,
-      receiveShadows: true,
-    });
 
-    this.pos.y = terrain.sampleHeight(this.pos.x, this.pos.z);
+    this.dynamicMeshes.push(torsoMesh, legMesh, armMesh);
+
+    const setRenderMesh = (pivot: Entity, mesh: Mesh, shadows: boolean) => {
+      if (pivot.render) {
+        pivot.render.meshInstances = [new MeshInstance(mesh, this.workerMat)];
+      } else {
+        pivot.addComponent('render', {
+          meshInstances: [new MeshInstance(mesh, this.workerMat)],
+          castShadows: shadows,
+          receiveShadows: true,
+        });
+      }
+    };
+    setRenderMesh(this.torsoPivot, torsoMesh, true);
+    setRenderMesh(this.leftLegPivot, legMesh, false);
+    setRenderMesh(this.rightLegPivot, legMesh, false);
+    setRenderMesh(this.leftArmPivot, armMesh, false);
+    setRenderMesh(this.rightArmPivot, armMesh, false);
+  }
+
+  updateMenuHeroWave(timeSec: number): void {
+    const breath = Math.sin(timeSec * 2.1) * 0.018;
+    const waveCycle = (Math.sin(timeSec * 2.4) + 1) * 0.5;
+    const armLift = -142 + Math.sin(timeSec * 5.8) * (16 * waveCycle + 6);
     this.entity.setPosition(this.pos);
+    this.entity.setEulerAngles(0, this.yawDeg, 0);
+    this.hipPivot.setLocalPosition(0, 0.58 + breath, 0);
+    this.torsoPivot.setLocalEulerAngles(Math.sin(timeSec * 1.4) * 2.5, Math.sin(timeSec * 0.9) * 5, 0);
+    this.leftLegPivot.setLocalEulerAngles(-2, 0, -2);
+    this.rightLegPivot.setLocalEulerAngles(2, 0, 2);
+    this.leftArmPivot.setLocalEulerAngles(-6, 0, -8);
+    this.rightArmPivot.setLocalEulerAngles(armLift, 0, 22);
   }
 
   getPosition(): Vec3 {

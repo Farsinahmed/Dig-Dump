@@ -2533,6 +2533,13 @@ export class Excavator implements IVehicle {
     };
   }
 
+  updateHeroIdle(timeSec: number): void {
+    this.boomPitchDeg = -28 + Math.sin(timeSec * 1.1) * 1.8;
+    this.stickPitchDeg = 76 + Math.sin(timeSec * 1.1 - 0.6) * 2.2;
+    this.bucketCurlDeg = 22 + Math.sin(timeSec * 1.6) * 4.5;
+    this.updateVisuals();
+  }
+
   serialize(): VehicleSaveData {
     return {
       x: this.pos.x,

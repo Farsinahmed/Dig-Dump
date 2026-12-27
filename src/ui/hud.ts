@@ -25,6 +25,7 @@ export interface HudCallbacks {
   onToggleParkingBrake: () => void;
   onToggleLights: () => void;
   onReturnToBase: () => void;
+  onReturnToMainMenu?: () => void;
   onToggleQuality: () => void;
   onToggleMute: () => void;
   onVolumeChange: (bus: AudioBus, value: number) => void;
@@ -133,7 +134,9 @@ export class HudController {
   private readonly tbtnCam: HTMLButtonElement;
   private readonly tbtnMap: HTMLButtonElement;
   private readonly tbtnPhoto: HTMLButtonElement;
+  private readonly btnMainMenu: HTMLButtonElement;
   private readonly touchLayer: HTMLElement;
+  private readonly hudRootEl: HTMLElement;
 
   private readonly fpsEl: HTMLElement;
   private readonly dcTotalEl: HTMLElement;
@@ -192,6 +195,7 @@ export class HudController {
   private toastTimer = 0;
 
   constructor(root: HTMLElement, touchDefault: boolean, callbacks: HudCallbacks) {
+    this.hudRootEl = root;
     this.touchVisible = touchDefault;
     this.callbacks = callbacks;
 
@@ -402,6 +406,7 @@ export class HudController {
               <div class="settings-btn-row">
                 <button type="button" class="hud-btn" id="btn-photo">Photo Mode</button>
                 <button type="button" class="hud-btn" id="btn-return-base">Return to Base</button>
+                <button type="button" class="hud-btn" id="btn-main-menu">Main Menu</button>
               </div>
             </div>
           </div>
@@ -507,6 +512,7 @@ export class HudController {
     this.tbtnCam = document.getElementById('tbtn-cam') as HTMLButtonElement;
     this.tbtnMap = document.getElementById('tbtn-map') as HTMLButtonElement;
     this.tbtnPhoto = document.getElementById('tbtn-photo') as HTMLButtonElement;
+    this.btnMainMenu = document.getElementById('btn-main-menu') as HTMLButtonElement;
     this.touchLayer = document.getElementById('touch-layer')!;
 
     this.btnBike.addEventListener('click', callbacks.onCycleBike);
@@ -523,6 +529,10 @@ export class HudController {
     document.getElementById('btn-return-base')!.addEventListener('click', () => {
       this.setSettingsOpen(false);
       callbacks.onReturnToBase();
+    });
+    this.btnMainMenu.addEventListener('click', () => {
+      this.setSettingsOpen(false);
+      callbacks.onReturnToMainMenu?.();
     });
     this.settingsQualityBtn.addEventListener('click', callbacks.onToggleQuality);
     this.settingsMuteBtn.addEventListener('click', callbacks.onToggleMute);
@@ -865,6 +875,11 @@ export class HudController {
     this.settingsOverlay.classList.toggle('open', open);
     this.btnSettings.classList.toggle('active', open);
     this.callbacks.onSettingsOpenChange(open);
+  }
+
+  setInMainMenu(inMenu: boolean): void {
+    this.hudRootEl.classList.toggle('in-main-menu', inMenu);
+    this.btnMainMenu.style.display = inMenu ? 'none' : 'inline-flex';
   }
 
   isFullMapOpen(): boolean {
