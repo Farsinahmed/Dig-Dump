@@ -1,15 +1,18 @@
 import { BUILD_VERSION } from '../version';
 import { formatKeyCode, type KeyBindingsMap } from '../input/keyBindings';
 import {
+  BOOT_COLORS,
   BOOT_OPTIONS,
   DEFAULT_CHARACTER_APPEARANCE,
   HELMET_COLORS,
   HELMET_STYLES,
   OUTFIT_PRESETS,
   PANT_COLORS,
+  SHIRT_COLORS,
   randomizeCharacterAppearance,
   sanitizeCharacterAppearance,
   type CharacterAppearance,
+  type CharacterFocusSection,
 } from '../vehicles/characterAppearance';
 
 export interface MainMenuCallbacks {
@@ -17,6 +20,7 @@ export interface MainMenuCallbacks {
   onStartNewGame: () => void;
   onOpenSettings: () => void;
   onCharacterModeChange: (active: boolean) => void;
+  onCharacterFocusChange?: (section: CharacterFocusSection) => void;
   onCharacterPreviewChange: (appearance: CharacterAppearance) => void;
   onCharacterSave: (appearance: CharacterAppearance) => void;
   onCharacterYawDrag: (deltaX: number) => void;
@@ -179,6 +183,13 @@ export class MainMenuController {
               <h2>Crew Outfitter</h2>
               <button type="button" class="mm-btn mm-btn-ghost mm-btn-sm" id="mm-char-back">Back</button>
             </div>
+            <div class="mm-chip-row mm-focus-row" id="mm-char-focus-row" role="group" aria-label="Camera focus">
+              <button type="button" class="mm-chip selected" data-focus-section="full">Full Body</button>
+              <button type="button" class="mm-chip" data-focus-section="helmet">Helmet</button>
+              <button type="button" class="mm-chip" data-focus-section="shirt">Shirt</button>
+              <button type="button" class="mm-chip" data-focus-section="pants">Pants</button>
+              <button type="button" class="mm-chip" data-focus-section="boots">Boots</button>
+            </div>
 
             <div class="mm-char-scroll">
               <div class="mm-cust-group">
@@ -190,16 +201,28 @@ export class MainMenuController {
                 <div class="mm-swatch-row" id="mm-helmet-colors"></div>
               </div>
               <div class="mm-cust-group">
-                <div class="mm-cust-label">Shirt / Safety Vest</div>
+                <div class="mm-cust-label">Outfit Style</div>
                 <div class="mm-chip-row" id="mm-outfit-list"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Shirt Color</div>
+                <div class="mm-swatch-row" id="mm-shirt-colors"></div>
               </div>
               <div class="mm-cust-group">
                 <div class="mm-cust-label">Work Pants</div>
                 <div class="mm-swatch-row" id="mm-pant-colors"></div>
               </div>
               <div class="mm-cust-group">
-                <div class="mm-cust-label">Work Boots</div>
+                <div class="mm-cust-label">Boot Style</div>
                 <div class="mm-chip-row" id="mm-boot-list"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Boot Color</div>
+                <div class="mm-swatch-row" id="mm-boot-colors"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Gear &amp; Accessories</div>
+                <div class="mm-chip-row" id="mm-acc-list"></div>
               </div>
             </div>
 
@@ -346,25 +369,30 @@ export class MainMenuController {
     document.getElementById('mm-btn-character')!.addEventListener('click', () => {
       this.draftAppearance = { ...this.committedAppearance };
       this.syncCharacterControlSelections();
+      this.setCharacterFocus('full');
       this.setSubPanel('character');
     });
     document.getElementById('mm-char-back')!.addEventListener('click', () => {
       this.callbacks.onCharacterPreviewChange({ ...this.committedAppearance });
+      this.setCharacterFocus('full');
       this.setSubPanel('none');
     });
     document.getElementById('mm-char-random')!.addEventListener('click', () => {
       this.draftAppearance = randomizeCharacterAppearance();
       this.syncCharacterControlSelections();
+      this.setCharacterFocus('full');
       this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
     });
     document.getElementById('mm-char-reset')!.addEventListener('click', () => {
       this.draftAppearance = { ...DEFAULT_CHARACTER_APPEARANCE };
       this.syncCharacterControlSelections();
+      this.setCharacterFocus('full');
       this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
     });
     document.getElementById('mm-char-save')!.addEventListener('click', () => {
       this.committedAppearance = sanitizeCharacterAppearance(this.draftAppearance);
       this.callbacks.onCharacterSave({ ...this.committedAppearance });
+      this.setCharacterFocus('full');
       this.setSubPanel('none');
     });
 
@@ -441,12 +469,30 @@ export class MainMenuController {
     });
   }
 
+  private setCharacterFocus(section: CharacterFocusSection): void {
+    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-focus-section]').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.focusSection === section);
+    });
+    this.callbacks.onCharacterFocusChange?.(section);
+  }
+
   private buildCharacterControls(): void {
+    const focusRow = document.getElementById('mm-char-focus-row')!;
     const styleWrap = document.getElementById('mm-helmet-styles')!;
     const hColorWrap = document.getElementById('mm-helmet-colors')!;
     const outfitWrap = document.getElementById('mm-outfit-list')!;
+    const shirtColorWrap = document.getElementById('mm-shirt-colors')!;
     const pantWrap = document.getElementById('mm-pant-colors')!;
     const bootWrap = document.getElementById('mm-boot-list')!;
+    const bootColorWrap = document.getElementById('mm-boot-colors')!;
+    const accWrap = document.getElementById('mm-acc-list')!;
+
+    focusRow.querySelectorAll<HTMLButtonElement>('[data-focus-section]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sec = (b.dataset.focusSection ?? 'full') as CharacterFocusSection;
+        this.setCharacterFocus(sec);
+      });
+    });
 
     for (const s of HELMET_STYLES) {
       const b = document.createElement('button');
@@ -457,6 +503,7 @@ export class MainMenuController {
       b.addEventListener('click', () => {
         this.draftAppearance.helmetStyle = s.id;
         this.syncCharacterControlSelections();
+        this.setCharacterFocus('helmet');
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
       styleWrap.appendChild(b);
@@ -473,6 +520,7 @@ export class MainMenuController {
       b.addEventListener('click', () => {
         this.draftAppearance.helmetColorId = c.id;
         this.syncCharacterControlSelections();
+        this.setCharacterFocus('helmet');
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
       hColorWrap.appendChild(b);
@@ -487,9 +535,30 @@ export class MainMenuController {
       b.addEventListener('click', () => {
         this.draftAppearance.outfitId = o.id;
         this.syncCharacterControlSelections();
+        this.setCharacterFocus('shirt');
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
       outfitWrap.appendChild(b);
+    }
+
+    for (const sc of SHIRT_COLORS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mm-swatch';
+      b.dataset.shcolor = sc.id;
+      b.title = sc.label;
+      b.setAttribute('aria-label', sc.label);
+      b.style.background =
+        sc.id === 'shirtDefault'
+          ? 'linear-gradient(135deg, #19C8C8 50%, #FF8C25 50%)'
+          : sc.hex;
+      b.addEventListener('click', () => {
+        this.draftAppearance.shirtColorId = sc.id;
+        this.syncCharacterControlSelections();
+        this.setCharacterFocus('shirt');
+        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
+      });
+      shirtColorWrap.appendChild(b);
     }
 
     for (const p of PANT_COLORS) {
@@ -503,6 +572,7 @@ export class MainMenuController {
       b.addEventListener('click', () => {
         this.draftAppearance.pantColorId = p.id;
         this.syncCharacterControlSelections();
+        this.setCharacterFocus('pants');
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
       pantWrap.appendChild(b);
@@ -517,9 +587,54 @@ export class MainMenuController {
       b.addEventListener('click', () => {
         this.draftAppearance.bootStyleId = bt.id;
         this.syncCharacterControlSelections();
+        this.setCharacterFocus('boots');
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
       bootWrap.appendChild(b);
+    }
+
+    for (const bc of BOOT_COLORS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mm-swatch';
+      b.dataset.btcolor = bc.id;
+      b.title = bc.label;
+      b.setAttribute('aria-label', bc.label);
+      b.style.background =
+        bc.id === 'bootDefault'
+          ? 'linear-gradient(135deg, #242426 50%, #B66F36 50%)'
+          : bc.hex;
+      b.addEventListener('click', () => {
+        this.draftAppearance.bootColorId = bc.id;
+        this.syncCharacterControlSelections();
+        this.setCharacterFocus('boots');
+        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
+      });
+      bootColorWrap.appendChild(b);
+    }
+
+    const accessories: Array<{
+      key: 'gloves' | 'glasses' | 'backpack';
+      label: string;
+      focus: CharacterFocusSection;
+    }> = [
+      { key: 'gloves', label: 'Work Gloves', focus: 'shirt' },
+      { key: 'glasses', label: 'Safety Glasses', focus: 'helmet' },
+      { key: 'backpack', label: 'Field Backpack', focus: 'shirt' },
+    ];
+    for (const acc of accessories) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mm-chip';
+      b.dataset.accessory = acc.key;
+      b.textContent = acc.label;
+      b.addEventListener('click', () => {
+        this.draftAppearance[acc.key] = !this.draftAppearance[acc.key];
+        this.syncCharacterControlSelections();
+        this.setCharacterFocus(acc.focus);
+        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
+      });
+      accWrap.appendChild(b);
     }
   }
 
@@ -534,11 +649,21 @@ export class MainMenuController {
     this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-outfit]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.outfit === a.outfitId);
     });
+    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-shcolor]').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.shcolor === (a.shirtColorId ?? 'shirtDefault'));
+    });
     this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-pant]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.pant === a.pantColorId);
     });
     this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-boot]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.boot === a.bootStyleId);
+    });
+    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-btcolor]').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.btcolor === (a.bootColorId ?? 'bootDefault'));
+    });
+    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-accessory]').forEach((b) => {
+      const k = b.dataset.accessory as 'gloves' | 'glasses' | 'backpack';
+      b.classList.toggle('selected', Boolean(a[k]));
     });
   }
 

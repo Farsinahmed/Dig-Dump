@@ -699,6 +699,13 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   let heroTime = 0;
   let heroLeafTimer = 0;
   let charPreviewYawDeg = 18;
+  let charFocusSection: 'full' | 'helmet' | 'shirt' | 'pants' | 'boots' = 'full';
+  let charCamPosX = -5.35;
+  let charCamPosY = 1.15;
+  let charCamPosZ = -5.95;
+  let charCamLookX = -5.65;
+  let charCamLookY = 0.92;
+  let charCamLookZ = -9.2;
 
   const poseHeroTrio = () => {
     terrain.updateStreamingCenter(-6, -9);
@@ -856,7 +863,11 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     onCharacterModeChange: (active) => {
       if (active) {
         charPreviewYawDeg = 16;
+        charFocusSection = 'full';
       }
+    },
+    onCharacterFocusChange: (section) => {
+      charFocusSection = section;
     },
     onCharacterPreviewChange: (appLook) => {
       player.applyAppearance(appLook);
@@ -1046,17 +1057,34 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         excavator.entity.enabled = false;
         jeep.entity.enabled = false;
         player.setWorldYawPosition(-6.4, gyWorker, -9.2, charPreviewYawDeg, 'standing');
-        player.updateMenuHeroWave(heroTime);
+        player.updateCharacterPreviewIdle(heroTime);
 
         const portrait = window.innerWidth <= 680;
-        if (portrait) {
-          cameraEntity.setPosition(-6.4, gyWorker + 1.18, -5.85);
-          cameraEntity.lookAt(-6.4, gyWorker + 0.56, -9.2);
-        } else {
-          // Frame character left of center so the right-docked outfitter panel never covers him
-          cameraEntity.setPosition(-5.35, gyWorker + 1.15, -5.95);
-          cameraEntity.lookAt(-5.65, gyWorker + 0.92, -9.2);
-        }
+        const focusTargets = {
+          full: { dist: 3.25, posY: 1.15, lookY: 0.92, portraitPosY: 1.18, portraitLookY: 0.56, sideScale: 1.0 },
+          helmet: { dist: 1.38, posY: 1.62, lookY: 1.56, portraitPosY: 1.56, portraitLookY: 1.44, sideScale: 0.42 },
+          shirt: { dist: 1.85, posY: 1.24, lookY: 1.14, portraitPosY: 1.18, portraitLookY: 0.96, sideScale: 0.58 },
+          pants: { dist: 1.85, posY: 0.62, lookY: 0.56, portraitPosY: 0.58, portraitLookY: 0.42, sideScale: 0.58 },
+          boots: { dist: 1.38, posY: 0.24, lookY: 0.14, portraitPosY: 0.24, portraitLookY: 0.08, sideScale: 0.42 },
+        }[charFocusSection];
+
+        const desiredX = portrait ? -6.4 : -6.4 + 1.05 * focusTargets.sideScale;
+        const desiredLookX = portrait ? -6.4 : -6.4 + 0.75 * focusTargets.sideScale;
+        const desiredPosY = gyWorker + (portrait ? focusTargets.portraitPosY : focusTargets.posY);
+        const desiredLookY = gyWorker + (portrait ? focusTargets.portraitLookY : focusTargets.lookY);
+        const desiredZ = -9.2 + focusTargets.dist;
+        const desiredLookZ = -9.2;
+
+        const damp = 1 - Math.exp(-7.5 * clampedDt);
+        charCamPosX += (desiredX - charCamPosX) * damp;
+        charCamPosY += (desiredPosY - charCamPosY) * damp;
+        charCamPosZ += (desiredZ - charCamPosZ) * damp;
+        charCamLookX += (desiredLookX - charCamLookX) * damp;
+        charCamLookY += (desiredLookY - charCamLookY) * damp;
+        charCamLookZ += (desiredLookZ - charCamLookZ) * damp;
+
+        cameraEntity.setPosition(charCamPosX, charCamPosY, charCamPosZ);
+        cameraEntity.lookAt(charCamLookX, charCamLookY, charCamLookZ);
       } else {
         excavator.entity.enabled = true;
         jeep.entity.enabled = true;

@@ -1314,6 +1314,11 @@ dialog p {
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
 }
 
+.mm-focus-row {
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(140, 224, 75, 0.2);
+}
+
 .mm-char-scroll {
   flex: 1 1 auto;
   overflow-y: auto;

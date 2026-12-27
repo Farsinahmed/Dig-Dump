@@ -158,8 +158,8 @@ export class WorkerPlayer implements IVehicle {
     this.leftFootPivot.setLocalPosition(0, -0.32, 0);
     this.rightFootPivot.setLocalPosition(0, -0.32, 0);
 
-    this.leftArmPivot.setLocalPosition(-0.235, 0.415, 0);
-    this.rightArmPivot.setLocalPosition(0.235, 0.415, 0);
+    this.leftArmPivot.setLocalPosition(-0.22, 0.405, 0);
+    this.rightArmPivot.setLocalPosition(0.22, 0.405, 0);
     this.leftElbowPivot.setLocalPosition(0, -0.27, 0);
     this.rightElbowPivot.setLocalPosition(0, -0.27, 0);
 
@@ -179,11 +179,11 @@ export class WorkerPlayer implements IVehicle {
     this.leftArmPivot.addChild(this.leftElbowPivot);
     this.rightArmPivot.addChild(this.rightElbowPivot);
 
+    void textures;
     this.workerMat = materials.getToonMaterial({
       color: '#FFFFFF',
       vertexColors: true,
-      diffuseMap: textures?.vehicleAtlas,
-      keyTag: textures ? 'worker-atlas' : 'notex',
+      keyTag: 'worker-clean',
     });
     this.meshDevice = device;
 
@@ -207,33 +207,253 @@ export class WorkerPlayer implements IVehicle {
     this.dynamicMeshes = [];
 
     const helmetParts: GeometryPart[] = [];
-    if (resolved.helmetStyle === 'bike') {
+    const hs = resolved.helmetStyle;
+    const strapHex = '#23262A';
+    const stickerHex = '#F4C430';
+
+    if (hs === 'motocross') {
       helmetParts.push(
         {
-          geometry: new SphereGeometry({ radius: 0.145, latitudeBands: 10, longitudeBands: 14 }),
-          transform: trsMatrix(0, 0.175, -0.008, 0, 0, 0, 1.04, 0.96, 1.15),
+          geometry: new SphereGeometry({ radius: 0.144, latitudeBands: 10, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.172, -0.01, 0, 0, 0, 1.03, 0.96, 1.16),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Angled MX roost peak
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.118, 0.016, 0.105), radius: 0.01 }),
+          transform: trsMatrix(0, 0.258, 0.132, -18, 0, 0),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Chin bar + vent grille
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.095, 0.038, 0.056), radius: 0.018 }),
+          transform: trsMatrix(0, 0.082, 0.128),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.125, 0.022, 0.095), radius: 0.015 }),
-          transform: trsMatrix(0, 0.255, 0.12, -16, 0, 0),
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.042, 0.022, 0.015), radius: 0.006 }),
+          transform: trsMatrix(0, 0.08, 0.178),
+          colorHex: '#202429',
+        },
+        // MX goggles + strap
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.094, 0.032, 0.026), radius: 0.012 }),
+          transform: trsMatrix(0, 0.155, 0.126),
+          colorHex: '#1C2229',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.15, height: 0.028, capSegments: 16 }),
+          transform: trsMatrix(0, 0.16, -0.01, 0, 0, 0, 1.01, 1, 1.12),
+          colorHex: '#25292E',
+        },
+        // Rear spoiler & stripe sticker
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.028, 0.09), radius: 0.01 }),
+          transform: trsMatrix(0, 0.285, -0.06, 12, 0, 0),
+          colorHex: stickerHex,
+        },
+      );
+    } else if (hs === 'fullFace') {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.15, latitudeBands: 12, longitudeBands: 16 }),
+          transform: trsMatrix(0, 0.158, -0.006, 0, 0, 0, 1.0, 1.0, 1.14),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
+        // Smooth flush dark visor shield
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.102, 0.04, 0.048), radius: 0.02 }),
-          transform: trsMatrix(0, 0.085, 0.122),
+          geometry: new CylinderGeometry({ radius: 0.138, height: 0.072, capSegments: 16 }),
+          transform: trsMatrix(0, 0.156, 0.022, 0, 0, 0, 0.96, 1, 1.04),
+          colorHex: '#1B222A',
+        },
+        // Integrated rounded chin bar + neck trim
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.098, 0.036, 0.044), radius: 0.016 }),
+          transform: trsMatrix(0, 0.078, 0.118),
+          colorHex: resolved.helmetHex,
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.125, height: 0.026, capSegments: 14 }),
+          transform: trsMatrix(0, 0.065, -0.006),
+          colorHex: '#1D2024',
+        },
+        // Top vent scoops
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.014, 0.052), radius: 0.006 }),
+          transform: trsMatrix(-0.045, 0.295, 0.02),
+          colorHex: '#25292E',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.014, 0.052), radius: 0.006 }),
+          transform: trsMatrix(0.045, 0.295, 0.02),
+          colorHex: '#25292E',
+        },
+      );
+    } else if (hs === 'openFace') {
+      helmetParts.push(
+        // Three-quarter open shell
+        {
+          geometry: new SphereGeometry({ radius: 0.144, latitudeBands: 10, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.168, -0.024, 0, 0, 0, 1.04, 0.94, 1.05),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
+        // Flared cheek cups
         {
-          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.096, 0.036, 0.026), radius: 0.012 }),
-          transform: trsMatrix(0, 0.16, 0.128),
-          colorHex: '#1E252D',
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.028, 0.062, 0.068), radius: 0.014 }),
+          transform: trsMatrix(-0.112, 0.112, 0.008),
+          colorHex: resolved.helmetHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.028, 0.062, 0.068), radius: 0.014 }),
+          transform: trsMatrix(0.112, 0.112, 0.008),
+          colorHex: resolved.helmetHex,
+        },
+        // Chrome/rubber edge beading & brow goggles
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.095, 0.026, 0.022), radius: 0.01 }),
+          transform: trsMatrix(0, 0.222, 0.118, -14, 0, 0),
+          colorHex: '#242B34',
+        },
+        // Chin strap
+        {
+          geometry: new CylinderGeometry({ radius: 0.009, height: 0.16, capSegments: 8 }),
+          transform: trsMatrix(0, 0.062, 0.045, 0, 0, 90),
+          colorHex: strapHex,
+        },
+      );
+    } else if (hs === 'weldingMask') {
+      helmetParts.push(
+        // Ratchet headgear band
+        {
+          geometry: new CylinderGeometry({ radius: 0.125, height: 0.032, capSegments: 14 }),
+          transform: trsMatrix(0, 0.2, -0.008, 0, 0, 0, 1.0, 1, 1.08),
+          colorHex: '#2B3036',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.024, height: 0.18, capSegments: 10 }),
+          transform: trsMatrix(0, 0.24, 0.0, 0, 0, 90),
+          colorHex: '#2B3036',
+        },
+        // Tall curved front welding shield covering face
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.125, 0.138, 0.056), radius: 0.024 }),
+          transform: trsMatrix(0, 0.14, 0.126, 4, 0, 0),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Dark filter glass frame & green-tinted weld window
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.088, 0.044, 0.016), radius: 0.006 }),
+          transform: trsMatrix(0, 0.165, 0.175),
+          colorHex: '#181C20',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.072, 0.032, 0.012), radius: 0.004 }),
+          transform: trsMatrix(0, 0.165, 0.184),
+          colorHex: '#1E4638',
+        },
+        // Pivot tension knobs
+        {
+          geometry: new CylinderGeometry({ radius: 0.022, height: 0.024, capSegments: 10 }),
+          transform: trsMatrix(-0.135, 0.165, 0.02, 0, 0, 90),
+          colorHex: stickerHex,
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.022, height: 0.024, capSegments: 10 }),
+          transform: trsMatrix(0.135, 0.165, 0.02, 0, 0, 90),
+          colorHex: stickerHex,
+        },
+      );
+    } else if (hs === 'rangerHat') {
+      helmetParts.push(
+        // Wide stiff flat campaign brim
+        {
+          geometry: new CylinderGeometry({ radius: 0.245, height: 0.014, capSegments: 18 }),
+          transform: trsMatrix(0, 0.178, 0.0, -3, 0, 0, 0.96, 1, 1.06),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Tall tapered Montana crown
+        {
+          geometry: new ConeGeometry({ baseRadius: 0.132, peakRadius: 0.078, height: 0.145, capSegments: 14 }),
+          transform: trsMatrix(0, 0.248, -0.004, 0, 0, 0, 0.95, 1, 1.06),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Leather hatband + brass ranger badge
+        {
+          geometry: new CylinderGeometry({ radius: 0.124, height: 0.026, capSegments: 14 }),
+          transform: trsMatrix(0, 0.194, -0.004, 0, 0, 0, 0.98, 1, 1.08),
+          colorHex: '#3A2616',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.02, 0.022, 0.008), radius: 0.004 }),
+          transform: trsMatrix(0, 0.215, 0.118),
+          colorHex: '#E0AE38',
+        },
+      );
+    } else if (hs === 'cap') {
+      helmetParts.push(
+        // Snug 6-panel cap dome
+        {
+          geometry: new SphereGeometry({ radius: 0.128, latitudeBands: 9, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.174, -0.006, 0, 0, 0, 0.96, 0.78, 1.04),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Curved front baseball bill
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.105, 0.012, 0.092), radius: 0.008 }),
+          transform: trsMatrix(0, 0.165, 0.135, 8, 0, 0),
+          colorHex: resolved.helmetHex,
+        },
+        // Top button + front embroidered patch + rear strap
+        {
+          geometry: new SphereGeometry({ radius: 0.015, latitudeBands: 6, longitudeBands: 8 }),
+          transform: trsMatrix(0, 0.275, -0.006),
+          colorHex: stickerHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.036, 0.024, 0.008), radius: 0.004 }),
+          transform: trsMatrix(0, 0.202, 0.122, -14, 0, 0),
+          colorHex: stickerHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.048, 0.016, 0.012), radius: 0.005 }),
+          transform: trsMatrix(0, 0.155, -0.132),
+          colorHex: strapHex,
+        },
+      );
+    } else if (hs === 'beanie') {
+      helmetParts.push(
+        // Ribbed knit crown
+        {
+          geometry: new SphereGeometry({ radius: 0.132, latitudeBands: 9, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.176, -0.006, 0, 0, 0, 0.97, 0.92, 1.04),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Folded knit cuff
+        {
+          geometry: new CylinderGeometry({ radius: 0.131, height: 0.056, capSegments: 16 }),
+          transform: trsMatrix(0, 0.168, -0.004, 0, 0, 0, 0.97, 1, 1.05),
+          colorHex: resolved.helmetHex,
+          atlasTile: [1, 1, 2, 2],
+        },
+        // Knit patch sticker
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.032, 0.02, 0.008), radius: 0.003 }),
+          transform: trsMatrix(0.045, 0.168, 0.128, 0, 18, 0),
+          colorHex: '#E5DFD0',
         },
       );
     } else {
+      // Base industrial hard-hat family: hardhat, fullBrim, earmuffs, visorHelmet, headlamp
       helmetParts.push(
         {
           geometry: new SphereGeometry({ radius: 0.136, latitudeBands: 9, longitudeBands: 14 }),
@@ -247,14 +467,51 @@ export class WorkerPlayer implements IVehicle {
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
         },
+        // Side vent ribs + front quarry crest sticker + chin strap
         {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.008, 0.014, 0.042), radius: 0.003 }),
+          transform: trsMatrix(-0.132, 0.215, 0),
+          colorHex: '#252A30',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.008, 0.014, 0.042), radius: 0.003 }),
+          transform: trsMatrix(0.132, 0.215, 0),
+          colorHex: '#252A30',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.028, 0.02, 0.008), radius: 0.003 }),
+          transform: trsMatrix(0, 0.222, 0.138, -14, 0, 0),
+          colorHex: stickerHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.01, 0.068, 0.01), radius: 0.004 }),
+          transform: trsMatrix(-0.106, 0.102, 0.015, 0, 0, -14),
+          colorHex: strapHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.01, 0.068, 0.01), radius: 0.004 }),
+          transform: trsMatrix(0.106, 0.102, 0.015, 0, 0, 14),
+          colorHex: strapHex,
+        },
+      );
+
+      if (hs === 'fullBrim') {
+        helmetParts.push({
+          geometry: new CylinderGeometry({ radius: 0.195, height: 0.016, capSegments: 18 }),
+          transform: trsMatrix(0, 0.168, -0.005, 0, 0, 0, 1.0, 1, 1.08),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        });
+      } else {
+        helmetParts.push({
           geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.115, 0.016, 0.075), radius: 0.01 }),
           transform: trsMatrix(0, 0.165, 0.118, 6, 0, 0),
           colorHex: resolved.helmetHex,
           atlasTile: [0, 0, 2, 2],
-        },
-      );
-      if (resolved.helmetStyle === 'earmuffs') {
+        });
+      }
+
+      if (hs === 'earmuffs') {
         helmetParts.push(
           {
             geometry: new CylinderGeometry({ radius: 0.048, height: 0.045, capSegments: 12 }),
@@ -270,6 +527,42 @@ export class WorkerPlayer implements IVehicle {
             geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.15, 0.016, 0.022), radius: 0.01 }),
             transform: trsMatrix(0, 0.295, 0),
             colorHex: PALETTE.truckRed,
+          },
+        );
+      } else if (hs === 'visorHelmet') {
+        helmetParts.push(
+          {
+            geometry: new CylinderGeometry({ radius: 0.136, height: 0.068, capSegments: 16 }),
+            transform: trsMatrix(0, 0.142, 0.018, 0, 0, 0, 0.96, 1, 1.06),
+            colorHex: '#7CC6DF',
+          },
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.118, 0.01, 0.016), radius: 0.004 }),
+            transform: trsMatrix(0, 0.175, 0.138),
+            colorHex: '#252A30',
+          },
+        );
+      } else if (hs === 'headlamp') {
+        helmetParts.push(
+          {
+            geometry: new CylinderGeometry({ radius: 0.144, height: 0.024, capSegments: 16 }),
+            transform: trsMatrix(0, 0.202, -0.005, 0, 0, 0, 1.02, 1, 1.11),
+            colorHex: '#22252A',
+          },
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.036, 0.024, 0.03), radius: 0.008 }),
+            transform: trsMatrix(0, 0.205, 0.146),
+            colorHex: '#24292E',
+          },
+          {
+            geometry: new CylinderGeometry({ radius: 0.02, height: 0.012, capSegments: 10 }),
+            transform: trsMatrix(0, 0.205, 0.176, 90, 0, 0),
+            colorHex: '#FFF6B8',
+          },
+          {
+            geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.03, 0.028, 0.022), radius: 0.006 }),
+            transform: trsMatrix(0, 0.198, -0.15),
+            colorHex: '#2A3038',
           },
         );
       }
@@ -338,6 +631,36 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.485, 0.004),
         colorHex: skinHex,
       },
+      ...(resolved.backpack
+        ? ([
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.135, 0.18, 0.085), radius: 0.035 }),
+              transform: trsMatrix(0, 0.265, -0.185),
+              colorHex: '#4E5B3C',
+              atlasTile: [0, 0, 2, 2],
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.115, 0.08, 0.04), radius: 0.02 }),
+              transform: trsMatrix(0, 0.17, -0.255),
+              colorHex: '#6E5A42',
+            },
+            {
+              geometry: new CylinderGeometry({ radius: 0.048, height: 0.25, capSegments: 10 }),
+              transform: trsMatrix(0, 0.44, -0.195, 0, 0, 90),
+              colorHex: '#B6894D',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
+              transform: trsMatrix(-0.105, 0.265, 0.108, -6, 0, 0),
+              colorHex: '#3A3E42',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
+              transform: trsMatrix(0.105, 0.265, 0.108, -6, 0, 0),
+              colorHex: '#3A3E42',
+            },
+          ] as GeometryPart[])
+        : []),
     ];
 
     const headParts: GeometryPart[] = [
@@ -402,6 +725,35 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.078, 0.105),
         colorHex: '#B96B54',
       },
+      ...(resolved.glasses
+        ? ([
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.034, 0.02, 0.008), radius: 0.004 }),
+              transform: trsMatrix(-0.042, 0.138, 0.116),
+              colorHex: '#18212A',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.034, 0.02, 0.008), radius: 0.004 }),
+              transform: trsMatrix(0.042, 0.138, 0.116),
+              colorHex: '#18212A',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.016, 0.005, 0.006), radius: 0.002 }),
+              transform: trsMatrix(0, 0.145, 0.118),
+              colorHex: '#33383F',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
+              transform: trsMatrix(-0.102, 0.138, 0.055),
+              colorHex: '#33383F',
+            },
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
+              transform: trsMatrix(0.102, 0.138, 0.055),
+              colorHex: '#33383F',
+            },
+          ] as GeometryPart[])
+        : []),
       ...helmetParts,
     ];
 
@@ -420,6 +772,8 @@ export class WorkerPlayer implements IVehicle {
       },
     ];
 
+    const handMainHex = resolved.gloves ? '#3B3F46' : skinHex;
+    const handTrimHex = resolved.gloves ? '#C97B3B' : skinShadeHex;
     const makeArmLowerParts = (sideSign: number): GeometryPart[] => [
       // Elbow joint sphere
       {
@@ -433,22 +787,31 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, -0.125, 0),
         colorHex: resolved.outfit.sleevesHex,
       },
+      ...(resolved.gloves
+        ? ([
+            {
+              geometry: new CylinderGeometry({ radius: 0.042, height: 0.036, capSegments: 10 }),
+              transform: trsMatrix(0, -0.235, 0),
+              colorHex: handTrimHex,
+            },
+          ] as GeometryPart[])
+        : []),
       // Wrist & palm
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.024, 0.036, 0.034), radius: 0.015 }),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.025, 0.036, 0.035), radius: 0.015 }),
         transform: trsMatrix(0, -0.262, 0.004),
-        colorHex: skinHex,
+        colorHex: handMainHex,
       },
       // Fingers + angled thumb
       {
-        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.021, 0.026, 0.028), radius: 0.012 }),
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.026, 0.029), radius: 0.012 }),
         transform: trsMatrix(0, -0.305, 0.008, 10, 0, 0),
-        colorHex: skinShadeHex,
+        colorHex: handTrimHex,
       },
       {
         geometry: new CapsuleGeometry({ radius: 0.012, height: 0.046 }),
         transform: trsMatrix(-sideSign * 0.02, -0.268, 0.035, 42, 0, sideSign * 18),
-        colorHex: skinHex,
+        colorHex: handMainHex,
       },
     ];
 
@@ -586,6 +949,28 @@ export class WorkerPlayer implements IVehicle {
     this.leftElbowPivot.setLocalEulerAngles(-14, 0, 0);
     this.rightArmPivot.setLocalEulerAngles(shoulderLift, 0, 24);
     this.rightElbowPivot.setLocalEulerAngles(elbowWave, 0, -8);
+  }
+
+  /** Calm natural stance for the Crew Outfitter camera focus views (no hand blocking face). */
+  updateCharacterPreviewIdle(timeSec: number): void {
+    const breath = Math.sin(timeSec * 2.0) * 0.008;
+    const headLook = Math.sin(timeSec * 0.85) * 3.5;
+    this.entity.setPosition(this.pos);
+    this.entity.setEulerAngles(0, this.yawDeg, 0);
+    this.hipPivot.setLocalPosition(0, STANDING_HIP_Y + breath, 0);
+    this.hipPivot.setLocalEulerAngles(0, 0, Math.sin(timeSec * 0.7) * 1.2);
+    this.torsoPivot.setLocalEulerAngles(Math.sin(timeSec * 2.0) * 1.2, 0, -Math.sin(timeSec * 0.7) * 1.0);
+    this.headPivot.setLocalEulerAngles(Math.sin(timeSec * 1.3) * 1.5, headLook, 0);
+    this.leftLegPivot.setLocalEulerAngles(-1, 0, -2.5);
+    this.rightLegPivot.setLocalEulerAngles(1, 0, 2.5);
+    this.leftKneePivot.setLocalEulerAngles(3, 0, 0);
+    this.rightKneePivot.setLocalEulerAngles(3, 0, 0);
+    this.leftFootPivot.setLocalEulerAngles(0, 0, 0);
+    this.rightFootPivot.setLocalEulerAngles(0, 0, 0);
+    this.leftArmPivot.setLocalEulerAngles(-3, 0, -6);
+    this.rightArmPivot.setLocalEulerAngles(3, 0, 6);
+    this.leftElbowPivot.setLocalEulerAngles(-12, 0, 0);
+    this.rightElbowPivot.setLocalEulerAngles(-12, 0, 0);
   }
 
   getPosition(): Vec3 {
