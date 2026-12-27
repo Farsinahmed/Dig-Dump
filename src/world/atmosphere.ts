@@ -462,8 +462,8 @@ export class AtmosphereController {
     this.scene.ambientLight = sample.ambientColor;
     this.scene.exposure = sample.exposure;
     this.scene.fog.color = sample.fogColor;
-    this.scene.fog.start = sample.fogStart;
-    this.scene.fog.end = sample.fogEnd;
+    this.scene.fog.start = this.lowQuality ? Math.max(8, sample.fogStart * 0.72) : sample.fogStart;
+    this.scene.fog.end = this.lowQuality ? Math.max(48, sample.fogEnd * 0.62) : sample.fogEnd;
 
     const toLin = (c: Color): [number, number, number] => {
       this.linearTmp.linear(c);
@@ -520,14 +520,14 @@ export class AtmosphereController {
 
     if (this.wsLampEntity.light) {
       const distWs = Math.hypot(playerX + 23.0, playerZ + 20.5);
-      const wsActive = distWs < 75 && sample.nightFactor > 0.02;
+      const wsActive = !this.lowQuality && distWs < 75 && sample.nightFactor > 0.02;
       this.wsLampEntity.light.enabled = wsActive;
       if (wsActive) {
         this.wsLampEntity.light.intensity = 0.4 + sample.nightFactor * 2.6;
       }
     }
     if (this.headLightEntity.light) {
-      if (isVehicleSeated && headlightsOn && activeLightPose) {
+      if (!this.lowQuality && isVehicleSeated && headlightsOn && activeLightPose) {
         this.headLightEntity.light.enabled = true;
         aimSpotLightEntity(this.headLightEntity, activeLightPose.origin, activeLightPose.forward);
         const bp = activeLightPose.beamProfile;

@@ -4,19 +4,119 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#9ED6F7" />
     <meta
       name="description"
-      content="Low-poly desert excavation and off-road construction sandbox built with PlayCanvas."
+      content="Open-world forest excavation and off-road construction sandbox built with PlayCanvas."
     />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
-    <title>Desert Excavation Sandbox</title>
+    <title>Forest Excavation Sandbox</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        inline-size: 100%;
+        block-size: 100dvh;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
+        background: #2f6c3e;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 20px;
+        background: linear-gradient(160deg, #275835 0%, #1c3128 100%);
+        color: #ffffff;
+        transition: opacity 0.28s ease;
+      }
+      #boot-loader.done {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #boot-title {
+        font-size: 1.18rem;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+        text-align: center;
+      }
+      #boot-track {
+        inline-size: min(82vw, 320px);
+        block-size: 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.2);
+        border: 2px solid rgba(255, 255, 255, 0.32);
+        overflow: hidden;
+      }
+      #boot-bar {
+        inline-size: 8%;
+        block-size: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #19c8c8, #6ef79a);
+        transition: width 0.18s ease-out;
+      }
+      #boot-label {
+        font-size: 0.85rem;
+        font-weight: 700;
+        opacity: 0.9;
+        text-align: center;
+      }
+      #webgl-lost-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9998;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 24px;
+        background: rgba(14, 18, 22, 0.88);
+        color: #ffffff;
+        text-align: center;
+      }
+      #webgl-lost-overlay.visible {
+        display: flex;
+      }
+      #webgl-reload-btn {
+        min-inline-size: 140px;
+        min-block-size: 46px;
+        padding: 10px 18px;
+        border-radius: 999px;
+        border: 2px solid #ffffff;
+        background: #19c8c8;
+        color: #102022;
+        font-weight: 900;
+        font-size: 0.92rem;
+        cursor: pointer;
+      }
+    </style>
   </head>
   <body>
-    <canvas id="game-canvas" aria-label="3D Desert Excavation Sandbox"></canvas>
+    <canvas id="game-canvas" aria-label="3D Forest Excavation Sandbox"></canvas>
     <div id="hud-root" aria-live="polite"></div>
+    <div id="boot-loader" role="status" aria-label="Loading game">
+      <div id="boot-title">Forest Excavation Sandbox</div>
+      <div id="boot-track"><div id="boot-bar"></div></div>
+      <div id="boot-label">Downloading 3D engine... 8%</div>
+    </div>
+    <div id="webgl-lost-overlay" role="alert">
+      <div style="font-size: 1.15rem; font-weight: 900">Graphics Context Paused</div>
+      <div id="webgl-lost-msg" style="font-size: 0.9rem; opacity: 0.86; max-width: 34ch">
+        Your device reclaimed WebGL memory. Waiting to restore automatically...
+      </div>
+      <button type="button" id="webgl-reload-btn">Reload Game</button>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

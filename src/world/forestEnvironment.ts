@@ -1609,10 +1609,11 @@ export function buildForestEnvironment(
     farCounts.oak = 0;
     farCounts.birch = 0;
 
-    // Keep quarry clearing crisp and comfortably below 80 DCs even with all vehicles in view
+    // Keep quarry clearing crisp and comfortably below 80 DCs even with all vehicles in view;
+    // Mobile (lowWaterMode) uses mid-LOD & billboard trees to cut leaf & branch triangles heavily.
     const inQuarryZone = Math.hypot(focusX, focusZ) < 60;
-    const nearRadius = inQuarryZone ? 0 : lowWaterMode ? 24 : 42;
-    const midRadius = lowWaterMode ? 70 : 108;
+    const nearRadius = inQuarryZone || lowWaterMode ? 0 : 42;
+    const midRadius = lowWaterMode ? 48 : 108;
     const nearRadiusSq = nearRadius * nearRadius;
     const midRadiusSq = midRadius * midRadius;
 
@@ -1696,7 +1697,8 @@ export function buildForestEnvironment(
         const baseWx = -FOREST_HALF_SIZE + cx * FOREST_CHUNK_WORLD;
         const baseWz = -FOREST_HALF_SIZE + cz * FOREST_CHUNK_WORLD;
 
-        for (let i = 0; i < 8; i++) {
+        const treePerChunk = lowWaterMode ? 4 : 8;
+        for (let i = 0; i < treePerChunk; i++) {
           const rx = hash2d(cx, cz, 10 + i * 3);
           const rz = hash2d(cx, cz, 11 + i * 3);
           const wx = baseWx + rx * FOREST_CHUNK_WORLD;
@@ -1747,8 +1749,10 @@ export function buildForestEnvironment(
           });
         }
 
-        // Bushes, Grass & Riverbank Reeds
-        for (let i = 0; i < 12; i++) {
+        // Bushes, Grass & Riverbank Reeds (scaled down in mobile eco mode)
+        const vegPerChunk = lowWaterMode ? 5 : 12;
+        const maxBushIdx = lowWaterMode ? 2 : 6;
+        for (let i = 0; i < vegPerChunk; i++) {
           const wx = baseWx + hash2d(cx, cz, 200 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 201 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
@@ -1784,13 +1788,14 @@ export function buildForestEnvironment(
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
           if (nGrass < MAX_GRASS) grass.matrices.set(tmpMat.data, nGrass++ * 16);
 
-          if (i < 6 && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
+          if (i < maxBushIdx && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
             bushes.matrices.set(tmpMat.data, nBush++ * 16);
           }
         }
 
         // Varied fractured grey forest rocks & river rapid boulders (non-conical)
-        for (let i = 0; i < 4; i++) {
+        const rockPerChunk = lowWaterMode ? 2 : 4;
+        for (let i = 0; i < rockPerChunk; i++) {
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
@@ -1848,7 +1853,8 @@ export function buildForestEnvironment(
         }
 
         // Fallen Logs
-        for (let i = 0; i < 2; i++) {
+        const logPerChunk = lowWaterMode ? 1 : 2;
+        for (let i = 0; i < logPerChunk; i++) {
           if (nLog >= MAX_LOGS) break;
           if (hash2d(cx, cz, 450 + i) > 0.65) continue;
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
@@ -1946,18 +1952,27 @@ export function buildForestEnvironment(
       curFogColor.copy(fogColor);
     },
     setWaterLowQuality(low: boolean) {
+      const changed = lowWaterMode !== low;
       lowWaterMode = low;
-      waterMat.gloss = low ? 0.35 : 0.92;
-      waterMat.opacity = low ? 0.9 : 0.84;
+      waterMat.gloss = low ? 0.2 : 0.92;
+      waterMat.opacity = low ? 0.95 : 0.84;
       waterMat.update();
       if (sunLightEntity.light) {
+        sunLightEntity.light.castShadows = !low;
         sunLightEntity.light.shadowType = low ? SHADOW_PCF1_16F : SHADOW_PCF3_16F;
-        sunLightEntity.light.shadowDistance = low ? 42 : 58;
+        sunLightEntity.light.shadowDistance = low ? 34 : 58;
       }
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
       breakableRocks.setDetailLow(low);
       waterfallSys.setLowQuality(low);
-      if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
+      if (changed && Number.isFinite(currentTileX) && Number.isFinite(currentTileZ)) {
+        populateNearbyProps(
+          currentTileX,
+          currentTileZ,
+          Number.isFinite(lastLodX) ? lastLodX : 0,
+          Number.isFinite(lastLodZ) ? lastLodZ : 0,
+        );
+      } else if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
         updateTreeLodBuckets(lastLodX, lastLodZ);
       }
     },
@@ -1973,31 +1988,36 @@ export function buildForestEnvironment(
     ) {
       if (typeof nightFactor === 'number') curNightFactor = nightFactor;
       if (fogColor) curFogColor.copy(fogColor);
-      const scrollMul = (lowWaterMode ? 0.55 : 1.0) * (1 + rainIntensity * 0.52);
-      waterOffset.set(0, -timeSec * 0.24 * scrollMul);
-      waterMat.diffuseMapOffset = waterOffset;
+      if (!lowWaterMode || rainIntensity > 0.05) {
+        const scrollMul = (lowWaterMode ? 0.45 : 1.0) * (1 + rainIntensity * 0.52);
+        waterOffset.set(0, -timeSec * 0.24 * scrollMul);
+        waterMat.diffuseMapOffset = waterOffset;
+      }
 
-      fractalTrees.updateWind(timeSec, rainIntensity);
+      if (!lowWaterMode) {
+        fractalTrees.updateWind(timeSec, rainIntensity);
+      }
       const distQuarry = Math.hypot(playerX, playerZ);
-      workstationEntity.enabled = distQuarry < 180;
-      quarryScatter.entity.enabled = distQuarry < 180;
-      quarryRubbleEntity.enabled = distQuarry < 210;
-      quarryWallsEntity.enabled = distQuarry < 260;
-      const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < 280;
+      const qMax = lowWaterMode ? 150 : 210;
+      workstationEntity.enabled = distQuarry < qMax;
+      quarryScatter.entity.enabled = distQuarry < (lowWaterMode ? 120 : 180);
+      quarryRubbleEntity.enabled = distQuarry < qMax;
+      quarryWallsEntity.enabled = distQuarry < (lowWaterMode ? 175 : 260);
+      const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < (lowWaterMode ? 190 : 280);
       bikeTrackPropsEntity.enabled = nearBikeTrack;
       bikeTrackRocksEntity.enabled = nearBikeTrack;
-      const nearOffRoadClimb = Math.hypot(playerX - 8, playerZ - 58) < 240;
+      const nearOffRoadClimb = Math.hypot(playerX - 8, playerZ - 58) < (lowWaterMode ? 175 : 240);
       offRoadClimbRootsEntity.enabled = nearOffRoadClimb;
       offRoadClimbRocksEntity.enabled = nearOffRoadClimb;
       breakableRocks.setActiveRange(playerX, playerZ);
       bridgeEntity.enabled =
-        Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;
+        Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < (lowWaterMode ? 180 : 250);
       waterfallSys.update(
         timeSec,
         dt,
         playerX,
         playerZ,
-        particles,
+        lowWaterMode ? undefined : particles,
         rainIntensity,
         curNightFactor,
         curFogColor,

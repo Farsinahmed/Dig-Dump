@@ -205,10 +205,10 @@ export class ParticlePool {
   }
 
   setEcoMode(eco: boolean): void {
-    this.maxActiveDust = eco ? 48 : MAX_DUST;
-    this.maxActiveDirt = eco ? 32 : MAX_DIRT;
-    this.maxActiveSplash = eco ? 28 : MAX_SPLASH;
-    this.maxActiveBlood = eco ? 18 : MAX_BLOOD;
+    this.maxActiveDust = eco ? 24 : MAX_DUST;
+    this.maxActiveDirt = eco ? 16 : MAX_DIRT;
+    this.maxActiveSplash = eco ? 12 : MAX_SPLASH;
+    this.maxActiveBlood = eco ? 8 : MAX_BLOOD;
   }
 
   emitBloodSplash(x: number, y: number, z: number, impactVx = 0, impactVz = 0): void {

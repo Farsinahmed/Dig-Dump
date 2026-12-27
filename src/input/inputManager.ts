@@ -133,6 +133,29 @@ export class InputManager {
     this.customKeyActionsPaused = paused;
   }
 
+  releaseAllInputs(): void {
+    this.keys.clear();
+    this.canvasTouches.clear();
+    this.lastPinchDist = null;
+    this.joystickPointerId = null;
+    this.joyX = 0;
+    this.joyY = 0;
+    this.touchActionHeld = false;
+    this.touchDropHeld = false;
+    this.touchJumpHeld = false;
+    this.touchDriftHeld = false;
+    this.touchArmUpHeld = false;
+    this.touchArmDownHeld = false;
+    this.mouseLeftHeld = false;
+    this.rightMousePointerId = null;
+    this.middleMousePointerId = null;
+    this.leftMousePointerId = null;
+    if (this.touchDom) {
+      this.touchDom.joystickKnob.style.transform = 'translate(0px, 0px)';
+      this.touchDom.root.querySelectorAll('.pressed').forEach((el) => el.classList.remove('pressed'));
+    }
+  }
+
   isKeyHeld(code: string): boolean {
     return this.keys.has(code);
   }
@@ -266,16 +289,23 @@ export class InputManager {
   }
 
   private bindTapButton(btn: HTMLButtonElement, onTap: () => void): void {
+    let activeId: number | null = null;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (activeId !== null) return;
+      activeId = e.pointerId;
+      btn.setPointerCapture?.(e.pointerId);
       btn.classList.add('pressed');
       onTap();
     });
-    const release = () => btn.classList.remove('pressed');
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== activeId) return;
+      activeId = null;
+      btn.classList.remove('pressed');
+    };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
-    btn.addEventListener('pointerleave', release);
   }
 
   private updateJoystickFromPointer(clientX: number, clientY: number): void {

@@ -680,6 +680,7 @@ export class ForestTerrain implements TerrainSurface {
   private lastDirtyChunks = 0;
   private lastMeshFlushMs = 0;
   private hasPendingMeshFlush = false;
+  private maxDirtyPerFrame = 3;
 
   private readonly normalScratch = new Vec3();
   private readonly relaxExcesses = new Float64Array(8);
@@ -866,6 +867,10 @@ export class ForestTerrain implements TerrainSurface {
   setWeatherState(rainIntensity: number, wetness: number): void {
     this.rainLevelBoost = clamp(rainIntensity, 0, 1);
     this.wetnessFactor = clamp(wetness, 0, 1);
+  }
+
+  setMaxDirtyMeshesPerFrame(maxDirty: number): void {
+    this.maxDirtyPerFrame = Math.max(1, Math.round(maxDirty));
   }
 
   getWeatherGripFactor(): number {
@@ -1732,11 +1737,16 @@ export class ForestTerrain implements TerrainSurface {
     const minCz = this.streamCenterCz - FOREST_STREAM_RADIUS;
     const maxCz = this.streamCenterCz + FOREST_STREAM_RADIUS;
     let rebuilt = 0;
+    let remainingDirty = false;
     let touchedPerimeter = false;
     for (const slot of this.chunkPool) {
       if (!slot.assignedKey) continue;
       const sparse = this.modifiedChunks.get(slot.assignedKey);
       if (sparse && sparse.dirtyMesh) {
+        if (!force && rebuilt >= this.maxDirtyPerFrame) {
+          remainingDirty = true;
+          continue;
+        }
         this.populatePooledChunk(slot, slot.cx, slot.cz);
         sparse.dirtyMesh = false;
         rebuilt++;
@@ -1745,6 +1755,7 @@ export class ForestTerrain implements TerrainSurface {
         }
       }
     }
+    this.hasPendingMeshFlush = remainingDirty;
     if (touchedPerimeter) {
       this.updateHorizonSkirtGeometry();
     }

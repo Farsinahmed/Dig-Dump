@@ -55,7 +55,19 @@ export default defineConfig({
     target: 'es2022',
     outDir: 'dist',
     sourcemap: false,
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/playcanvas')) {
+            return 'playcanvas';
+          }
+          if (id.includes('node_modules/idb')) {
+            return 'vendor-idb';
+          }
+        },
+      },
+    },
   },
   server: {
     host: true,

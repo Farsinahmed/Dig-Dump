@@ -286,6 +286,17 @@ export class ProceduralAudio {
     this.applyBusGains();
   }
 
+  setBackgroundPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    if (paused) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      }
+    } else if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
   private initGraph(ctx: AudioContext): void {
     this.masterGain = ctx.createGain();
     this.engineBus = ctx.createGain();

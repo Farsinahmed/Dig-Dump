@@ -65,6 +65,7 @@ export interface HudViewState {
   showHornBtn?: boolean;
   showLightsBtn?: boolean;
   showDriftBtn?: boolean;
+  showJumpBtn?: boolean;
   lightMode?: LightMode;
   parkingBrakeOn: boolean;
   showLoaderArmBtns: boolean;
@@ -122,6 +123,7 @@ export class HudController {
   private readonly tbtnHorn: HTMLButtonElement;
   private readonly tbtnLights: HTMLButtonElement;
   private readonly tbtnDrift: HTMLButtonElement;
+  private readonly tbtnJump: HTMLButtonElement;
   private readonly tbtnArmUp: HTMLButtonElement;
   private readonly tbtnArmDown: HTMLButtonElement;
   private readonly tbtnAction: HTMLButtonElement;
@@ -245,33 +247,35 @@ export class HudController {
           <div class="hud-hint" id="hud-hint">
             WASD/Arrows move &bull; E dig/dump &bull; F board/exit &bull; R unstuck &bull; Tab switch
           </div>
-          <div class="hud-speed">
-            <span class="hud-speed-value" id="hud-speed-val">0</span>
-            <span class="hud-speed-unit">KM/H</span>
-          </div>
         </div>
 
         <div class="touch-layer ${touchDefault ? 'visible' : ''}" id="touch-layer">
           <div class="touch-joystick" id="touch-joystick" aria-label="Movement joystick">
             <div class="touch-joystick-knob" id="touch-joystick-knob"></div>
           </div>
-          <div class="touch-actions">
-            <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig</button>
-            <button type="button" class="touch-btn" id="tbtn-drop" style="display:none">Drop</button>
-            <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
-            <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
-            <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake (B)</button>
-            <button type="button" class="touch-btn" id="tbtn-lights" style="display:none">Lights (L)</button>
-            <button type="button" class="touch-btn" id="tbtn-horn" style="display:none">Horn (H)</button>
-            <button type="button" class="touch-btn" id="tbtn-drift" style="display:none">Drift (Space)</button>
-            <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
-            <button type="button" class="touch-btn" id="tbtn-enter">Board (F)</button>
-            <button type="button" class="touch-btn" id="tbtn-reset">Reset (R)</button>
-            <button type="button" class="touch-btn" id="tbtn-cam">Cam (C)</button>
-            <button type="button" class="touch-btn" id="tbtn-map">Map (X)</button>
-            <button type="button" class="touch-btn" id="tbtn-photo">Photo (P)</button>
-            <button type="button" class="touch-btn" id="tbtn-switch">Switch</button>
-            <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike (Q)</button>
+          <div class="hud-bottom-right">
+            <div class="hud-speed">
+              <span class="hud-speed-value" id="hud-speed-val">0</span>
+              <span class="hud-speed-unit">KM/H</span>
+            </div>
+            <div class="touch-actions">
+              <button type="button" class="touch-btn primary" id="tbtn-action" style="display:none">Dig</button>
+              <button type="button" class="touch-btn" id="tbtn-drop" style="display:none">Drop</button>
+              <button type="button" class="touch-btn" id="tbtn-arm-up" style="display:none">Arm &uarr;</button>
+              <button type="button" class="touch-btn" id="tbtn-arm-down" style="display:none">Arm &darr;</button>
+              <button type="button" class="touch-btn" id="tbtn-brake" style="display:none">Brake</button>
+              <button type="button" class="touch-btn" id="tbtn-lights" style="display:none">Lights</button>
+              <button type="button" class="touch-btn" id="tbtn-horn" style="display:none">Horn</button>
+              <button type="button" class="touch-btn" id="tbtn-drift" style="display:none">Drift</button>
+              <button type="button" class="touch-btn" id="tbtn-jump">Jump</button>
+              <button type="button" class="touch-btn" id="tbtn-enter">Board</button>
+              <button type="button" class="touch-btn" id="tbtn-reset">Reset</button>
+              <button type="button" class="touch-btn" id="tbtn-cam">Cam</button>
+              <button type="button" class="touch-btn" id="tbtn-map">Map</button>
+              <button type="button" class="touch-btn" id="tbtn-photo">Photo</button>
+              <button type="button" class="touch-btn" id="tbtn-switch">Next</button>
+              <button type="button" class="touch-btn" id="tbtn-bike" style="display:none">Bike</button>
+            </div>
           </div>
         </div>
       </div>
@@ -493,6 +497,7 @@ export class HudController {
     this.tbtnLights = document.getElementById('tbtn-lights') as HTMLButtonElement;
     this.tbtnHorn = document.getElementById('tbtn-horn') as HTMLButtonElement;
     this.tbtnDrift = document.getElementById('tbtn-drift') as HTMLButtonElement;
+    this.tbtnJump = document.getElementById('tbtn-jump') as HTMLButtonElement;
     this.tbtnArmUp = document.getElementById('tbtn-arm-up') as HTMLButtonElement;
     this.tbtnArmDown = document.getElementById('tbtn-arm-down') as HTMLButtonElement;
     this.tbtnAction = document.getElementById('tbtn-action') as HTMLButtonElement;
@@ -831,8 +836,8 @@ export class HudController {
     this.tbtnEnter.textContent = `Board (${formatKeyCode(bindings.enterExit)})`;
     this.tbtnReset.textContent = `Reset (${formatKeyCode(bindings.resetVehicle)})`;
     this.tbtnCam.textContent = `Cam (${formatKeyCode(bindings.camReset)})`;
-    this.tbtnMap.textContent = `Map (${formatKeyCode(bindings.map)})`;
-    this.tbtnPhoto.textContent = `Photo (${formatKeyCode(bindings.photo)})`;
+    this.tbtnMap.textContent = this.touchVisible ? 'Map' : `Map (${formatKeyCode(bindings.map)})`;
+    this.tbtnPhoto.textContent = this.touchVisible ? 'Photo' : `Photo (${formatKeyCode(bindings.photo)})`;
     this.tbtnHorn.textContent = `Horn (${formatKeyCode(bindings.horn)})`;
   }
 
@@ -973,7 +978,7 @@ export class HudController {
       : 'Brake (N/A on foot)';
     this.settingsBrakeBtn.classList.toggle('active', state.showBrakeBtn && state.parkingBrakeOn);
     this.tbtnBrake.style.display = state.showBrakeBtn ? 'inline-flex' : 'none';
-    this.tbtnBrake.textContent = `Brake (${formatKeyCode(this.keyBindings.brake)})`;
+    this.tbtnBrake.textContent = state.parkingBrakeOn ? 'Brake ON' : 'Brake';
     this.tbtnBrake.classList.toggle('active', state.parkingBrakeOn);
     this.tbtnHorn.style.display = state.showHornBtn ? 'inline-flex' : 'none';
     const showLights = Boolean(state.showLightsBtn);
@@ -987,8 +992,10 @@ export class HudController {
     this.settingsLightsBtn.textContent = showLights ? `Cycle (${modeLabel})` : 'Unavailable';
     this.settingsLightsBtn.classList.toggle('active', showLights && lightsOn);
     this.tbtnLights.style.display = showLights ? 'inline-flex' : 'none';
-    this.tbtnLights.textContent = `Lights: ${modeLabel}`;
+    this.tbtnLights.textContent = mode === 'off' ? 'Lights' : `Lights:${modeLabel[0]}`;
     this.tbtnLights.classList.toggle('active', lightsOn);
+    this.tbtnJump.style.display = state.showJumpBtn === false ? 'none' : 'inline-flex';
+    this.tbtnJump.textContent = state.activeId === 'dirtBike' ? 'Hop' : 'Jump';
     this.tbtnArmUp.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnArmDown.style.display = state.showLoaderArmBtns ? 'inline-flex' : 'none';
     this.tbtnDrift.style.display = state.showDriftBtn ? 'inline-flex' : 'none';
@@ -996,6 +1003,7 @@ export class HudController {
     this.tbtnAction.textContent = state.actionBtnLabel;
     this.tbtnDrop.style.display = state.showDropBtn ? 'inline-flex' : 'none';
     this.tbtnDrop.textContent = state.dropBtnLabel ?? 'Drop';
+    this.tbtnEnter.textContent = state.activeId === 'player' ? 'Board' : 'Exit';
 
     const showWs = Boolean(state.inWorkshopBay);
     this.workshopPanelEl.classList.toggle('open', showWs);
