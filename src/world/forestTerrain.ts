@@ -17,6 +17,7 @@ import type {
   TerrainSurface,
   WaterSample,
 } from './terrainTypes';
+import { sampleBikeTrack } from './bikeTrackAndClimb';
 import { EXCAVATION_CONFIG } from '../vehicles/excavationConfig';
 
 export const FOREST_WORLD_SIZE = 2400;
@@ -62,6 +63,8 @@ const COLOR_DUG = new Color().fromString('#9E3F18');
 const COLOR_LOOSE = new Color().fromString('#CC6B28');
 const COLOR_ROCK = new Color().fromString('#7D7F80');
 const COLOR_QUARRY_GRAVEL = new Color().fromString('#8F918F');
+const COLOR_TRACK_DIRT = new Color().fromString('#B86D35');
+const COLOR_TRACK_BERM = new Color().fromString('#8A4A20');
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -395,6 +398,9 @@ export interface ProceduralSample {
   waterfallBlocked: boolean;
   meadowFactor: number;
   waterSurfaceY: number;
+  trackFactor: number;
+  trackBermFactor: number;
+  trackBlend: number;
 }
 
 /**
@@ -555,7 +561,13 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     (moundC < 7.5 ? (1 - smoothstep(1.8, 7.5, moundC)) * 1.35 : 0) +
     Math.max(0, bankMudMask);
 
-  // Riverbed, bridge abutments, workstation slab, and solid waterfall cliff rock CANNOT be dug
+  // Sculpt NW elevated Dirt Bike Track loop & NE Base Access Path (outside quarry & river)
+  const bikeTrack = sampleBikeTrack(x, z);
+  if (bikeTrack.hasHeightOverride) {
+    base = lerp(base, bikeTrack.targetHeight, bikeTrack.blendWeight);
+  }
+
+  // Riverbed, bridge abutments, workstation slab, bike track surface, and solid waterfall cliff rock CANNOT be dug
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
   const inRiverChannel = activeRiverDist <= activeRiverHalfW + 2.5;
@@ -563,14 +575,22 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
 
   return {
     base,
-    loose,
-    diggable: !nearBridgeAbutment && !inRiverChannel && !isSolidCliff && !nearWorkstation,
+    loose: bikeTrack.blendWeight > 0.35 ? 0 : loose,
+    diggable:
+      !nearBridgeAbutment &&
+      !inRiverChannel &&
+      !isSolidCliff &&
+      !nearWorkstation &&
+      bikeTrack.diggable,
     clearingFactor,
     riverDist: activeRiverDist,
     riverHalfW: activeRiverHalfW,
     waterfallBlocked,
     meadowFactor,
     waterSurfaceY: activeWaterY,
+    trackFactor: Math.max(bikeTrack.trackFactor, bikeTrack.pathFactor),
+    trackBermFactor: bikeTrack.bermFactor,
+    trackBlend: bikeTrack.blendWeight,
   };
 }
 
@@ -1727,6 +1747,15 @@ export class ForestTerrain implements TerrainSurface {
           lerpColorBytes(COLOR_CLEARING, COLOR_DUG, smoothstep(0.1, 1.0, v.dugDepth), slot.colors, l4);
         } else if (v.loose > 0.2) {
           lerpColorBytes(COLOR_CLEARING, COLOR_LOOSE, smoothstep(0.15, 1.2, v.loose), slot.colors, l4);
+        } else if (proc.trackBermFactor > 0.18 || proc.trackFactor > 0.16) {
+          const dirtHue = clamp(proc.trackFactor * 1.15, 0, 1);
+          const edgeBlend = Math.max(proc.trackFactor, proc.trackBermFactor);
+          lerpColorBytes(COLOR_GRASS_LUSH, COLOR_TRACK_DIRT, dirtHue, slot.colors, l4);
+          if (proc.trackBermFactor > 0.15) {
+            lerpColorBytes(COLOR_TRACK_DIRT, COLOR_TRACK_BERM, clamp(proc.trackBermFactor, 0, 1), slot.colors, l4);
+          } else if (edgeBlend < 0.85) {
+            lerpColorBytes(COLOR_GRASS_LUSH, COLOR_TRACK_DIRT, edgeBlend, slot.colors, l4);
+          }
         } else if (proc.waterfallBlocked) {
           lerpColorBytes(COLOR_MOSSY_HIGHLAND, COLOR_ROCK, smoothstep(0.08, 0.34, slope), slot.colors, l4);
         } else if (!v.diggable) {

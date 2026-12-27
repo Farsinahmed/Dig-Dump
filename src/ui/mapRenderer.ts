@@ -6,6 +6,7 @@ import {
   WATERFALL_POS,
   getRiverPathPoints,
 } from '../world/forestTerrain';
+import { getBikeAccessPathPolyline, getBikeTrackPolyline } from '../world/bikeTrackAndClimb';
 
 export interface MapVehicleMarker {
   id: VehicleId;
@@ -144,6 +145,46 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
+  // Dirt Bike Track access path & closed loop outside NW quarry
+  const accessPts = getBikeAccessPathPolyline(2);
+  if (accessPts.length > 1) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(138, 74, 32, 0.9)';
+    ctx.lineWidth = Math.max(2.2, 7.2 * pxPerMeter);
+    ctx.beginPath();
+    for (let i = 0; i < accessPts.length; i++) {
+      const m = toMap(accessPts[i].x, accessPts[i].z);
+      if (i === 0) ctx.moveTo(m.px, m.py);
+      else ctx.lineTo(m.px, m.py);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = '#e09850';
+    ctx.lineWidth = Math.max(1.2, 4.4 * pxPerMeter);
+    ctx.stroke();
+  }
+
+  const bikeLoopPts = getBikeTrackPolyline(2);
+  if (bikeLoopPts.length > 2) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(138, 74, 32, 0.92)';
+    ctx.lineWidth = Math.max(2.8, 9.6 * pxPerMeter);
+    ctx.beginPath();
+    for (let i = 0; i < bikeLoopPts.length; i++) {
+      const m = toMap(bikeLoopPts[i].x, bikeLoopPts[i].z);
+      if (i === 0) ctx.moveTo(m.px, m.py);
+      else ctx.lineTo(m.px, m.py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#e89c52';
+    ctx.lineWidth = Math.max(1.6, 6.2 * pxPerMeter);
+    ctx.stroke();
+  }
+
   // Riverbank & variable-width flowing river polygon + Terminal Lake
   const pts = getRiverPathPoints();
   if (pts.length > 1) {
@@ -208,6 +249,7 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     };
     label('Waterfall', wfPt, -wfR - 6);
     label('Quarry Base', basePt, -baseRad - 6);
+    label('Bike Track', toMap(-80, -88), -6);
     label('Bridge', toMap(FOREST_BRIDGE.x, FOREST_BRIDGE.z), 15);
     label('Lake', toMap(LAKE_CENTER.x, LAKE_CENTER.z), 4);
   }

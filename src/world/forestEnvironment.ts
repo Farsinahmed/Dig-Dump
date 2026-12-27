@@ -36,6 +36,7 @@ import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator'
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
 import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
+import { getBikeTrackStaticProps } from './bikeTrackAndClimb';
 import {
   FOREST_BRIDGE,
   FOREST_CHUNKS_PER_SIDE,
@@ -1148,6 +1149,129 @@ export function buildForestEnvironment(
     maxY: 2.0,
   });
 
+  // 6c. Dirt Bike Track Props (natural tyres, transverse log hops & technical rock garden — 2 static batched entities)
+  const bikeTrackPropsData = getBikeTrackStaticProps((x, z) => terrain.sampleRawGroundHeight(x, z));
+  const trackPropsMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    flatShading: true,
+    vertexColors: true,
+    keyTag: 'bike-track-props-v1',
+  });
+  const trackPropParts: GeometryPart[] = [];
+  const tyreRingGeom = new CylinderGeometry({ radius: 0.42, height: 0.26, capSegments: 10 });
+  const tyreRimGeom = new CylinderGeometry({ radius: 0.22, height: 0.27, capSegments: 8 });
+  for (let i = 0; i < bikeTrackPropsData.tyres.length; i++) {
+    const t = bikeTrackPropsData.tyres[i];
+    const gy = terrain.sampleRawGroundHeight(t.x, t.z);
+    const tyreCol = t.colorIndex === 1 ? '#D6453A' : '#242426';
+    trackPropParts.push(
+      { geometry: tyreRingGeom, transform: trsMatrix(t.x, gy + 0.11, t.z, 0, i * 27, 0), colorHex: tyreCol },
+      { geometry: tyreRimGeom, transform: trsMatrix(t.x, gy + 0.11, t.z, 0, i * 27, 0), colorHex: '#151517' },
+    );
+    if (t.stacked) {
+      trackPropParts.push(
+        {
+          geometry: tyreRingGeom,
+          transform: trsMatrix(t.x + 0.04, gy + 0.36, t.z - 0.03, 4, i * 41, -3),
+          colorHex: t.colorIndex === 1 ? '#F2F0EB' : '#242426',
+        },
+        {
+          geometry: tyreRimGeom,
+          transform: trsMatrix(t.x + 0.04, gy + 0.36, t.z - 0.03, 4, i * 41, -3),
+          colorHex: '#151517',
+        },
+      );
+    }
+    collision.addStaticObstacle({
+      id: `bike-track-tyre-${i}`,
+      kind: 'circle',
+      x: t.x,
+      z: t.z,
+      radius: 0.45,
+      minY: gy - 0.4,
+      maxY: gy + (t.stacked ? 0.65 : 0.35),
+      climbable: false,
+    });
+  }
+  for (let i = 0; i < bikeTrackPropsData.logs.length; i++) {
+    const lg = bikeTrackPropsData.logs[i];
+    const gy = terrain.sampleRawGroundHeight(lg.x, lg.z);
+    const logCyY = gy + lg.crownAboveGround - lg.radius;
+    const logGeom = new CylinderGeometry({ radius: lg.radius, height: lg.length, capSegments: 10 });
+    trackPropParts.push({
+      geometry: logGeom,
+      transform: trsMatrix(lg.x, logCyY, lg.z, 90, lg.yawDeg, 0),
+      colorHex: '#7A5130',
+    });
+    collision.addStaticObstacle({
+      id: lg.id,
+      kind: 'obb',
+      x: lg.x,
+      z: lg.z,
+      halfWidth: lg.radius * 1.15,
+      halfLength: lg.length * 0.5,
+      yawRad: (lg.yawDeg * Math.PI) / 180,
+      minY: gy - 0.4,
+      maxY: gy + lg.crownAboveGround,
+      climbable: true,
+      topY: gy + lg.crownAboveGround,
+    });
+  }
+  const bikeTrackPropsEntity = new Entity('BikeTrackProps');
+  if (trackPropParts.length > 0) {
+    bikeTrackPropsEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, trackPropParts, true), trackPropsMat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+  }
+  root.addChild(bikeTrackPropsEntity);
+
+  const trackRockParts: GeometryPart[] = [];
+  for (let i = 0; i < bikeTrackPropsData.rocks.length; i++) {
+    const rk = bikeTrackPropsData.rocks[i];
+    const gy = terrain.sampleRawGroundHeight(rk.x, rk.z);
+    const built = buildFracturedRockGeometry({
+      kind: i % 2 === 0 ? 'flatSlab' : 'wideOutcrop',
+      seed: 9100 + i * 31,
+      scaleX: rk.sx,
+      scaleY: rk.sy,
+      scaleZ: rk.sz,
+      mossAmount: 0.05,
+      crackAmount: 0.85,
+      detailLevel: 'low',
+    });
+    const baseOffsetY = gy - 0.1 * rk.sy;
+    trackRockParts.push({
+      geometry: built.geometry,
+      transform: trsMatrix(rk.x, baseOffsetY, rk.z, 0, rk.yawDeg, 0),
+    });
+    collision.addStaticObstacle(
+      CollisionWorld.createRockObbObstacle(
+        rk.id,
+        rk.x,
+        baseOffsetY,
+        rk.z,
+        rk.yawDeg,
+        0,
+        0,
+        1,
+        1,
+        1,
+        built.profile,
+      ),
+    );
+  }
+  const bikeTrackRocksEntity = new Entity('BikeTrackRockGarden');
+  if (trackRockParts.length > 0) {
+    bikeTrackRocksEntity.addComponent('render', {
+      meshInstances: [new MeshInstance(mergeGeometries(device, trackRockParts, true), boulderMat)],
+      castShadows: true,
+      receiveShadows: true,
+    });
+  }
+  root.addChild(bikeTrackRocksEntity);
+
   // 7. Varied Instanced Forest Vegetation, Reeds, Rocks & Fallen Logs (streamed per 48m chunk)
   const treeTexMat = materials.getToonMaterial({
     color: '#FFFFFF',
@@ -1454,7 +1578,7 @@ export function buildForestEnvironment(
           const wz = baseWz + rz * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
 
-          if (proc.clearingFactor > 0.22 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.22 || proc.trackBlend > 0.18 || proc.riverDist < proc.riverHalfW + 4.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
           if (proc.meadowFactor > 0.72 && hash2d(cx, cz, 99 + i) > 0.35) continue;
 
@@ -1520,7 +1644,7 @@ export function buildForestEnvironment(
             continue;
           }
 
-          if (proc.clearingFactor > 0.6 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.6 || proc.trackBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 6.5 && wx > 32 && wx < 116) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -1535,7 +1659,7 @@ export function buildForestEnvironment(
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
           if (nGrass < MAX_GRASS) grass.matrices.set(tmpMat.data, nGrass++ * 16);
 
-          if (i < 6 && proc.clearingFactor < 0.3 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
+          if (i < 6 && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
             bushes.matrices.set(tmpMat.data, nBush++ * 16);
           }
         }
@@ -1545,7 +1669,7 @@ export function buildForestEnvironment(
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.35 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.35 || proc.trackBlend > 0.2 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 11.0 && wx > 32 && wx < 118) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
@@ -1605,7 +1729,7 @@ export function buildForestEnvironment(
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 471 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
-          if (proc.clearingFactor > 0.28 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
+          if (proc.clearingFactor > 0.28 || proc.trackBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
           if (Math.abs(wz) < 7.5 && wx > 30 && wx < 115) continue;
 
           terrain.sampleNormal(wx, wz, tmpNorm);
@@ -1734,6 +1858,9 @@ export function buildForestEnvironment(
       quarryScatter.entity.enabled = distQuarry < 180;
       quarryRubbleEntity.enabled = distQuarry < 210;
       quarryWallsEntity.enabled = distQuarry < 260;
+      const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < 280;
+      bikeTrackPropsEntity.enabled = nearBikeTrack;
+      bikeTrackRocksEntity.enabled = nearBikeTrack;
       breakableRocks.setActiveRange(playerX, playerZ);
       bridgeEntity.enabled =
         Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < 250;
