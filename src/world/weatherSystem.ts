@@ -15,12 +15,14 @@ import {
 } from 'playcanvas';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface } from './terrainTypes';
+import type { WindState } from './windSystem';
 
 export type RainGrade = 'clear' | 'drizzle' | 'normal' | 'heavy';
 
 const MAX_RAIN_DROPS = 150;
 const MAX_SPLASH_RINGS = 60;
 const MAX_PUDDLES = 16;
+const MAX_WIND_LEAVES = 36;
 
 import { isPointInsideWorkshopRoof } from './workshopBay';
 
@@ -60,6 +62,16 @@ interface RingParticle {
   life: number;
 }
 
+interface WindLeafParticle {
+  x: number;
+  y: number;
+  z: number;
+  spin: number;
+  phase: number;
+  scale: number;
+  speedMul: number;
+}
+
 /**
  * Random weather system cycling smoothly between Clear, Drizzle, Normal, and Heavy rain.
  * Uses hardware instancing for raindrops, ground splash rings, and flat puddle sheen
@@ -77,6 +89,7 @@ export class WeatherSystem {
 
   private readonly drops: DropParticle[] = [];
   private readonly rings: RingParticle[] = [];
+  private readonly leaves: WindLeafParticle[] = [];
   private readonly puddleSpots: Array<[number, number, number]> = [
     [-16, -10, 2.6],
     [-12, -2, 3.1],
@@ -99,16 +112,20 @@ export class WeatherSystem {
   private readonly dropMatrices = new Float32Array(MAX_RAIN_DROPS * 16);
   private readonly ringMatrices = new Float32Array(MAX_SPLASH_RINGS * 16);
   private readonly puddleMatrices = new Float32Array(MAX_PUDDLES * 16);
+  private readonly leafMatrices = new Float32Array(MAX_WIND_LEAVES * 16);
 
   private readonly dropVb: VertexBuffer;
   private readonly ringVb: VertexBuffer;
   private readonly puddleVb: VertexBuffer;
+  private readonly leafVb: VertexBuffer;
   private readonly dropMi: MeshInstance;
   private readonly ringMi: MeshInstance;
   private readonly puddleMi: MeshInstance;
+  private readonly leafMi: MeshInstance;
   private readonly dropMat: StandardMaterial;
   private readonly ringMat: StandardMaterial;
   private readonly puddleMat: StandardMaterial;
+  private readonly leafMat: StandardMaterial;
 
   private readonly scratchMat = new Mat4();
   private readonly scratchPos = new Vec3();
@@ -134,6 +151,17 @@ export class WeatherSystem {
     }
     for (let i = 0; i < MAX_SPLASH_RINGS; i++) {
       this.rings.push({ x: 0, y: 0, z: 0, age: 1, life: 0.45 });
+    }
+    for (let i = 0; i < MAX_WIND_LEAVES; i++) {
+      this.leaves.push({
+        x: (Math.random() - 0.5) * 44,
+        y: 1.5 + Math.random() * 9,
+        z: (Math.random() - 0.5) * 44,
+        spin: Math.random() * Math.PI * 2,
+        phase: Math.random() * Math.PI * 2,
+        scale: 0.75 + Math.random() * 0.6,
+        speedMul: 0.75 + Math.random() * 0.55,
+      });
     }
 
     // 1. Slanted rain streak instancing pool
@@ -228,6 +256,31 @@ export class WeatherSystem {
     }
     this.root.addChild(puddleEntity);
 
+    // 4. Windblown flying leaves (instanced, spawns lightly in breeze & swarms in storm gusts)
+    const leafGeo = new CylinderGeometry({ radius: 0.12, height: 0.015, capSegments: 5 });
+    const leafMesh = Mesh.fromGeometry(device, leafGeo);
+    this.leafMat = materials.getToonMaterial({
+      color: '#73A641',
+      keyTag: 'wind-leaf-particles',
+    });
+    this.leafVb = new VertexBuffer(device, vbFormat, MAX_WIND_LEAVES, {
+      data: this.leafMatrices.buffer as ArrayBuffer,
+      usage: BUFFER_DYNAMIC,
+    });
+    this.leafMi = new MeshInstance(leafMesh, this.leafMat);
+    this.leafMi.setInstancing(this.leafVb, true);
+    this.leafMi.instancingCount = 0;
+    const leafEntity = new Entity('WindLeavesPool');
+    leafEntity.addComponent('render', {
+      meshInstances: [this.leafMi],
+      castShadows: false,
+      receiveShadows: false,
+    });
+    if (leafEntity.render) {
+      leafEntity.render.customAabb = new BoundingBox(new Vec3(0, 12, 0), new Vec3(1400, 90, 1400));
+    }
+    this.root.addChild(leafEntity);
+
     // Prime initial transforms
     this.syncPuddles(terrain, 0);
   }
@@ -313,6 +366,7 @@ export class WeatherSystem {
     terrain: TerrainSurface,
     activeX: number,
     activeZ: number,
+    wind?: WindState,
   ): void {
     if (this.overrideMode === 'auto') {
       this.phaseTimer -= dt;
@@ -354,6 +408,11 @@ export class WeatherSystem {
     // Update ground puddles around Quarry Base / road
     this.syncPuddles(terrain, this.wetness);
 
+    const wVx = wind ? wind.windVx : 2.1;
+    const wVz = wind ? wind.windVz : 1.2;
+    const wStrength = wind ? wind.strength : 0.28 + this.intensity * 0.9;
+    this.syncWindLeaves(dt, activeX, activeZ, terrain, wVx, wVz, wStrength);
+
     if (this.intensity < 0.02) {
       this.dropMi.instancingCount = 0;
       this.ringMi.instancingCount = 0;
@@ -364,14 +423,17 @@ export class WeatherSystem {
     const dropBudget = Math.max(8, Math.round(maxDrops * this.intensity));
     let activeDrops = 0;
     const floorCamY = Math.max(camY, terrain.sampleHeight(camX, camZ) + 2);
+    const slantPitchDeg = clamp((wVz / 21) * 48, -36, 36);
+    const slantRollDeg = clamp((-wVx / 21) * 48, -36, 36);
 
     for (let i = 0; i < dropBudget; i++) {
       const d = this.drops[i];
-      d.y -= d.speed * dt;
-      d.ox -= 1.8 * dt;
-      if (d.y < -3) {
-        d.ox = (Math.random() - 0.5) * 38;
-        d.oz = (Math.random() - 0.5) * 38;
+      d.y -= (d.speed + wStrength * 3.5) * dt;
+      d.ox += wVx * 0.65 * dt;
+      d.oz += wVz * 0.65 * dt;
+      if (d.y < -3 || Math.abs(d.ox) > 22 || Math.abs(d.oz) > 22) {
+        d.ox = (Math.random() - 0.5) * 38 - wVx * 0.28;
+        d.oz = (Math.random() - 0.5) * 38 - wVz * 0.28;
         d.y = 14 + Math.random() * 8;
       }
 
@@ -387,7 +449,7 @@ export class WeatherSystem {
       }
 
       this.scratchPos.set(wx, wy, wz);
-      this.scratchRot.setFromEulerAngles(6, 0, -5);
+      this.scratchRot.setFromEulerAngles(slantPitchDeg, 0, slantRollDeg);
       this.scratchScl.set(1, 0.75 + this.intensity * 0.55, 1);
       this.scratchMat.setTRS(this.scratchPos, this.scratchRot, this.scratchScl);
       this.dropMatrices.set(this.scratchMat.data, activeDrops * 16);
@@ -467,10 +529,56 @@ export class WeatherSystem {
     this.puddleVb.unlock();
   }
 
+  private syncWindLeaves(
+    dt: number,
+    activeX: number,
+    activeZ: number,
+    terrain: TerrainSurface,
+    wVx: number,
+    wVz: number,
+    wStrength: number,
+  ): void {
+    const cap = this.lowQuality ? 14 : MAX_WIND_LEAVES;
+    const count = clamp(Math.round(4 + wStrength * (this.lowQuality ? 6 : 16)), 4, cap);
+    const radius = 26;
+    const wMag = Math.max(0.5, Math.hypot(wVx, wVz));
+    for (let i = 0; i < count; i++) {
+      const l = this.leaves[i];
+      l.phase += dt * (2.6 + wStrength * 3.2);
+      l.spin += dt * (110 + wStrength * 220);
+      l.x += wVx * l.speedMul * dt;
+      l.z += wVz * l.speedMul * dt;
+      l.y += (Math.sin(l.phase) * 1.15 - 0.45) * dt;
+
+      const dx = l.x - activeX;
+      const dz = l.z - activeZ;
+      if (dx * dx + dz * dz > radius * radius || l.y < terrain.sampleHeight(l.x, l.z) + 0.25) {
+        l.x = activeX - (wVx / wMag) * (12 + Math.random() * 12) + (Math.random() - 0.5) * 28;
+        l.z = activeZ - (wVz / wMag) * (12 + Math.random() * 12) + (Math.random() - 0.5) * 28;
+        l.y = terrain.sampleHeight(l.x, l.z) + 2.2 + Math.random() * 7.5;
+      }
+
+      this.scratchPos.set(l.x, l.y, l.z);
+      this.scratchRot.setFromEulerAngles(
+        Math.sin(l.phase) * 35,
+        l.spin,
+        Math.cos(l.phase * 1.3) * 42,
+      );
+      this.scratchScl.set(l.scale, l.scale, l.scale * 1.55);
+      this.scratchMat.setTRS(this.scratchPos, this.scratchRot, this.scratchScl);
+      this.leafMatrices.set(this.scratchMat.data, i * 16);
+    }
+    this.leafMi.instancingCount = count;
+    const locked = this.leafVb.lock() as ArrayBuffer;
+    new Float32Array(locked).set(this.leafMatrices.subarray(0, count * 16));
+    this.leafVb.unlock();
+  }
+
   destroy(): void {
     this.dropVb.destroy();
     this.ringVb.destroy();
     this.puddleVb.destroy();
+    this.leafVb.destroy();
     this.root.destroy();
   }
 }

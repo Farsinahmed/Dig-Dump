@@ -10,6 +10,7 @@ import {
 } from 'playcanvas';
 import type { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
+import type { WindState } from './windSystem';
 
 export type TreeSpecies = 'pine' | 'oak' | 'birch';
 
@@ -50,7 +51,7 @@ export interface FractalTreeLibrary {
   billboardMeshes: Record<TreeSpecies, Mesh>;
   treeMat: StandardMaterial;
   billboardMat: StandardMaterial;
-  updateWind: (timeSec: number, rainIntensity: number) => void;
+  updateWind: (timeSec: number, rainIntensity: number, wind?: WindState) => void;
   destroy: () => void;
 }
 
@@ -827,6 +828,7 @@ const WIND_TRANSFORM_VS = /* glsl */ `
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform float uLeafFlutter;
+uniform vec2 uWindDir;
 #ifdef PIXELSNAP
 uniform vec4 screen_size;
 #endif
@@ -845,22 +847,25 @@ vec4 evalWorldPosition(vec3 vertexPosition, mat4 modelMatrix) {
 		localPos = localPos.xzy;
 	#endif
 
-	// Procedural wind sway: thicker base trunk stays steady while small branches & outer twigs sway more
+	// Procedural wind sway: thicker base trunk stays steady while upper branches & twigs bend downwind
 	vec3 instRoot = modelMatrix[3].xyz;
 	float treePhase = dot(instRoot.xz, vec2(0.17, 0.29));
 	float hNorm = clamp(localPos.y / 10.5, 0.0, 1.15);
-	float twigReach = clamp(length(localPos.xz) * 0.24 + hNorm * 0.35, 0.0, 1.45);
-	float swayAmp = pow(hNorm, 1.45) * twigReach * uWindStrength;
+	float crownFactor = smoothstep(0.12, 1.0, hNorm);
+	float twigReach = clamp(length(localPos.xz) * 0.24 + crownFactor * 0.42, 0.0, 1.6);
+	float swayAmp = pow(crownFactor, 1.35) * twigReach * uWindStrength;
+	float steadyLean = pow(crownFactor, 1.55) * uWindStrength * 0.42;
 	float gust = sin(uWindTime * 1.45 + treePhase + hNorm * 0.85)
-		+ 0.38 * sin(uWindTime * 3.1 + treePhase * 1.7 + localPos.x * 0.6);
-	localPos.xz += vec2(0.86, 0.51) * (gust * swayAmp);
+		+ 0.42 * sin(uWindTime * 3.25 + treePhase * 1.7 + localPos.x * 0.6);
+	vec2 perpDir = vec2(-uWindDir.y, uWindDir.x);
+	localPos.xz += uWindDir * (steadyLean + gust * swayAmp * 0.82) + perpDir * (gust * swayAmp * 0.28);
 
 	// Bark resides strictly inside tile (1,1): uv.x >= 0.5 && uv.y >= 0.5; leaf cards flutter independently
 	#ifdef UV0
 	if (uLeafFlutter > 0.005 && (vertex_texCoord0.x < 0.5 || vertex_texCoord0.y < 0.5)) {
 		float flutter = sin(uWindTime * 6.8 + dot(localPos.xyz, vec3(3.1, 2.7, 3.9)) + treePhase) * uLeafFlutter;
 		localPos.y += flutter * 0.7;
-		localPos.xz += vec2(-0.51, 0.86) * flutter;
+		localPos.xz += perpDir * flutter + uWindDir * abs(flutter) * 0.55;
 	}
 	#endif
 
@@ -913,6 +918,7 @@ function applyWindShader(mat: StandardMaterial): void {
   mat.setParameter('uWindTime', 0);
   mat.setParameter('uWindStrength', 0.24);
   mat.setParameter('uLeafFlutter', 0);
+  mat.setParameter('uWindDir', [0.86, 0.51]);
   mat.update();
 }
 
@@ -1013,12 +1019,17 @@ float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
     billboardMeshes,
     treeMat,
     billboardMat,
-    updateWind(timeSec: number, rainIntensity: number) {
-      const windStr = 0.2 + rainIntensity * 0.44;
-      const leafFlutter = 0.042 + rainIntensity * 0.075;
+    updateWind(timeSec: number, rainIntensity: number, wind?: WindState) {
+      const windStr = wind ? wind.strength * 0.62 : 0.2 + rainIntensity * 0.44;
+      const leafFlutter = wind
+        ? 0.035 + wind.strength * 0.085 + wind.gust * 0.045
+        : 0.042 + rainIntensity * 0.075;
       treeMat.setParameter('uWindTime', timeSec);
       treeMat.setParameter('uWindStrength', windStr);
       treeMat.setParameter('uLeafFlutter', leafFlutter);
+      if (wind) {
+        treeMat.setParameter('uWindDir', [wind.dirX, wind.dirZ]);
+      }
     },
     destroy() {
       for (const v of variants) {

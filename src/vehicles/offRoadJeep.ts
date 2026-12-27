@@ -133,6 +133,9 @@ export class OffRoadJeep implements IVehicle {
   private antRollDeg = 0;
   private antPitchVel = 0;
   private antRollVel = 0;
+  private windVx = 0;
+  private windVz = 0;
+  private windTime = 0;
   private lastThrottle = 0;
   private lastSteer = 0;
   private verticalVel = 0;
@@ -508,6 +511,12 @@ export class OffRoadJeep implements IVehicle {
     this.waterDepth = clamp(depth, 0, 1);
   }
 
+  /** Feeds world wind velocity (m/s) into the whip antenna spring simulation. */
+  setWind(windVx: number, windVz: number): void {
+    this.windVx = windVx;
+    this.windVz = windVz;
+  }
+
   getAudioState(): {
     loadStrain: number;
     signedSpeed: number;
@@ -869,14 +878,20 @@ export class OffRoadJeep implements IVehicle {
       this.steerAngleDeg += (desiredWheelSteer - this.steerAngleDeg) * (1 - Math.exp(-14 * dt));
     }
 
-    // Damped spring physics for flex whip antenna (reacts to accel/brake pitch & drift lateral G)
+    // Damped spring physics for flex whip antenna (reacts to accel/brake pitch, drift lateral G & world wind)
+    this.windTime += dt;
+    const yRad = (this.yawDeg * Math.PI) / 180;
+    const fwdDotWind = Math.sin(yRad) * this.windVx + Math.cos(yRad) * this.windVz;
+    const rightDotWind = Math.cos(yRad) * this.windVx - Math.sin(yRad) * this.windVz;
+    const windSpeed = Math.hypot(this.windVx, this.windVz);
+    const flutter = Math.sin(this.windTime * (7.5 + windSpeed * 0.45)) * clamp(windSpeed * 0.45, 0, 7.5);
     const longAccel = (this.speed - prevSpeed) / Math.max(dt, 1e-4);
-    const targetAntPitch = clamp(-longAccel * 1.15 - Math.abs(this.speed) * 0.55, -24, 24);
-    const targetAntRoll = clamp(-curLatVel * 2.1 + steerInput * 5, -28, 28);
+    const targetAntPitch = clamp(-longAccel * 1.15 - Math.abs(this.speed) * 0.55 + fwdDotWind * 1.05 + flutter * 0.5, -34, 34);
+    const targetAntRoll = clamp(-curLatVel * 2.1 + steerInput * 5 - rightDotWind * 1.15 + flutter, -36, 36);
     this.antPitchVel += ((targetAntPitch - this.antPitchDeg) * 58 - this.antPitchVel * 6.5) * dt;
     this.antRollVel += ((targetAntRoll - this.antRollDeg) * 58 - this.antRollVel * 6.5) * dt;
-    this.antPitchDeg = clamp(this.antPitchDeg + this.antPitchVel * dt, -30, 30);
-    this.antRollDeg = clamp(this.antRollDeg + this.antRollVel * dt, -34, 34);
+    this.antPitchDeg = clamp(this.antPitchDeg + this.antPitchVel * dt, -38, 38);
+    this.antRollDeg = clamp(this.antRollDeg + this.antRollVel * dt, -40, 40);
 
     let vx = this.velX;
     let vz = this.velZ;

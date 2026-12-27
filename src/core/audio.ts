@@ -205,7 +205,9 @@ export class ProceduralAudio {
 
   // Forest, 3D River / Waterfall & Rain Ambience
   private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private leavesGain: GainNode | null = null;
+  private leafFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private rainFilter: BiquadFilterNode | null = null;
   private thunderTimer = 18;
@@ -422,6 +424,7 @@ export class ProceduralAudio {
     const windLp = ctx.createBiquadFilter();
     windLp.type = 'lowpass';
     windLp.frequency.value = 260;
+    this.windFilter = windLp;
     this.windGain = ctx.createGain();
     this.windGain.gain.value = 0.08;
     windSrc.connect(windLp);
@@ -436,6 +439,7 @@ export class ProceduralAudio {
     leafBp.type = 'bandpass';
     leafBp.frequency.value = 2150;
     leafBp.Q.value = 0.85;
+    this.leafFilter = leafBp;
     this.leavesGain = ctx.createGain();
     this.leavesGain.gain.value = 0.032;
     leafSrc.connect(leafBp);
@@ -791,8 +795,15 @@ export class ProceduralAudio {
 
     // Wind sway, rain patter (outside vs muffled workstation roof), thunder & periodic birdsong
     if (this.windGain && this.leavesGain && !this.muted) {
-      this.windGain.gain.setTargetAtTime(0.16 * windFactor, t, 0.2);
-      this.leavesGain.gain.setTargetAtTime(0.09 * windFactor, t, 0.2);
+      const wf = clamp(windFactor, 0.2, 3.0);
+      this.windGain.gain.setTargetAtTime(0.14 * wf, t, 0.2);
+      this.leavesGain.gain.setTargetAtTime(0.08 * wf, t, 0.2);
+      if (this.windFilter) {
+        this.windFilter.frequency.setTargetAtTime(210 + wf * 240, t, 0.25);
+      }
+      if (this.leafFilter) {
+        this.leafFilter.frequency.setTargetAtTime(1850 + wf * 520, t, 0.25);
+      }
       if (this.rainGain && this.rainFilter) {
         const rainVol = clamp(rainIntensity, 0, 1) * (insideShelter ? 0.24 : 0.42);
         this.rainGain.gain.setTargetAtTime(rainVol, t, 0.25);

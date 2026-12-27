@@ -15,10 +15,12 @@ import {
   PRIMITIVE_TRIANGLES,
   Quat,
   RoundedBoxGeometry,
+  SHADERLANGUAGE_GLSL,
   SHADOW_PCF1_16F,
   SHADOW_PCF3_16F,
   ShaderMaterial,
   SphereGeometry,
+  StandardMaterial,
   Vec2,
   Vec3,
   VertexBuffer,
@@ -35,6 +37,7 @@ import { OUTDOOR_HAUL_PAINT_BAY, WORKSHOP_BOUNDS } from './workshopBay';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
+import type { WindState } from './windSystem';
 import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
 import { getBikeTrackStaticProps, getOffRoadClimbStaticProps } from './bikeTrackAndClimb';
 import {
@@ -72,6 +75,7 @@ export interface ForestEnvironment {
     rainIntensity?: number,
     nightFactor?: number,
     fogColor?: Color,
+    wind?: WindState,
   ) => void;
   setAtmosphereTint: (nightFactor: number, fogColor: Color) => void;
   setWaterLowQuality: (low: boolean) => void;
@@ -1414,6 +1418,68 @@ export function buildForestEnvironment(
     tiling: [2, 2],
     keyTag: textures ? 'forest-leaves' : 'forest-leaves-notex',
   });
+  const grassWindMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    flatShading: true,
+    vertexColors: true,
+    diffuseMap: textures?.leafTex,
+    tiling: [2, 2],
+    keyTag: textures ? 'forest-grass-wind' : 'forest-grass-wind-notex',
+  });
+  const applyFoliageWindShader = (mat: StandardMaterial): void => {
+    const grassVs = /* glsl */ `
+uniform float uWindTime;
+uniform float uWindStrength;
+uniform vec2 uWindDir;
+#ifdef PIXELSNAP
+uniform vec4 screen_size;
+#endif
+#ifdef SCREENSPACE
+uniform float projectionFlipY;
+#endif
+vec4 evalWorldPosition(vec3 vertexPosition, mat4 modelMatrix) {
+	vec3 localPos = getLocalPosition(vertexPosition);
+	vec3 instRoot = modelMatrix[3].xyz;
+	float hMask = clamp(localPos.y * 0.9, 0.0, 1.35);
+	float phase = dot(instRoot.xz, vec2(0.41, 0.37));
+	float wave = sin(uWindTime * (2.6 + uWindStrength * 1.8) + phase + localPos.x * 1.4)
+		+ 0.45 * cos(uWindTime * 4.9 + phase * 1.3 + localPos.z * 1.6);
+	localPos.xz += uWindDir * (hMask * hMask * uWindStrength * (0.14 + 0.12 * wave));
+	vec4 posW = modelMatrix * vec4(localPos, 1.0);
+	#ifdef SCREENSPACE
+		#ifdef REVERSE_Z
+			posW.zw = vec2(1.0, 1.0);
+		#else
+			posW.zw = vec2(0.0, 1.0);
+		#endif
+	#endif
+	return posW;
+}
+vec4 getPosition() {
+	dModelMatrix = getModelMatrix();
+	vec4 posW = evalWorldPosition(vertex_position.xyz, dModelMatrix);
+	dPositionW = posW.xyz;
+	#ifdef SCREENSPACE
+		vec4 screenPos = posW;
+		screenPos.y *= projectionFlipY;
+	#else
+		vec4 screenPos = matrix_viewProjection * posW;
+	#endif
+	return screenPos;
+}
+vec3 getWorldPosition() {
+	return dPositionW;
+}
+`;
+    const chunks = mat.getShaderChunks(SHADERLANGUAGE_GLSL);
+    chunks.set('transformVS', grassVs);
+    mat.shaderChunksVersion = '2.25';
+    mat.setParameter('uWindTime', 0);
+    mat.setParameter('uWindStrength', 0.26);
+    mat.setParameter('uWindDir', [0.86, 0.51]);
+    mat.update();
+  };
+  applyFoliageWindShader(grassWindMat);
 
   const fractalTrees = createFractalTreeLibrary(device, materials, textures);
   const bushMesh = mergeGeometries(
@@ -1557,8 +1623,8 @@ export function buildForestEnvironment(
   }
 
   const bushes = makeInstancedEntity(device, 'ForestBushes', bushMesh, leafTexMat, MAX_BUSHES, false);
-  const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, leafTexMat, MAX_GRASS, false);
-  const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, leafTexMat, MAX_REEDS, false);
+  const grass = makeInstancedEntity(device, 'ForestGrass', grassMesh, grassWindMat, MAX_GRASS, false);
+  const reeds = makeInstancedEntity(device, 'RiverBankReeds', reedMesh, grassWindMat, MAX_REEDS, false);
   const rockBoulders = makeInstancedEntity(device, 'ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_ROCK_BOULDERS, false);
   const rockSlabs = makeInstancedEntity(device, 'ForestRockSlabs', rockSlabMesh, boulderMat, MAX_ROCK_SLABS, false);
   const rockChunks = makeInstancedEntity(device, 'ForestRockChunks', rockChunkMesh, boulderMat, MAX_ROCK_CHUNKS, false);
@@ -1985,6 +2051,7 @@ export function buildForestEnvironment(
       rainIntensity = 0,
       nightFactor?: number,
       fogColor?: Color,
+      wind?: WindState,
     ) {
       if (typeof nightFactor === 'number') curNightFactor = nightFactor;
       if (fogColor) curFogColor.copy(fogColor);
@@ -1995,7 +2062,18 @@ export function buildForestEnvironment(
       }
 
       if (!lowWaterMode) {
-        fractalTrees.updateWind(timeSec, rainIntensity);
+        fractalTrees.updateWind(timeSec, rainIntensity, wind);
+      } else if (wind) {
+        fractalTrees.updateWind(timeSec, rainIntensity, {
+          ...wind,
+          strength: wind.strength * 0.5,
+          gust: wind.gust * 0.5,
+        });
+      }
+      grassWindMat.setParameter('uWindTime', timeSec);
+      grassWindMat.setParameter('uWindStrength', wind ? wind.strength : 0.24 + rainIntensity * 0.5);
+      if (wind) {
+        grassWindMat.setParameter('uWindDir', [wind.dirX, wind.dirZ]);
       }
       const distQuarry = Math.hypot(playerX, playerZ);
       const qMax = lowWaterMode ? 150 : 210;

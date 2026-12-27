@@ -33,6 +33,7 @@ import {
   type KeyBindingsMap,
 } from './input/keyBindings';
 import { DEFAULT_CELL_SIZE } from './world/terrain';
+import { WindSystem } from './world/windSystem';
 import { ForestTerrain } from './world/forestTerrain';
 import type { RaycastHit } from './world/terrainTypes';
 import { CursorRing, raycastHaulTruckBox, type CursorMarkerTone } from './world/cursorRing';
@@ -171,6 +172,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   await nextUiFrame();
   const weather = new WeatherSystem(device, materials, terrainMat, terrain);
   app.root.addChild(weather.root);
+  const windSystem = new WindSystem();
 
   const particles = new ParticlePool(device, materials);
   app.root.addChild(particles.root);
@@ -1134,6 +1136,8 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         cameraEntity.getPosition().y,
         cameraEntity.getPosition().z,
       );
+      const heroWind = windSystem.step(clampedDt, 0);
+      jeep.setWind(heroWind.windVx, heroWind.windVz);
       env.update(
         heroTime,
         clampedDt,
@@ -1143,6 +1147,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         0,
         heroAtmo.nightFactor,
         heroAtmo.fogColor,
+        heroWind,
       );
       cameraComp.clearColor = heroAtmo.skyHorizon;
       hud.tickToast(rawDt);
@@ -1520,13 +1525,19 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       }
 
       // Stream terrain chunks, river water & forest props around active vehicle + stamp tyre trails
+      const curWeather = weather.getState();
+      const windNow = windSystem.step(FIXED_DT, curWeather.intensity);
+      jeep.setWind(windNow.windVx, windNow.windVz);
       env.update(
         simTime,
         FIXED_DT,
         activeTf.position.x,
         activeTf.position.z,
         quality === 'eco' ? undefined : particles,
-        weather.getState().intensity,
+        curWeather.intensity,
+        undefined,
+        undefined,
+        windNow,
       );
 
       const waterSample = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
@@ -1738,6 +1749,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     );
     const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
     const camPosNow = cameraEntity.getPosition();
+    const windRenderNow = windSystem.getState();
     weather.step(
       rawDt,
       camPosNow.x,
@@ -1746,6 +1758,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
       terrain,
       activeTf.position.x,
       activeTf.position.z,
+      windRenderNow,
     );
     const weatherNow = weather.getState();
     const insideWorkstation = isInsideWorkstationRoof(activeTf.position.x, activeTf.position.z);
@@ -1921,7 +1934,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     audio.updateFrame(
       rawDt,
       activeTele,
-      1 + Math.sin(simTime * 0.25) * 0.25 + weatherNow.intensity * 0.45,
+      windRenderNow.audioFactor,
       weatherNow.intensity,
       insideWorkstation,
     );
@@ -2078,7 +2091,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         const ticks = Math.max(1, Math.round(stepDur / dtChunk));
         for (let i = 0; i < ticks; i++) {
           simTime += dtChunk;
-          weather.step(dtChunk, px, py, pz, terrain, px, pz);
+          const wPre = weather.getState();
+          const windDev = windSystem.step(dtChunk, wPre.intensity);
+          weather.step(dtChunk, px, py, pz, terrain, px, pz, windDev);
           const wNow = weather.getState();
           terrain.setWeatherState(wNow.intensity, wNow.wetness);
           const wWater = terrain.sampleWaterState(px, pz);
@@ -2106,6 +2121,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
             wNow.intensity,
             aSample.nightFactor,
             aSample.fogColor,
+            windDev,
           );
           particles.step(dtChunk, terrain);
           cameraComp.clearColor = aSample.skyHorizon;
