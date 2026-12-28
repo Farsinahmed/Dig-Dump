@@ -164,50 +164,57 @@ export class ProceduralTextureBank {
     alphaMipChain?: boolean;
   }> = [];
 
-  constructor(private readonly device: GraphicsDevice, initialQuality: TextureQuality) {
-    const texSize = initialQuality === 'eco' ? 256 : 512;
+  constructor(
+    private readonly device: GraphicsDevice,
+    initialQuality: TextureQuality,
+    fastBoot = false,
+  ) {
+    const bootQual: TextureQuality = fastBoot ? 'eco' : initialQuality;
+    const texSize = fastBoot ? 128 : bootQual === 'eco' ? 256 : 512;
+    const atlasSize = fastBoot ? 256 : bootQual === 'eco' ? 512 : 1024;
+    const compactSize = fastBoot ? 64 : Math.max(128, texSize >> 1);
 
     this.vehicleAtlas = this.register(
-      initialQuality === 'eco' ? 512 : 1024,
-      initialQuality,
+      atlasSize,
+      bootQual,
       (s) => this.paintVehicleAtlas(s),
     );
-    this.groundBaseTex = this.register(texSize, initialQuality, (s) => this.paintGroundBase(s));
-    this.groundDetailTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+    this.groundBaseTex = this.register(texSize, bootQual, (s) => this.paintGroundBase(s));
+    this.groundDetailTex = this.register(compactSize, bootQual, (s) =>
       this.paintGroundDetail(s),
     );
-    this.rockTex = this.register(texSize, initialQuality, (s) => this.paintRock(s));
-    this.rockNormalTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+    this.rockTex = this.register(texSize, bootQual, (s) => this.paintRock(s));
+    this.rockNormalTex = this.register(compactSize, bootQual, (s) =>
       this.paintRockNormal(s),
     );
-    this.barkTex = this.register(texSize, initialQuality, (s) => this.paintBark(s));
-    this.leafTex = this.register(texSize, initialQuality, (s) => this.paintLeaves(s));
+    this.barkTex = this.register(texSize, bootQual, (s) => this.paintBark(s));
+    this.leafTex = this.register(texSize, bootQual, (s) => this.paintLeaves(s));
     this.leafCardAtlas = this.register(
-      initialQuality === 'eco' ? 512 : 1024,
-      initialQuality,
+      atlasSize,
+      bootQual,
       (s) => this.paintLeafCardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
       true,
     );
     this.treeBillboardAtlas = this.register(
       texSize,
-      initialQuality,
+      bootQual,
       (s) => this.paintTreeBillboardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
       true,
     );
-    this.waterTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+    this.waterTex = this.register(compactSize, bootQual, (s) =>
       this.paintWater(s),
     );
-    this.waterfallFoamTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+    this.waterfallFoamTex = this.register(compactSize, bootQual, (s) =>
       this.paintWaterfallFoam(s),
     );
-    this.waterfallAlphaTex = this.register(Math.max(128, texSize >> 1), initialQuality, (s) =>
+    this.waterfallAlphaTex = this.register(compactSize, bootQual, (s) =>
       this.paintWaterfallAlpha(s),
     );
     this.waterfallPoolAlphaTex = this.register(
-      Math.max(128, texSize >> 1),
-      initialQuality,
+      compactSize,
+      bootQual,
       (s) => this.paintWaterfallPoolAlpha(s),
       ADDRESS_CLAMP_TO_EDGE,
     );

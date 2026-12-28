@@ -1012,6 +1012,12 @@ dialog p {
     rgba(26, 56, 32, 0.16) 66%,
     rgba(18, 36, 22, 0.04) 100%
   );
+  transition: opacity 0.22s ease;
+}
+
+.mm-overlay.mm-char-open .mm-vignette {
+  display: none;
+  opacity: 0;
 }
 
 .mm-main-column {
@@ -1300,7 +1306,7 @@ dialog p {
 }
 
 .mm-char-panel {
-  flex: 0 0 min(92vw, 370px);
+  flex: 0 0 min(92vw, 396px);
   display: flex;
   flex-direction: column;
   gap: 8px;

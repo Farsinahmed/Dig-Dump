@@ -64,6 +64,7 @@ import {
   loadStoredCharacterAppearance,
   saveStoredCharacterAppearance,
   type CharacterAppearance,
+  type CharacterFocusSection,
 } from './vehicles/characterAppearance';
 import { SaveManager, type SaveStateV1 } from './storage/saveManager';
 import type { VehicleId, VehicleSaveData } from './vehicles/types';
@@ -76,15 +77,34 @@ const AUTO_SAVE_INTERVAL_SEC = 5.0;
 
 export type BootProgressFn = (percent: number, label: string) => void;
 
+export interface BootTimingInput {
+  bootStartMs?: number;
+  importMs?: number;
+}
+
 const nextUiFrame = (): Promise<void> =>
   new Promise((resolve) => {
     window.requestAnimationFrame(() => resolve());
   });
 
-export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
+export async function startGameApp(
+  onProgress?: BootProgressFn,
+  timingInput?: BootTimingInput,
+): Promise<void> {
+  const bootStages: Record<string, number> = {};
+  if (typeof timingInput?.importMs === 'number') {
+    bootStages.importMs = Math.round(timingInput.importMs);
+  }
+  let lastMark = performance.now();
+  const markStage = (name: string) => {
+    const now = performance.now();
+    bootStages[name] = Math.round(now - lastMark);
+    lastMark = now;
+  };
   document.title = `Forest Excavation Sandbox (${BUILD_VERSION})`;
   onProgress?.(22, 'Creating WebGL2 graphics device...');
   await nextUiFrame();
+  markStage('uiFrame1');
 
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('#game-canvas element is missing');
@@ -101,6 +121,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     antialias: !isMobileViewportOrTouch,
     powerPreference: 'high-performance',
   });
+  markStage('device');
 
   let quality: QualityPreset = isMobileViewportOrTouch ? 'eco' : 'high';
   device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
@@ -131,10 +152,11 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   const cameraComp = cameraEntity.camera!;
 
   onProgress?.(42, 'Generating materials & terrain...');
-  await nextUiFrame();
+  markStage('appInit');
 
   const materials = new ToonMaterialFactory();
-  const textures = new ProceduralTextureBank(device, quality);
+  const textures = new ProceduralTextureBank(device, quality, true);
+  markStage('textures');
   const terrainMat = materials.getToonMaterial({
     color: '#FFFFFF',
     vertexColors: true,
@@ -146,18 +168,20 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     keyTag: 'terrain-anti-tile',
   });
 
-  const terrain = new ForestTerrain(device, terrainMat);
+  const terrain = new ForestTerrain(device, terrainMat, -6, -9);
   terrain.setMaxDirtyMeshesPerFrame(quality === 'eco' ? 1 : 3);
   app.root.addChild(terrain.getRootEntity()!);
+  markStage('terrain');
 
   const collision = new CollisionWorld(terrain.halfSize - 6, device, materials, true);
   app.root.addChild(collision.getRootEntity()!);
+  markStage('collision');
 
   onProgress?.(64, 'Building forest, quarry & river...');
-  await nextUiFrame();
 
   const env = buildForestEnvironment(device, app.scene, materials, terrain, collision, textures);
   app.root.addChild(env.root);
+  markStage('env');
 
   const atmosphere = new AtmosphereController(
     device,
@@ -169,7 +193,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     materials,
   );
   onProgress?.(82, 'Spawning vehicles & controls...');
-  await nextUiFrame();
+  markStage('atmo');
   const weather = new WeatherSystem(device, materials, terrainMat, terrain);
   app.root.addChild(weather.root);
   const windSystem = new WindSystem();
@@ -195,10 +219,13 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   app.root.addChild(colliderDebug.entity);
 
   // Core Hero Trio built immediately so the 3D Main Menu appears fast
+  let characterAppearance: CharacterAppearance = loadStoredCharacterAppearance();
+
   const vehicleManager = new VehicleManager();
-  const player = new WorkerPlayer(device, materials, terrain, textures);
+  const player = new WorkerPlayer(device, materials, terrain, textures, characterAppearance);
   const excavator = new Excavator(device, materials, terrain, particles, textures);
   const jeep = new OffRoadJeep(device, materials, terrain, particles, wheelBatcher, textures);
+  markStage('heroVehicles');
   app.root.addChild(player.entity);
   app.root.addChild(excavator.entity);
   app.root.addChild(jeep.entity);
@@ -219,6 +246,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
     if (heavyWorldPromise) return heavyWorldPromise;
     heavyWorldPromise = (async () => {
       await nextUiFrame();
+      textures.setQuality(quality);
       haulTruck = new MiningHaulTruck(device, materials, terrain, particles, wheelBatcher, textures);
       wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
       const bikeClearingSpot = new Vec3(-18, 0, -14);
@@ -319,15 +347,14 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
 
-  let characterAppearance: CharacterAppearance = loadStoredCharacterAppearance();
-  player.applyAppearance(characterAppearance);
-
-  const applyQualityPreset = (preset: QualityPreset) => {
+  const applyQualityPreset = (preset: QualityPreset, skipTextures = false) => {
     quality = preset;
     device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     cameraComp.farClip = preset === 'eco' ? 235 : 480;
     terrain.setMaxDirtyMeshesPerFrame(preset === 'eco' ? 1 : 3);
-    textures.setQuality(preset);
+    if (!skipTextures) {
+      textures.setQuality(preset);
+    }
     particles.setEcoMode(preset === 'eco');
     env.setWaterLowQuality(preset === 'eco');
     weather.setLowQuality(preset === 'eco');
@@ -701,7 +728,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   let heroTime = 0;
   let heroLeafTimer = 0;
   let charPreviewYawDeg = 18;
-  let charFocusSection: 'full' | 'helmet' | 'shirt' | 'pants' | 'boots' = 'full';
+  let charFocusSection: CharacterFocusSection = 'full';
   let charCamPosX = -5.35;
   let charCamPosY = 1.15;
   let charCamPosZ = -5.95;
@@ -908,8 +935,9 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   audio.setMuted(muted);
   input.attachTouchControls(hud.touchDom);
   input.setKeyActionsPaused(true);
-  applyQualityPreset(quality);
+  applyQualityPreset(quality, true);
   poseHeroTrio();
+  markStage('menuAndPose');
 
   // Defer building heavy secondary vehicles + animals cleanly until after the first menu frame
   window.setTimeout(() => {
@@ -1062,19 +1090,24 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
         player.updateCharacterPreviewIdle(heroTime);
 
         const portrait = window.innerWidth <= 680;
-        const focusTargets = {
+        const focusTargets: Record<
+          CharacterFocusSection,
+          { dist: number; posY: number; lookY: number; portraitPosY: number; portraitLookY: number; sideScale: number }
+        > = {
           full: { dist: 3.25, posY: 1.15, lookY: 0.92, portraitPosY: 1.18, portraitLookY: 0.56, sideScale: 1.0 },
           helmet: { dist: 1.38, posY: 1.62, lookY: 1.56, portraitPosY: 1.56, portraitLookY: 1.44, sideScale: 0.42 },
+          face: { dist: 1.14, posY: 1.50, lookY: 1.47, portraitPosY: 1.48, portraitLookY: 1.39, sideScale: 0.35 },
           shirt: { dist: 1.85, posY: 1.24, lookY: 1.14, portraitPosY: 1.18, portraitLookY: 0.96, sideScale: 0.58 },
           pants: { dist: 1.85, posY: 0.62, lookY: 0.56, portraitPosY: 0.58, portraitLookY: 0.42, sideScale: 0.58 },
           boots: { dist: 1.38, posY: 0.24, lookY: 0.14, portraitPosY: 0.24, portraitLookY: 0.08, sideScale: 0.42 },
-        }[charFocusSection];
+        };
+        const focusTarget = focusTargets[charFocusSection];
 
-        const desiredX = portrait ? -6.4 : -6.4 + 1.05 * focusTargets.sideScale;
-        const desiredLookX = portrait ? -6.4 : -6.4 + 0.75 * focusTargets.sideScale;
-        const desiredPosY = gyWorker + (portrait ? focusTargets.portraitPosY : focusTargets.posY);
-        const desiredLookY = gyWorker + (portrait ? focusTargets.portraitLookY : focusTargets.lookY);
-        const desiredZ = -9.2 + focusTargets.dist;
+        const desiredX = portrait ? -6.4 : -6.4 + 1.05 * focusTarget.sideScale;
+        const desiredLookX = portrait ? -6.4 : -6.4 + 0.75 * focusTarget.sideScale;
+        const desiredPosY = gyWorker + (portrait ? focusTarget.portraitPosY : focusTarget.posY);
+        const desiredLookY = gyWorker + (portrait ? focusTarget.portraitLookY : focusTarget.lookY);
+        const desiredZ = -9.2 + focusTarget.dist;
         const desiredLookZ = -9.2;
 
         const damp = 1 - Math.exp(-7.5 * clampedDt);
@@ -2041,8 +2074,11 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
   });
 
   onProgress?.(96, 'Starting simulation...');
-  await nextUiFrame();
   app.start();
+  markStage('appStart');
+  bootStages.totalStartAppMs = Math.round(
+    performance.now() - (timingInput?.bootStartMs ?? performance.now()),
+  );
   onProgress?.(100, 'Ready!');
 
   const exposeInspect = import.meta.env.DEV || true;
@@ -2060,6 +2096,7 @@ export async function startGameApp(onProgress?: BootProgressFn): Promise<void> {
           heavyWorldReady,
           characterCustomizing: mainMenu.isCharacterCustomizing(),
           appearance: player.getAppearance(),
+          bootStages,
         };
       },
       setView(opts: {

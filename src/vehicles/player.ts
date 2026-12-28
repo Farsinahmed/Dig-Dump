@@ -133,7 +133,11 @@ export class WorkerPlayer implements IVehicle {
     materials: ToonMaterialFactory,
     terrain: TerrainSurface,
     textures?: ProceduralTextureBank,
+    initialAppearance?: CharacterAppearance,
   ) {
+    if (initialAppearance) {
+      this.appearance = sanitizeCharacterAppearance(initialAppearance);
+    }
     this.entity = new Entity('WorkerPlayer');
     this.hipPivot = new Entity('WorkerHip');
     this.torsoPivot = new Entity('WorkerTorso');
@@ -200,7 +204,14 @@ export class WorkerPlayer implements IVehicle {
   }
 
   applyAppearance(next: CharacterAppearance): void {
-    this.appearance = sanitizeCharacterAppearance(next);
+    const normalized = sanitizeCharacterAppearance(next);
+    if (
+      this.dynamicMeshes.length > 0 &&
+      JSON.stringify(normalized) === JSON.stringify(this.appearance)
+    ) {
+      return;
+    }
+    this.appearance = normalized;
     const resolved = resolveCharacterColors(this.appearance);
 
     for (const m of this.dynamicMeshes) {
@@ -454,6 +465,140 @@ export class WorkerPlayer implements IVehicle {
           colorHex: '#E5DFD0',
         },
       );
+    } else if (hs === 'ventedPro') {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.136, latitudeBands: 10, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.188, -0.005, 0, 0, 0, 1.0, 0.78, 1.08),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        // Top slatted vent channels
+        ...[-0.055, 0, 0.055].map((vx) => ({
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.014, 0.012, 0.088), radius: 0.004 }),
+          transform: trsMatrix(vx, 0.278, -0.005),
+          colorHex: '#1D2228',
+        })),
+        // Micro peak + 4-point Y-chinstrap
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.095, 0.012, 0.042), radius: 0.006 }),
+          transform: trsMatrix(0, 0.168, 0.125, 8, 0, 0),
+          colorHex: stickerHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.01, 0.072, 0.01), radius: 0.004 }),
+          transform: trsMatrix(-0.105, 0.102, 0.022, 0, 0, -14),
+          colorHex: '#25292E',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.01, 0.072, 0.01), radius: 0.004 }),
+          transform: trsMatrix(0.105, 0.102, 0.022, 0, 0, 14),
+          colorHex: '#25292E',
+        },
+      );
+    } else if (hs === 'forestryMesh') {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.136, latitudeBands: 10, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.194, -0.005, 0, 0, 0, 1.02, 0.76, 1.12),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.112, 0.015, 0.068), radius: 0.008 }),
+          transform: trsMatrix(0, 0.168, 0.118, 6, 0, 0),
+          colorHex: resolved.helmetHex,
+        },
+        // Hi-vis ear defenders
+        {
+          geometry: new CylinderGeometry({ radius: 0.048, height: 0.045, capSegments: 12 }),
+          transform: trsMatrix(-0.144, 0.134, 0, 0, 0, 90),
+          colorHex: '#FF8C25',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.048, height: 0.045, capSegments: 12 }),
+          transform: trsMatrix(0.144, 0.134, 0, 0, 0, 90),
+          colorHex: '#FF8C25',
+        },
+        // Full-face steel mesh guard
+        {
+          geometry: new CylinderGeometry({ radius: 0.134, height: 0.115, capSegments: 16 }),
+          transform: trsMatrix(0, 0.115, 0.022, 0, 0, 0, 0.94, 1, 1.05),
+          colorHex: '#353C43',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.116, 0.012, 0.016), radius: 0.004 }),
+          transform: trsMatrix(0, 0.172, 0.138),
+          colorHex: stickerHex,
+        },
+      );
+    } else if (hs === 'respiratorHood') {
+      helmetParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.136, latitudeBands: 9, longitudeBands: 14 }),
+          transform: trsMatrix(0, 0.195, -0.005, 0, 0, 0, 1.03, 0.74, 1.12),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.114, 0.015, 0.072), radius: 0.008 }),
+          transform: trsMatrix(0, 0.166, 0.118, 6, 0, 0),
+          colorHex: resolved.helmetHex,
+        },
+        // Nose/mouth respirator cartridge shell + dual magenta P100 canisters
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.056, 0.044, 0.045), radius: 0.018 }),
+          transform: trsMatrix(0, 0.088, 0.112),
+          colorHex: '#283038',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.034, height: 0.03, capSegments: 12 }),
+          transform: trsMatrix(-0.068, 0.082, 0.105, 90, -28, 0),
+          colorHex: '#B83468',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.034, height: 0.03, capSegments: 12 }),
+          transform: trsMatrix(0.068, 0.082, 0.105, 90, 28, 0),
+          colorHex: '#B83468',
+        },
+      );
+    } else if (hs === 'cowboySafety') {
+      helmetParts.push(
+        // Pinched cattleman crown
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.102, 0.072, 0.125), radius: 0.036 }),
+          transform: trsMatrix(0, 0.222, -0.006),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.032, 0.014, 0.102), radius: 0.006 }),
+          transform: trsMatrix(0, 0.285, -0.006),
+          colorHex: resolved.helmetHex,
+        },
+        // Wide curled brim (curved upward left/right flanks)
+        {
+          geometry: new CylinderGeometry({ radius: 0.235, height: 0.014, capSegments: 18 }),
+          transform: trsMatrix(0, 0.172, -0.002, 0, 0, 0, 0.96, 1, 1.12),
+          colorHex: resolved.helmetHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.045, 0.012, 0.145), radius: 0.006 }),
+          transform: trsMatrix(-0.195, 0.196, -0.004, 0, 0, 32),
+          colorHex: resolved.helmetHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.045, 0.012, 0.145), radius: 0.006 }),
+          transform: trsMatrix(0.195, 0.196, -0.004, 0, 0, -32),
+          colorHex: resolved.helmetHex,
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.118, height: 0.024, capSegments: 14 }),
+          transform: trsMatrix(0, 0.184, -0.006, 0, 0, 0, 0.98, 1, 1.15),
+          colorHex: '#462C1A',
+        },
+      );
     } else {
       // Base industrial hard-hat family: hardhat, fullBrim, earmuffs, visorHelmet, headlamp
       helmetParts.push(
@@ -570,11 +715,155 @@ export class WorkerPlayer implements IVehicle {
       }
     }
 
-    const skinHex = '#F6C9A5';
-    const skinShadeHex = '#DDA983';
-    const eyeHex = '#232830';
-    const browHex = '#4B3526';
-    const hairHex = '#3D2B1F';
+    const skinHex = resolved.skinHex;
+    const skinShadeHex = resolved.skinShadeHex;
+    const eyeHex = resolved.eyeHex;
+    const hairHex = resolved.hairHex;
+    const browHex = resolved.hairHex;
+
+    const backpackParts: GeometryPart[] = [];
+    if (resolved.backpackStyle === 'fieldPack') {
+      backpackParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.135, 0.18, 0.085), radius: 0.035 }),
+          transform: trsMatrix(0, 0.265, -0.185),
+          colorHex: resolved.backpackHex,
+          atlasTile: [0, 0, 2, 2],
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.115, 0.08, 0.04), radius: 0.02 }),
+          transform: trsMatrix(0, 0.17, -0.255),
+          colorHex: '#443B32',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.048, height: 0.25, capSegments: 10 }),
+          transform: trsMatrix(0, 0.44, -0.195, 0, 0, 90),
+          colorHex: '#B6894D',
+        },
+      );
+    } else if (resolved.backpackStyle === 'toolPack') {
+      backpackParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.15, 0.195, 0.095), radius: 0.025 }),
+          transform: trsMatrix(0, 0.265, -0.19),
+          colorHex: resolved.backpackHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.142, 0.028, 0.015), radius: 0.005 }),
+          transform: trsMatrix(0, 0.28, -0.282),
+          colorHex: '#F4F1EA',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.026, height: 0.16, capSegments: 8 }),
+          transform: trsMatrix(-0.145, 0.23, -0.20),
+          colorHex: '#9BA4AE',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.026, height: 0.16, capSegments: 8 }),
+          transform: trsMatrix(0.145, 0.23, -0.20),
+          colorHex: '#E0AE38',
+        },
+      );
+    } else if (resolved.backpackStyle === 'hydrationPack') {
+      backpackParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.105, 0.165, 0.055), radius: 0.03 }),
+          transform: trsMatrix(0, 0.285, -0.165),
+          colorHex: resolved.backpackHex,
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.012, height: 0.26, capSegments: 8 }),
+          transform: trsMatrix(0.112, 0.34, 0.02, 42, 0, -18),
+          colorHex: '#2C8CE0',
+        },
+      );
+    } else if (resolved.backpackStyle === 'surveyFrame') {
+      backpackParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.135, 0.19, 0.085), radius: 0.02 }),
+          transform: trsMatrix(0, 0.25, -0.19),
+          colorHex: resolved.backpackHex,
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.016, height: 0.56, capSegments: 8 }),
+          transform: trsMatrix(-0.135, 0.29, -0.145),
+          colorHex: '#B6C0CA',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.016, height: 0.56, capSegments: 8 }),
+          transform: trsMatrix(0.135, 0.29, -0.145),
+          colorHex: '#B6C0CA',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.018, height: 0.32, capSegments: 8 }),
+          transform: trsMatrix(0.08, 0.45, -0.255, 0, 0, 18),
+          colorHex: '#E85A24',
+        },
+      );
+    }
+    if (resolved.backpackStyle !== 'none') {
+      backpackParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
+          transform: trsMatrix(-0.105, 0.265, 0.108, -6, 0, 0),
+          colorHex: '#3A3E42',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
+          transform: trsMatrix(0.105, 0.265, 0.108, -6, 0, 0),
+          colorHex: '#3A3E42',
+        },
+      );
+    }
+
+    const extraTorsoGear: GeometryPart[] = [];
+    if (resolved.toolBelt) {
+      extraTorsoGear.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.048, 0.068, 0.032), radius: 0.01 }),
+          transform: trsMatrix(-0.165, 0.038, 0.025),
+          colorHex: '#8E5A2E',
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.044, 0.064, 0.032), radius: 0.01 }),
+          transform: trsMatrix(0.165, 0.038, 0.025),
+          colorHex: '#634022',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.012, height: 0.18, capSegments: 8 }),
+          transform: trsMatrix(0.162, 0.005, 0.055, 16, 0, 0),
+          colorHex: '#D8A24A',
+        },
+      );
+    }
+    if (resolved.radioClip) {
+      extraTorsoGear.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.046, 0.018), radius: 0.006 }),
+          transform: trsMatrix(-0.115, 0.345, 0.125, -8, 10, 0),
+          colorHex: '#20242A',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.006, height: 0.095, capSegments: 6 }),
+          transform: trsMatrix(-0.128, 0.425, 0.115, -8, 0, 6),
+          colorHex: '#181B20',
+        },
+      );
+    }
+    if (resolved.chestLight) {
+      extraTorsoGear.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.03, 0.026, 0.018), radius: 0.006 }),
+          transform: trsMatrix(0.075, 0.285, 0.135, 6, 0, 0),
+          colorHex: '#2D343C',
+        },
+        {
+          geometry: new CylinderGeometry({ radius: 0.016, height: 0.012, capSegments: 8 }),
+          transform: trsMatrix(0.075, 0.285, 0.152, 90, 0, 0),
+          colorHex: '#FFF6B8',
+        },
+      );
+    }
 
     const torsoParts: GeometryPart[] = [
       // Rounded hips/pelvis base (bridges legs cleanly in all stride angles)
@@ -633,37 +922,149 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.485, 0.004),
         colorHex: skinHex,
       },
-      ...(resolved.backpack
-        ? ([
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.135, 0.18, 0.085), radius: 0.035 }),
-              transform: trsMatrix(0, 0.265, -0.185),
-              colorHex: '#4E5B3C',
-              atlasTile: [0, 0, 2, 2],
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.115, 0.08, 0.04), radius: 0.02 }),
-              transform: trsMatrix(0, 0.17, -0.255),
-              colorHex: '#6E5A42',
-            },
-            {
-              geometry: new CylinderGeometry({ radius: 0.048, height: 0.25, capSegments: 10 }),
-              transform: trsMatrix(0, 0.44, -0.195, 0, 0, 90),
-              colorHex: '#B6894D',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
-              transform: trsMatrix(-0.105, 0.265, 0.108, -6, 0, 0),
-              colorHex: '#3A3E42',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.026, 0.19, 0.015), radius: 0.006 }),
-              transform: trsMatrix(0.105, 0.265, 0.108, -6, 0, 0),
-              colorHex: '#3A3E42',
-            },
-          ] as GeometryPart[])
-        : []),
+      ...backpackParts,
+      ...extraTorsoGear,
     ];
+
+    const hairParts: GeometryPart[] = [];
+    if (resolved.hairStyle === 'shortCrop') {
+      hairParts.push({
+        geometry: new SphereGeometry({ radius: 0.114, latitudeBands: 8, longitudeBands: 12 }),
+        transform: trsMatrix(0, 0.145, -0.022, 0, 0, 0, 0.92, 0.86, 0.92),
+        colorHex: hairHex,
+      });
+    } else if (resolved.hairStyle === 'sidePart') {
+      hairParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.116, latitudeBands: 8, longitudeBands: 12 }),
+          transform: trsMatrix(0, 0.15, -0.018, 0, 0, 0, 0.94, 0.88, 0.95),
+          colorHex: hairHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.068, 0.026, 0.058), radius: 0.015 }),
+          transform: trsMatrix(0.024, 0.185, 0.036, 12, 0, -10),
+          colorHex: hairHex,
+        },
+      );
+    } else if (resolved.hairStyle === 'texturedCurl') {
+      for (const [cx, cy, cz, r] of [
+        [0, 0.18, -0.02, 0.088],
+        [-0.065, 0.165, 0.01, 0.056],
+        [0.065, 0.165, 0.01, 0.056],
+        [0, 0.14, -0.068, 0.072],
+      ]) {
+        hairParts.push({
+          geometry: new SphereGeometry({ radius: r, latitudeBands: 7, longitudeBands: 9 }),
+          transform: trsMatrix(cx, cy, cz),
+          colorHex: hairHex,
+        });
+      }
+    } else if (resolved.hairStyle === 'ponytail') {
+      hairParts.push(
+        {
+          geometry: new SphereGeometry({ radius: 0.114, latitudeBands: 8, longitudeBands: 12 }),
+          transform: trsMatrix(0, 0.146, -0.02, 0, 0, 0, 0.92, 0.88, 0.94),
+          colorHex: hairHex,
+        },
+        {
+          geometry: new CapsuleGeometry({ radius: 0.038, height: 0.14 }),
+          transform: trsMatrix(0, 0.078, -0.118, 22, 0, 0),
+          colorHex: hairHex,
+        },
+      );
+    } else if (resolved.hairStyle === 'buzz') {
+      hairParts.push({
+        geometry: new SphereGeometry({ radius: 0.111, latitudeBands: 8, longitudeBands: 12 }),
+        transform: trsMatrix(0, 0.142, -0.014, 0, 0, 0, 0.91, 0.82, 0.91),
+        colorHex: hairHex,
+      });
+    }
+
+    const facialHairParts: GeometryPart[] = [];
+    if (resolved.facialHair === 'stubble') {
+      facialHairParts.push({
+        geometry: new SphereGeometry({ radius: 0.086, latitudeBands: 7, longitudeBands: 10 }),
+        transform: trsMatrix(0, 0.072, 0.024, 0, 0, 0, 0.92, 0.84, 0.98),
+        colorHex: skinShadeHex,
+      });
+    } else if (resolved.facialHair === 'mustache') {
+      facialHairParts.push({
+        geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.038, 0.012, 0.014), radius: 0.006 }),
+        transform: trsMatrix(0, 0.095, 0.106),
+        colorHex: hairHex,
+      });
+    } else if (resolved.facialHair === 'goatee') {
+      facialHairParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.032, 0.01, 0.012), radius: 0.005 }),
+          transform: trsMatrix(0, 0.095, 0.106),
+          colorHex: hairHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.032, 0.034, 0.024), radius: 0.014 }),
+          transform: trsMatrix(0, 0.056, 0.088),
+          colorHex: hairHex,
+        },
+      );
+    } else if (resolved.facialHair === 'fullBeard') {
+      facialHairParts.push({
+        geometry: new SphereGeometry({ radius: 0.094, latitudeBands: 8, longitudeBands: 12 }),
+        transform: trsMatrix(0, 0.064, 0.034, 0, 0, 0, 0.95, 0.94, 0.96),
+        colorHex: hairHex,
+      });
+    }
+
+    const glassesParts: GeometryPart[] = [];
+    if (resolved.glassesStyle !== 'none') {
+      const gs = resolved.glassesStyle;
+      const lensHex =
+        gs === 'clearSafety'
+          ? '#B8E4F4'
+          : gs === 'amberTint'
+            ? '#F0A42C'
+            : gs === 'aviator'
+              ? '#243C38'
+              : gs === 'dustGoggles'
+                ? '#78C8DF'
+                : '#18212A';
+      const frameHex =
+        gs === 'aviator' ? '#D6A83A' : gs === 'dustGoggles' ? '#2B3038' : '#33383F';
+      const lensH = gs === 'dustGoggles' ? 0.026 : gs === 'aviator' ? 0.023 : 0.02;
+      glassesParts.push(
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.036, lensH, 0.009), radius: 0.004 }),
+          transform: trsMatrix(-0.042, 0.138, 0.116),
+          colorHex: lensHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.036, lensH, 0.009), radius: 0.004 }),
+          transform: trsMatrix(0.042, 0.138, 0.116),
+          colorHex: lensHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.018, 0.006, 0.007), radius: 0.002 }),
+          transform: trsMatrix(0, 0.146, 0.118),
+          colorHex: frameHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
+          transform: trsMatrix(-0.102, 0.138, 0.055),
+          colorHex: frameHex,
+        },
+        {
+          geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
+          transform: trsMatrix(0.102, 0.138, 0.055),
+          colorHex: frameHex,
+        },
+      );
+      if (gs === 'dustGoggles') {
+        glassesParts.push({
+          geometry: new CylinderGeometry({ radius: 0.122, height: 0.024, capSegments: 16 }),
+          transform: trsMatrix(0, 0.138, -0.006, 0, 0, 0, 0.96, 1, 1.04),
+          colorHex: '#23282E',
+        });
+      }
+    }
 
     const headParts: GeometryPart[] = [
       // Rounded skull
@@ -678,12 +1079,7 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.075, 0.024, 0, 0, 0, 0.90, 0.88, 0.96),
         colorHex: skinHex,
       },
-      // Hair fringe peeking at nape / temples
-      {
-        geometry: new SphereGeometry({ radius: 0.114, latitudeBands: 8, longitudeBands: 12 }),
-        transform: trsMatrix(0, 0.145, -0.022, 0, 0, 0, 0.92, 0.86, 0.92),
-        colorHex: hairHex,
-      },
+      ...hairParts,
       // Ears
       {
         geometry: new SphereGeometry({ radius: 0.024, latitudeBands: 6, longitudeBands: 8 }),
@@ -701,7 +1097,7 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.116, 0.114, 0, 0, 0, 0.8, 0.95, 1.15),
         colorHex: skinShadeHex,
       },
-      // Friendly eyes + brows + smile
+      // Eyes + brows + smile
       {
         geometry: new SphereGeometry({ radius: 0.015, latitudeBands: 6, longitudeBands: 8 }),
         transform: trsMatrix(-0.042, 0.138, 0.103, 0, 0, 0, 0.95, 1.15, 0.65),
@@ -727,35 +1123,8 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, 0.078, 0.105),
         colorHex: '#B96B54',
       },
-      ...(resolved.glasses
-        ? ([
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.034, 0.02, 0.008), radius: 0.004 }),
-              transform: trsMatrix(-0.042, 0.138, 0.116),
-              colorHex: '#18212A',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.034, 0.02, 0.008), radius: 0.004 }),
-              transform: trsMatrix(0.042, 0.138, 0.116),
-              colorHex: '#18212A',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.016, 0.005, 0.006), radius: 0.002 }),
-              transform: trsMatrix(0, 0.145, 0.118),
-              colorHex: '#33383F',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
-              transform: trsMatrix(-0.102, 0.138, 0.055),
-              colorHex: '#33383F',
-            },
-            {
-              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.006, 0.005, 0.068), radius: 0.002 }),
-              transform: trsMatrix(0.102, 0.138, 0.055),
-              colorHex: '#33383F',
-            },
-          ] as GeometryPart[])
-        : []),
+      ...facialHairParts,
+      ...glassesParts,
       ...helmetParts,
     ];
 
@@ -774,8 +1143,8 @@ export class WorkerPlayer implements IVehicle {
       },
     ];
 
-    const handMainHex = resolved.gloves ? '#3B3F46' : skinHex;
-    const handTrimHex = resolved.gloves ? '#C97B3B' : skinShadeHex;
+    const handMainHex = resolved.gloveStyle !== 'none' ? resolved.gloveHex : skinHex;
+    const handTrimHex = resolved.gloveStyle !== 'none' ? resolved.gloveTrimHex : skinShadeHex;
     const makeArmLowerParts = (sideSign: number): GeometryPart[] => [
       // Elbow joint sphere
       {
@@ -789,10 +1158,14 @@ export class WorkerPlayer implements IVehicle {
         transform: trsMatrix(0, -0.125, 0),
         colorHex: resolved.outfit.sleevesHex,
       },
-      ...(resolved.gloves
+      ...(resolved.gloveStyle !== 'none'
         ? ([
             {
-              geometry: new CylinderGeometry({ radius: 0.042, height: 0.036, capSegments: 10 }),
+              geometry: new CylinderGeometry({
+                radius: resolved.gloveStyle === 'hiVisWinter' ? 0.048 : 0.042,
+                height: resolved.gloveStyle === 'hiVisWinter' ? 0.055 : 0.036,
+                capSegments: 10,
+              }),
               transform: trsMatrix(0, -0.235, 0),
               colorHex: handTrimHex,
             },
@@ -808,7 +1181,7 @@ export class WorkerPlayer implements IVehicle {
       {
         geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.022, 0.026, 0.029), radius: 0.012 }),
         transform: trsMatrix(0, -0.305, 0.008, 10, 0, 0),
-        colorHex: handTrimHex,
+        colorHex: resolved.gloveStyle === 'fingerless' ? skinHex : handTrimHex,
       },
       {
         geometry: new CapsuleGeometry({ radius: 0.012, height: 0.046 }),
@@ -847,10 +1220,23 @@ export class WorkerPlayer implements IVehicle {
         colorHex: resolved.pantHex,
         atlasTile: [0, 0, 2, 2],
       },
-      // Boot collar cuff
+      ...(resolved.kneePads
+        ? ([
+            {
+              geometry: new RoundedBoxGeometry({ halfExtents: new Vec3(0.058, 0.052, 0.032), radius: 0.014 }),
+              transform: trsMatrix(0, -0.01, 0.056),
+              colorHex: '#252930',
+            },
+          ] as GeometryPart[])
+        : []),
+      // Boot collar cuff (taller for Mud Welly / Tall Logger)
       {
-        geometry: new CylinderGeometry({ radius: 0.056, height: 0.065, capSegments: 12 }),
-        transform: trsMatrix(0, -0.295, 0),
+        geometry: new CylinderGeometry({
+          radius: resolved.boot.id === 'wellington' ? 0.061 : 0.056,
+          height: resolved.boot.id === 'wellington' ? 0.145 : 0.065,
+          capSegments: 12,
+        }),
+        transform: trsMatrix(0, resolved.boot.id === 'wellington' ? -0.255 : -0.295, 0),
         colorHex: resolved.boot.upperHex,
         atlasTile: [1, 0, 2, 2],
       },

@@ -10,7 +10,11 @@ export type HelmetStyleId =
   | 'openFace'
   | 'rangerHat'
   | 'cap'
-  | 'beanie';
+  | 'beanie'
+  | 'ventedPro'
+  | 'forestryMesh'
+  | 'respiratorHood'
+  | 'cowboySafety';
 
 export type OutfitId =
   | 'orangeVest'
@@ -20,11 +24,53 @@ export type OutfitId =
   | 'greenRanger'
   | 'bomberJacket'
   | 'mechanicCoveralls'
-  | 'sleevelessWork';
+  | 'sleevelessWork'
+  | 'heavyParka'
+  | 'denimWork'
+  | 'flannelPlaid'
+  | 'safetyPolo';
 
-export type BootStyleId = 'blackWork' | 'tanLogger' | 'brownMud' | 'steelGrey';
+export type BootStyleId =
+  | 'blackWork'
+  | 'tanLogger'
+  | 'brownMud'
+  | 'steelGrey'
+  | 'wellington'
+  | 'tacticalHiker';
 
-export type CharacterFocusSection = 'full' | 'helmet' | 'shirt' | 'pants' | 'boots';
+export type SkinToneId =
+  | 'fairPeach'
+  | 'warmLight'
+  | 'goldenTan'
+  | 'oliveBronze'
+  | 'caramelBrown'
+  | 'richUmber'
+  | 'deepEspresso'
+  | 'coolIvory';
+
+export type HairStyleId =
+  | 'shortCrop'
+  | 'sidePart'
+  | 'texturedCurl'
+  | 'ponytail'
+  | 'buzz'
+  | 'cleanShaved';
+
+export type FacialHairId = 'none' | 'stubble' | 'mustache' | 'goatee' | 'fullBeard';
+
+export type GloveStyleId = 'none' | 'leatherWork' | 'mechanics' | 'hiVisWinter' | 'fingerless';
+
+export type GlassesStyleId =
+  | 'none'
+  | 'clearSafety'
+  | 'amberTint'
+  | 'darkShades'
+  | 'aviator'
+  | 'dustGoggles';
+
+export type BackpackStyleId = 'none' | 'fieldPack' | 'toolPack' | 'hydrationPack' | 'surveyFrame';
+
+export type CharacterFocusSection = 'full' | 'helmet' | 'face' | 'shirt' | 'pants' | 'boots';
 
 export interface CharacterAppearance {
   helmetStyle: HelmetStyleId;
@@ -34,6 +80,20 @@ export interface CharacterAppearance {
   pantColorId: string;
   bootStyleId: BootStyleId;
   bootColorId?: string;
+  skinToneId?: SkinToneId;
+  hairStyleId?: HairStyleId;
+  hairColorId?: string;
+  facialHairId?: FacialHairId;
+  eyeColorId?: string;
+  gloveStyleId?: GloveStyleId;
+  gloveColorId?: string;
+  glassesStyleId?: GlassesStyleId;
+  backpackStyleId?: BackpackStyleId;
+  backpackColorId?: string;
+  toolBelt?: boolean;
+  radioClip?: boolean;
+  chestLight?: boolean;
+  kneePads?: boolean;
   gloves?: boolean;
   glasses?: boolean;
   backpack?: boolean;
@@ -45,10 +105,19 @@ export interface ColorOption {
   hex: string;
 }
 
-export interface HelmetStyleOption {
-  id: HelmetStyleId;
+export interface SkinToneOption {
+  id: SkinToneId;
+  label: string;
+  hex: string;
+  shadeHex: string;
+}
+
+export interface StyleOption<T extends string = string> {
+  id: T;
   label: string;
 }
+
+export type HelmetStyleOption = StyleOption<HelmetStyleId>;
 
 export interface OutfitOption {
   id: OutfitId;
@@ -80,6 +149,10 @@ export const HELMET_STYLES: readonly HelmetStyleOption[] = [
   { id: 'rangerHat', label: 'Ranger Hat' },
   { id: 'cap', label: 'Work Cap' },
   { id: 'beanie', label: 'Knit Beanie' },
+  { id: 'ventedPro', label: 'Vented Climb' },
+  { id: 'forestryMesh', label: 'Forestry Mesh' },
+  { id: 'respiratorHood', label: 'Dust Respirator' },
+  { id: 'cowboySafety', label: 'Quarry Stetson' },
 ];
 
 export const HELMET_COLORS: readonly ColorOption[] = [
@@ -185,6 +258,38 @@ export const OUTFIT_PRESETS: readonly OutfitOption[] = [
     accentHex: '#D7B98A',
     sleevesHex: '#F6C9A5',
   },
+  {
+    id: 'heavyParka',
+    label: 'Winter Parka',
+    shirtHex: '#26384B',
+    vestHex: '#E86A24',
+    accentHex: '#F2EDE2',
+    sleevesHex: '#26384B',
+  },
+  {
+    id: 'denimWork',
+    label: 'Denim Jacket',
+    shirtHex: '#385C84',
+    vestHex: '#7A5434',
+    accentHex: '#E0AE42',
+    sleevesHex: '#385C84',
+  },
+  {
+    id: 'flannelPlaid',
+    label: 'Lumber Flannel',
+    shirtHex: '#B63434',
+    vestHex: '#2A2523',
+    accentHex: '#C9C0B0',
+    sleevesHex: '#B63434',
+  },
+  {
+    id: 'safetyPolo',
+    label: 'Quarry Polo',
+    shirtHex: '#374046',
+    vestHex: '#D49A24',
+    accentHex: '#F4F4F0',
+    sleevesHex: '#D49A24',
+  },
 ];
 
 export const PANT_COLORS: readonly ColorOption[] = [
@@ -211,6 +316,8 @@ export const BOOT_OPTIONS: readonly BootOption[] = [
   { id: 'tanLogger', label: 'Tall Logger', upperHex: '#B66F36', soleHex: '#2E1E14', toeHex: '#C47D44' },
   { id: 'brownMud', label: 'Mud Trail', upperHex: '#5D3C24', soleHex: '#261B12', toeHex: '#4A311E' },
   { id: 'steelGrey', label: 'Steel-Toe', upperHex: '#4B525A', soleHex: '#1E2126', toeHex: '#9BA4AE' },
+  { id: 'wellington', label: 'Mud Welly', upperHex: '#334C32', soleHex: '#1D221D', toeHex: '#D8A832' },
+  { id: 'tacticalHiker', label: 'Trail Hiker', upperHex: '#635342', soleHex: '#201C18', toeHex: '#393E46' },
 ];
 
 export const BOOT_COLORS: readonly ColorOption[] = [
@@ -232,6 +339,103 @@ export const BOOT_COLORS: readonly ColorOption[] = [
   { id: 'bootYellow', label: 'Hazard Rubber', hex: '#D6A428' },
 ];
 
+export const SKIN_TONES: readonly SkinToneOption[] = [
+  { id: 'fairPeach', label: 'Fair Peach', hex: '#F6C9A5', shadeHex: '#DDA983' },
+  { id: 'coolIvory', label: 'Cool Ivory', hex: '#FCE0CC', shadeHex: '#DFB69C' },
+  { id: 'warmLight', label: 'Warm Light', hex: '#EDB98A', shadeHex: '#CD9365' },
+  { id: 'goldenTan', label: 'Golden Tan', hex: '#DC9F6B', shadeHex: '#B67A4B' },
+  { id: 'oliveBronze', label: 'Olive Bronze', hex: '#C68B59', shadeHex: '#9F6A3F' },
+  { id: 'caramelBrown', label: 'Caramel', hex: '#A66D42', shadeHex: '#82502C' },
+  { id: 'richUmber', label: 'Rich Umber', hex: '#7D4B2B', shadeHex: '#5D341C' },
+  { id: 'deepEspresso', label: 'Espresso', hex: '#543220', shadeHex: '#3A2013' },
+];
+
+export const HAIR_STYLES: readonly StyleOption<HairStyleId>[] = [
+  { id: 'shortCrop', label: 'Short Crop' },
+  { id: 'sidePart', label: 'Side Part' },
+  { id: 'texturedCurl', label: 'Curly Top' },
+  { id: 'ponytail', label: 'Low Ponytail' },
+  { id: 'buzz', label: 'Buzz Cut' },
+  { id: 'cleanShaved', label: 'Clean Shaved' },
+];
+
+export const HAIR_COLORS: readonly ColorOption[] = [
+  { id: 'espressoHair', label: 'Espresso', hex: '#3D2B1F' },
+  { id: 'jetHair', label: 'Jet Black', hex: '#1B1D22' },
+  { id: 'chestnutHair', label: 'Chestnut', hex: '#633B24' },
+  { id: 'auburnHair', label: 'Auburn', hex: '#8F3E23' },
+  { id: 'honeyBlonde', label: 'Honey Blonde', hex: '#C99645' },
+  { id: 'ashBlonde', label: 'Ash Blonde', hex: '#D6C296' },
+  { id: 'silverHair', label: 'Silver Grey', hex: '#B9BFC7' },
+  { id: 'charcoalSalt', label: 'Salt & Pepper', hex: '#5D636B' },
+  { id: 'copperHair', label: 'Copper', hex: '#B85A2A' },
+  { id: 'mahoganyHair', label: 'Mahogany', hex: '#542621' },
+];
+
+export const FACIAL_HAIR_STYLES: readonly StyleOption<FacialHairId>[] = [
+  { id: 'none', label: 'Clean' },
+  { id: 'stubble', label: 'Stubble' },
+  { id: 'mustache', label: 'Mustache' },
+  { id: 'goatee', label: 'Goatee' },
+  { id: 'fullBeard', label: 'Full Beard' },
+];
+
+export const EYE_COLORS: readonly ColorOption[] = [
+  { id: 'charcoalEye', label: 'Dark', hex: '#232830' },
+  { id: 'hazelEye', label: 'Hazel', hex: '#6C4A28' },
+  { id: 'amberEye', label: 'Amber', hex: '#9A6B29' },
+  { id: 'greenEye', label: 'Forest Green', hex: '#2F6E44' },
+  { id: 'blueEye', label: 'Ocean Blue', hex: '#2D679D' },
+  { id: 'greyEye', label: 'Slate Grey', hex: '#63717E' },
+];
+
+export const GLOVE_STYLES: readonly StyleOption<GloveStyleId>[] = [
+  { id: 'none', label: 'Bare Hands' },
+  { id: 'leatherWork', label: 'Work Leather' },
+  { id: 'mechanics', label: 'Mechanics' },
+  { id: 'hiVisWinter', label: 'Hi-Vis Cold' },
+  { id: 'fingerless', label: 'Half-Finger' },
+];
+
+export const GLOVE_COLORS: readonly ColorOption[] = [
+  { id: 'gloveDefault', label: 'Style Default', hex: '#3B3F46' },
+  { id: 'gloveTan', label: 'Workhide Tan', hex: '#B87A3C' },
+  { id: 'gloveBlack', label: 'Carbon Black', hex: '#23262C' },
+  { id: 'gloveOrange', label: 'Hi-Vis Orange', hex: '#E87424' },
+  { id: 'gloveYellow', label: 'Safety Yellow', hex: '#E6B828' },
+  { id: 'gloveRed', label: 'Crimson Grip', hex: '#C63638' },
+  { id: 'gloveOlive', label: 'Field Olive', hex: '#4B5B3A' },
+  { id: 'gloveTeal', label: 'Quarry Teal', hex: '#199A9E' },
+];
+
+export const GLASSES_STYLES: readonly StyleOption<GlassesStyleId>[] = [
+  { id: 'none', label: 'None' },
+  { id: 'clearSafety', label: 'Clear Safety' },
+  { id: 'amberTint', label: 'Amber Tint' },
+  { id: 'darkShades', label: 'Dark Shades' },
+  { id: 'aviator', label: 'Aviators' },
+  { id: 'dustGoggles', label: 'Dust Goggles' },
+];
+
+export const BACKPACK_STYLES: readonly StyleOption<BackpackStyleId>[] = [
+  { id: 'none', label: 'None' },
+  { id: 'fieldPack', label: 'Field Pack' },
+  { id: 'toolPack', label: 'Tool Pack' },
+  { id: 'hydrationPack', label: 'Hydration' },
+  { id: 'surveyFrame', label: 'Survey Frame' },
+];
+
+export const BACKPACK_COLORS: readonly ColorOption[] = [
+  { id: 'packOlive', label: 'Olive Drab', hex: '#4E5B3C' },
+  { id: 'packSlate', label: 'Slate Black', hex: '#333840' },
+  { id: 'packOrange', label: 'Hi-Vis Orange', hex: '#E06E22' },
+  { id: 'packYellow', label: 'Safety Yellow', hex: '#D8A628' },
+  { id: 'packCoyote', label: 'Coyote Tan', hex: '#9A7C52' },
+  { id: 'packPine', label: 'Forest Pine', hex: '#2D5236' },
+  { id: 'packCrimson', label: 'Rescue Red', hex: '#C03438' },
+  { id: 'packCobalt', label: 'Cobalt Pack', hex: '#2A5B9A' },
+];
+
 export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   helmetStyle: 'hardhat',
   helmetColorId: 'creamWhite',
@@ -240,6 +444,20 @@ export const DEFAULT_CHARACTER_APPEARANCE: CharacterAppearance = {
   pantColorId: 'workNavy',
   bootStyleId: 'blackWork',
   bootColorId: 'bootDefault',
+  skinToneId: 'fairPeach',
+  hairStyleId: 'shortCrop',
+  hairColorId: 'espressoHair',
+  facialHairId: 'none',
+  eyeColorId: 'charcoalEye',
+  gloveStyleId: 'none',
+  gloveColorId: 'gloveDefault',
+  glassesStyleId: 'none',
+  backpackStyleId: 'none',
+  backpackColorId: 'packOlive',
+  toolBelt: false,
+  radioClip: false,
+  chestLight: false,
+  kneePads: false,
   gloves: false,
   glasses: false,
   backpack: false,
@@ -271,6 +489,47 @@ export function sanitizeCharacterAppearance(raw: unknown): CharacterAppearance {
   const bootColorId = BOOT_COLORS.some((c) => c.id === r.bootColorId)
     ? (r.bootColorId as string)
     : DEFAULT_CHARACTER_APPEARANCE.bootColorId;
+
+  const skinToneId: SkinToneId = SKIN_TONES.some((s) => s.id === r.skinToneId)
+    ? (r.skinToneId as SkinToneId)
+    : DEFAULT_CHARACTER_APPEARANCE.skinToneId!;
+  const hairStyleId: HairStyleId = HAIR_STYLES.some((s) => s.id === r.hairStyleId)
+    ? (r.hairStyleId as HairStyleId)
+    : DEFAULT_CHARACTER_APPEARANCE.hairStyleId!;
+  const hairColorId = HAIR_COLORS.some((c) => c.id === r.hairColorId)
+    ? (r.hairColorId as string)
+    : DEFAULT_CHARACTER_APPEARANCE.hairColorId!;
+  const facialHairId: FacialHairId = FACIAL_HAIR_STYLES.some((s) => s.id === r.facialHairId)
+    ? (r.facialHairId as FacialHairId)
+    : DEFAULT_CHARACTER_APPEARANCE.facialHairId!;
+  const eyeColorId = EYE_COLORS.some((c) => c.id === r.eyeColorId)
+    ? (r.eyeColorId as string)
+    : DEFAULT_CHARACTER_APPEARANCE.eyeColorId!;
+
+  const gloveStyleId: GloveStyleId = GLOVE_STYLES.some((g) => g.id === r.gloveStyleId)
+    ? (r.gloveStyleId as GloveStyleId)
+    : r.gloves
+      ? 'leatherWork'
+      : 'none';
+  const gloveColorId = GLOVE_COLORS.some((c) => c.id === r.gloveColorId)
+    ? (r.gloveColorId as string)
+    : DEFAULT_CHARACTER_APPEARANCE.gloveColorId!;
+
+  const glassesStyleId: GlassesStyleId = GLASSES_STYLES.some((g) => g.id === r.glassesStyleId)
+    ? (r.glassesStyleId as GlassesStyleId)
+    : r.glasses
+      ? 'darkShades'
+      : 'none';
+
+  const backpackStyleId: BackpackStyleId = BACKPACK_STYLES.some((b) => b.id === r.backpackStyleId)
+    ? (r.backpackStyleId as BackpackStyleId)
+    : r.backpack
+      ? 'fieldPack'
+      : 'none';
+  const backpackColorId = BACKPACK_COLORS.some((c) => c.id === r.backpackColorId)
+    ? (r.backpackColorId as string)
+    : DEFAULT_CHARACTER_APPEARANCE.backpackColorId!;
+
   return {
     helmetStyle,
     helmetColorId,
@@ -279,9 +538,23 @@ export function sanitizeCharacterAppearance(raw: unknown): CharacterAppearance {
     pantColorId,
     bootStyleId,
     bootColorId,
-    gloves: Boolean(r.gloves),
-    glasses: Boolean(r.glasses),
-    backpack: Boolean(r.backpack),
+    skinToneId,
+    hairStyleId,
+    hairColorId,
+    facialHairId,
+    eyeColorId,
+    gloveStyleId,
+    gloveColorId,
+    glassesStyleId,
+    backpackStyleId,
+    backpackColorId,
+    toolBelt: Boolean(r.toolBelt),
+    radioClip: Boolean(r.radioClip),
+    chestLight: Boolean(r.chestLight),
+    kneePads: Boolean(r.kneePads),
+    gloves: gloveStyleId !== 'none',
+    glasses: glassesStyleId !== 'none',
+    backpack: backpackStyleId !== 'none',
   };
 }
 
@@ -291,6 +564,22 @@ export function resolveCharacterColors(app: CharacterAppearance): {
   outfit: OutfitOption;
   pantHex: string;
   boot: BootOption;
+  skinHex: string;
+  skinShadeHex: string;
+  hairStyle: HairStyleId;
+  hairHex: string;
+  facialHair: FacialHairId;
+  eyeHex: string;
+  gloveStyle: GloveStyleId;
+  gloveHex: string;
+  gloveTrimHex: string;
+  glassesStyle: GlassesStyleId;
+  backpackStyle: BackpackStyleId;
+  backpackHex: string;
+  toolBelt: boolean;
+  radioClip: boolean;
+  chestLight: boolean;
+  kneePads: boolean;
   gloves: boolean;
   glasses: boolean;
   backpack: boolean;
@@ -298,6 +587,7 @@ export function resolveCharacterColors(app: CharacterAppearance): {
   const s = sanitizeCharacterAppearance(app);
   const helmetHex =
     HELMET_COLORS.find((c) => c.id === s.helmetColorId)?.hex ?? HELMET_COLORS[0].hex;
+  const skinOpt = SKIN_TONES.find((t) => t.id === s.skinToneId) ?? SKIN_TONES[0];
   const baseOutfit =
     OUTFIT_PRESETS.find((o) => o.id === s.outfitId) ?? OUTFIT_PRESETS[0];
   const shirtOverride =
@@ -308,9 +598,12 @@ export function resolveCharacterColors(app: CharacterAppearance): {
     ? {
         ...baseOutfit,
         shirtHex: shirtOverride,
-        sleevesHex: baseOutfit.id === 'sleevelessWork' ? baseOutfit.sleevesHex : shirtOverride,
+        sleevesHex: baseOutfit.id === 'sleevelessWork' ? skinOpt.hex : shirtOverride,
       }
-    : baseOutfit;
+    : {
+        ...baseOutfit,
+        sleevesHex: baseOutfit.id === 'sleevelessWork' ? skinOpt.hex : baseOutfit.sleevesHex,
+      };
   const pantHex =
     PANT_COLORS.find((p) => p.id === s.pantColorId)?.hex ?? PANT_COLORS[0].hex;
   const baseBoot =
@@ -326,20 +619,66 @@ export function resolveCharacterColors(app: CharacterAppearance): {
         toeHex: baseBoot.id === 'steelGrey' ? '#9BA4AE' : bootOverride,
       }
     : baseBoot;
+
+  const hairHex = HAIR_COLORS.find((c) => c.id === s.hairColorId)?.hex ?? HAIR_COLORS[0].hex;
+  const eyeHex = EYE_COLORS.find((c) => c.id === s.eyeColorId)?.hex ?? EYE_COLORS[0].hex;
+
+  const gloveStyle = s.gloveStyleId ?? 'none';
+  const gloveDefaults: Record<GloveStyleId, { main: string; trim: string }> = {
+    none: { main: skinOpt.hex, trim: skinOpt.shadeHex },
+    leatherWork: { main: '#B87A3C', trim: '#7A4922' },
+    mechanics: { main: '#2B2F36', trim: '#E8323C' },
+    hiVisWinter: { main: '#F07E26', trim: '#D6DFEA' },
+    fingerless: { main: '#383C44', trim: skinOpt.hex },
+  };
+  const gloveOverride =
+    s.gloveColorId && s.gloveColorId !== 'gloveDefault'
+      ? GLOVE_COLORS.find((c) => c.id === s.gloveColorId)?.hex
+      : undefined;
+  const gloveMain = gloveOverride && gloveStyle !== 'none' ? gloveOverride : gloveDefaults[gloveStyle].main;
+  const gloveTrim =
+    gloveStyle === 'fingerless'
+      ? skinOpt.hex
+      : gloveOverride && gloveStyle !== 'none'
+        ? '#2C3138'
+        : gloveDefaults[gloveStyle].trim;
+
+  const backpackHex =
+    BACKPACK_COLORS.find((c) => c.id === s.backpackColorId)?.hex ?? BACKPACK_COLORS[0].hex;
+
   return {
     helmetStyle: s.helmetStyle,
     helmetHex,
     outfit,
     pantHex,
     boot,
-    gloves: Boolean(s.gloves),
-    glasses: Boolean(s.glasses),
-    backpack: Boolean(s.backpack),
+    skinHex: skinOpt.hex,
+    skinShadeHex: skinOpt.shadeHex,
+    hairStyle: s.hairStyleId ?? 'shortCrop',
+    hairHex,
+    facialHair: s.facialHairId ?? 'none',
+    eyeHex,
+    gloveStyle,
+    gloveHex: gloveMain,
+    gloveTrimHex: gloveTrim,
+    glassesStyle: s.glassesStyleId ?? 'none',
+    backpackStyle: s.backpackStyleId ?? 'none',
+    backpackHex,
+    toolBelt: Boolean(s.toolBelt),
+    radioClip: Boolean(s.radioClip),
+    chestLight: Boolean(s.chestLight),
+    kneePads: Boolean(s.kneePads),
+    gloves: gloveStyle !== 'none',
+    glasses: (s.glassesStyleId ?? 'none') !== 'none',
+    backpack: (s.backpackStyleId ?? 'none') !== 'none',
   };
 }
 
 export function randomizeCharacterAppearance(): CharacterAppearance {
   const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const gloveStyleId = pick(GLOVE_STYLES).id;
+  const glassesStyleId = pick(GLASSES_STYLES).id;
+  const backpackStyleId = pick(BACKPACK_STYLES).id;
   return {
     helmetStyle: pick(HELMET_STYLES).id,
     helmetColorId: pick(HELMET_COLORS).id,
@@ -348,9 +687,23 @@ export function randomizeCharacterAppearance(): CharacterAppearance {
     pantColorId: pick(PANT_COLORS).id,
     bootStyleId: pick(BOOT_OPTIONS).id,
     bootColorId: pick(BOOT_COLORS).id,
-    gloves: Math.random() > 0.45,
-    glasses: Math.random() > 0.55,
-    backpack: Math.random() > 0.5,
+    skinToneId: pick(SKIN_TONES).id,
+    hairStyleId: pick(HAIR_STYLES).id,
+    hairColorId: pick(HAIR_COLORS).id,
+    facialHairId: pick(FACIAL_HAIR_STYLES).id,
+    eyeColorId: pick(EYE_COLORS).id,
+    gloveStyleId,
+    gloveColorId: pick(GLOVE_COLORS).id,
+    glassesStyleId,
+    backpackStyleId,
+    backpackColorId: pick(BACKPACK_COLORS).id,
+    toolBelt: Math.random() > 0.55,
+    radioClip: Math.random() > 0.65,
+    chestLight: Math.random() > 0.68,
+    kneePads: Math.random() > 0.62,
+    gloves: gloveStyleId !== 'none',
+    glasses: glassesStyleId !== 'none',
+    backpack: backpackStyleId !== 'none',
   };
 }
 

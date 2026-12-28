@@ -19,8 +19,11 @@ async function boot(): Promise<void> {
   if ('serviceWorker' in navigator) {
     if (import.meta.env.PROD) {
       let reloading = false;
+      // Only reload on update when upgrading an already-active SW controller;
+      // first-install clientsClaim() fires controllerchange and must NOT reload mid-boot.
+      const hadSwController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloading) return;
+        if (!hadSwController || reloading) return;
         reloading = true;
         window.location.reload();
       });
@@ -45,9 +48,15 @@ async function boot(): Promise<void> {
     }
   }
 
+  const tBootStart = performance.now();
   updateBootProgress(12, 'Loading 3D engine...');
+  const tImportStart = performance.now();
   const { startGameApp } = await import('./gameApp');
-  await startGameApp((pct, msg) => updateBootProgress(pct, msg));
+  const tImportEnd = performance.now();
+  await startGameApp((pct, msg) => updateBootProgress(pct, msg), {
+    bootStartMs: tBootStart,
+    importMs: tImportEnd - tImportStart,
+  });
   hideBootLoader();
 }
 

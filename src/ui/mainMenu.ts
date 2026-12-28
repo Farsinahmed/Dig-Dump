@@ -1,14 +1,24 @@
 import { BUILD_VERSION } from '../version';
 import { formatKeyCode, type KeyBindingsMap } from '../input/keyBindings';
 import {
+  BACKPACK_COLORS,
+  BACKPACK_STYLES,
   BOOT_COLORS,
   BOOT_OPTIONS,
   DEFAULT_CHARACTER_APPEARANCE,
+  EYE_COLORS,
+  FACIAL_HAIR_STYLES,
+  GLASSES_STYLES,
+  GLOVE_COLORS,
+  GLOVE_STYLES,
+  HAIR_COLORS,
+  HAIR_STYLES,
   HELMET_COLORS,
   HELMET_STYLES,
   OUTFIT_PRESETS,
   PANT_COLORS,
   SHIRT_COLORS,
+  SKIN_TONES,
   randomizeCharacterAppearance,
   sanitizeCharacterAppearance,
   type CharacterAppearance,
@@ -186,13 +196,14 @@ export class MainMenuController {
             <div class="mm-chip-row mm-focus-row" id="mm-char-focus-row" role="group" aria-label="Camera focus">
               <button type="button" class="mm-chip selected" data-focus-section="full">Full Body</button>
               <button type="button" class="mm-chip" data-focus-section="helmet">Helmet</button>
-              <button type="button" class="mm-chip" data-focus-section="shirt">Shirt</button>
+              <button type="button" class="mm-chip" data-focus-section="face">Face &amp; Skin</button>
+              <button type="button" class="mm-chip" data-focus-section="shirt">Outfit</button>
               <button type="button" class="mm-chip" data-focus-section="pants">Pants</button>
               <button type="button" class="mm-chip" data-focus-section="boots">Boots</button>
             </div>
 
-            <div class="mm-char-scroll">
-              <div class="mm-cust-group">
+            <div class="mm-char-scroll" id="mm-char-scroll">
+              <div class="mm-cust-group" data-focus-anchor="helmet">
                 <div class="mm-cust-label">Helmet Style</div>
                 <div class="mm-chip-row" id="mm-helmet-styles"></div>
               </div>
@@ -200,7 +211,31 @@ export class MainMenuController {
                 <div class="mm-cust-label">Helmet Color</div>
                 <div class="mm-swatch-row" id="mm-helmet-colors"></div>
               </div>
+              <div class="mm-cust-group" data-focus-anchor="face">
+                <div class="mm-cust-label">Skin Tone</div>
+                <div class="mm-swatch-row" id="mm-skin-tones"></div>
+              </div>
               <div class="mm-cust-group">
+                <div class="mm-cust-label">Hair Style</div>
+                <div class="mm-chip-row" id="mm-hair-styles"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Hair Color</div>
+                <div class="mm-swatch-row" id="mm-hair-colors"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Facial Hair</div>
+                <div class="mm-chip-row" id="mm-facial-styles"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Eye Color</div>
+                <div class="mm-swatch-row" id="mm-eye-colors"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Glasses &amp; Goggles</div>
+                <div class="mm-chip-row" id="mm-glasses-styles"></div>
+              </div>
+              <div class="mm-cust-group" data-focus-anchor="shirt">
                 <div class="mm-cust-label">Outfit Style</div>
                 <div class="mm-chip-row" id="mm-outfit-list"></div>
               </div>
@@ -209,20 +244,36 @@ export class MainMenuController {
                 <div class="mm-swatch-row" id="mm-shirt-colors"></div>
               </div>
               <div class="mm-cust-group">
+                <div class="mm-cust-label">Gloves Style</div>
+                <div class="mm-chip-row" id="mm-glove-styles"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Glove Color</div>
+                <div class="mm-swatch-row" id="mm-glove-colors"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Backpack Style</div>
+                <div class="mm-chip-row" id="mm-pack-styles"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Backpack Color</div>
+                <div class="mm-swatch-row" id="mm-pack-colors"></div>
+              </div>
+              <div class="mm-cust-group">
+                <div class="mm-cust-label">Field Gear &amp; Accessories</div>
+                <div class="mm-chip-row" id="mm-acc-list"></div>
+              </div>
+              <div class="mm-cust-group" data-focus-anchor="pants">
                 <div class="mm-cust-label">Work Pants</div>
                 <div class="mm-swatch-row" id="mm-pant-colors"></div>
               </div>
-              <div class="mm-cust-group">
+              <div class="mm-cust-group" data-focus-anchor="boots">
                 <div class="mm-cust-label">Boot Style</div>
                 <div class="mm-chip-row" id="mm-boot-list"></div>
               </div>
               <div class="mm-cust-group">
                 <div class="mm-cust-label">Boot Color</div>
                 <div class="mm-swatch-row" id="mm-boot-colors"></div>
-              </div>
-              <div class="mm-cust-group">
-                <div class="mm-cust-label">Gear &amp; Accessories</div>
-                <div class="mm-chip-row" id="mm-acc-list"></div>
               </div>
             </div>
 
@@ -469,10 +520,16 @@ export class MainMenuController {
     });
   }
 
-  private setCharacterFocus(section: CharacterFocusSection): void {
+  private setCharacterFocus(section: CharacterFocusSection, scrollToGroup = false): void {
     this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-focus-section]').forEach((b) => {
       b.classList.toggle('selected', b.dataset.focusSection === section);
     });
+    if (scrollToGroup && section !== 'full') {
+      const anchor = this.charPanelEl.querySelector<HTMLElement>(
+        `[data-focus-anchor="${section}"]`,
+      );
+      anchor?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     this.callbacks.onCharacterFocusChange?.(section);
   }
 
@@ -480,8 +537,18 @@ export class MainMenuController {
     const focusRow = document.getElementById('mm-char-focus-row')!;
     const styleWrap = document.getElementById('mm-helmet-styles')!;
     const hColorWrap = document.getElementById('mm-helmet-colors')!;
+    const skinWrap = document.getElementById('mm-skin-tones')!;
+    const hairWrap = document.getElementById('mm-hair-styles')!;
+    const hairColorWrap = document.getElementById('mm-hair-colors')!;
+    const facialWrap = document.getElementById('mm-facial-styles')!;
+    const eyeWrap = document.getElementById('mm-eye-colors')!;
+    const glassesWrap = document.getElementById('mm-glasses-styles')!;
     const outfitWrap = document.getElementById('mm-outfit-list')!;
     const shirtColorWrap = document.getElementById('mm-shirt-colors')!;
+    const gloveWrap = document.getElementById('mm-glove-styles')!;
+    const gloveColorWrap = document.getElementById('mm-glove-colors')!;
+    const packWrap = document.getElementById('mm-pack-styles')!;
+    const packColorWrap = document.getElementById('mm-pack-colors')!;
     const pantWrap = document.getElementById('mm-pant-colors')!;
     const bootWrap = document.getElementById('mm-boot-list')!;
     const bootColorWrap = document.getElementById('mm-boot-colors')!;
@@ -490,179 +557,219 @@ export class MainMenuController {
     focusRow.querySelectorAll<HTMLButtonElement>('[data-focus-section]').forEach((b) => {
       b.addEventListener('click', () => {
         const sec = (b.dataset.focusSection ?? 'full') as CharacterFocusSection;
-        this.setCharacterFocus(sec);
+        this.setCharacterFocus(sec, true);
       });
     });
 
-    for (const s of HELMET_STYLES) {
+    const addChip = (
+      parent: HTMLElement,
+      attrName: string,
+      val: string,
+      label: string,
+      focus: CharacterFocusSection,
+      onPick: () => void,
+    ) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mm-chip';
-      b.dataset.hstyle = s.id;
-      b.textContent = s.label;
+      b.dataset[attrName] = val;
+      b.textContent = label;
       b.addEventListener('click', () => {
-        this.draftAppearance.helmetStyle = s.id;
+        onPick();
         this.syncCharacterControlSelections();
-        this.setCharacterFocus('helmet');
+        this.setCharacterFocus(focus);
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
-      styleWrap.appendChild(b);
-    }
+      parent.appendChild(b);
+    };
 
-    for (const c of HELMET_COLORS) {
+    const addSwatch = (
+      parent: HTMLElement,
+      attrName: string,
+      val: string,
+      label: string,
+      bgCss: string,
+      focus: CharacterFocusSection,
+      onPick: () => void,
+    ) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mm-swatch';
-      b.dataset.hcolor = c.id;
-      b.title = c.label;
-      b.setAttribute('aria-label', c.label);
-      b.style.background = c.hex;
+      b.dataset[attrName] = val;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.style.background = bgCss;
       b.addEventListener('click', () => {
-        this.draftAppearance.helmetColorId = c.id;
+        onPick();
         this.syncCharacterControlSelections();
-        this.setCharacterFocus('helmet');
+        this.setCharacterFocus(focus);
         this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
-      hColorWrap.appendChild(b);
+      parent.appendChild(b);
+    };
+
+    for (const s of HELMET_STYLES) {
+      addChip(styleWrap, 'hstyle', s.id, s.label, 'helmet', () => {
+        this.draftAppearance.helmetStyle = s.id;
+      });
+    }
+    for (const c of HELMET_COLORS) {
+      addSwatch(hColorWrap, 'hcolor', c.id, c.label, c.hex, 'helmet', () => {
+        this.draftAppearance.helmetColorId = c.id;
+      });
+    }
+
+    for (const sk of SKIN_TONES) {
+      addSwatch(skinWrap, 'skin', sk.id, sk.label, sk.hex, 'face', () => {
+        this.draftAppearance.skinToneId = sk.id;
+      });
+    }
+    for (const hr of HAIR_STYLES) {
+      addChip(hairWrap, 'hair', hr.id, hr.label, 'face', () => {
+        this.draftAppearance.hairStyleId = hr.id;
+      });
+    }
+    for (const hc of HAIR_COLORS) {
+      addSwatch(hairColorWrap, 'hcol', hc.id, hc.label, hc.hex, 'face', () => {
+        this.draftAppearance.hairColorId = hc.id;
+      });
+    }
+    for (const fh of FACIAL_HAIR_STYLES) {
+      addChip(facialWrap, 'facial', fh.id, fh.label, 'face', () => {
+        this.draftAppearance.facialHairId = fh.id;
+      });
+    }
+    for (const ec of EYE_COLORS) {
+      addSwatch(eyeWrap, 'eye', ec.id, ec.label, ec.hex, 'face', () => {
+        this.draftAppearance.eyeColorId = ec.id;
+      });
+    }
+    for (const gl of GLASSES_STYLES) {
+      addChip(glassesWrap, 'glasses', gl.id, gl.label, 'face', () => {
+        this.draftAppearance.glassesStyleId = gl.id;
+        this.draftAppearance.glasses = gl.id !== 'none';
+      });
     }
 
     for (const o of OUTFIT_PRESETS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-chip';
-      b.dataset.outfit = o.id;
-      b.textContent = o.label;
-      b.addEventListener('click', () => {
+      addChip(outfitWrap, 'outfit', o.id, o.label, 'shirt', () => {
         this.draftAppearance.outfitId = o.id;
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus('shirt');
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
-      outfitWrap.appendChild(b);
+    }
+    for (const sc of SHIRT_COLORS) {
+      addSwatch(
+        shirtColorWrap,
+        'shcolor',
+        sc.id,
+        sc.label,
+        sc.id === 'shirtDefault' ? 'linear-gradient(135deg, #19C8C8 50%, #FF8C25 50%)' : sc.hex,
+        'shirt',
+        () => {
+          this.draftAppearance.shirtColorId = sc.id;
+        },
+      );
     }
 
-    for (const sc of SHIRT_COLORS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-swatch';
-      b.dataset.shcolor = sc.id;
-      b.title = sc.label;
-      b.setAttribute('aria-label', sc.label);
-      b.style.background =
-        sc.id === 'shirtDefault'
-          ? 'linear-gradient(135deg, #19C8C8 50%, #FF8C25 50%)'
-          : sc.hex;
-      b.addEventListener('click', () => {
-        this.draftAppearance.shirtColorId = sc.id;
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus('shirt');
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
+    for (const gs of GLOVE_STYLES) {
+      addChip(gloveWrap, 'glove', gs.id, gs.label, 'shirt', () => {
+        this.draftAppearance.gloveStyleId = gs.id;
+        this.draftAppearance.gloves = gs.id !== 'none';
       });
-      shirtColorWrap.appendChild(b);
+    }
+    for (const gc of GLOVE_COLORS) {
+      addSwatch(
+        gloveColorWrap,
+        'glcolor',
+        gc.id,
+        gc.label,
+        gc.id === 'gloveDefault' ? 'linear-gradient(135deg, #B87A3C 50%, #2B2F36 50%)' : gc.hex,
+        'shirt',
+        () => {
+          this.draftAppearance.gloveColorId = gc.id;
+        },
+      );
+    }
+
+    for (const pk of BACKPACK_STYLES) {
+      addChip(packWrap, 'pack', pk.id, pk.label, 'shirt', () => {
+        this.draftAppearance.backpackStyleId = pk.id;
+        this.draftAppearance.backpack = pk.id !== 'none';
+      });
+    }
+    for (const pc of BACKPACK_COLORS) {
+      addSwatch(packColorWrap, 'pkcolor', pc.id, pc.label, pc.hex, 'shirt', () => {
+        this.draftAppearance.backpackColorId = pc.id;
+      });
     }
 
     for (const p of PANT_COLORS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-swatch';
-      b.dataset.pant = p.id;
-      b.title = p.label;
-      b.setAttribute('aria-label', p.label);
-      b.style.background = p.hex;
-      b.addEventListener('click', () => {
+      addSwatch(pantWrap, 'pant', p.id, p.label, p.hex, 'pants', () => {
         this.draftAppearance.pantColorId = p.id;
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus('pants');
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
-      pantWrap.appendChild(b);
     }
-
     for (const bt of BOOT_OPTIONS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-chip';
-      b.dataset.boot = bt.id;
-      b.textContent = bt.label;
-      b.addEventListener('click', () => {
+      addChip(bootWrap, 'boot', bt.id, bt.label, 'boots', () => {
         this.draftAppearance.bootStyleId = bt.id;
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus('boots');
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
       });
-      bootWrap.appendChild(b);
     }
-
     for (const bc of BOOT_COLORS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-swatch';
-      b.dataset.btcolor = bc.id;
-      b.title = bc.label;
-      b.setAttribute('aria-label', bc.label);
-      b.style.background =
-        bc.id === 'bootDefault'
-          ? 'linear-gradient(135deg, #242426 50%, #B66F36 50%)'
-          : bc.hex;
-      b.addEventListener('click', () => {
-        this.draftAppearance.bootColorId = bc.id;
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus('boots');
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
-      });
-      bootColorWrap.appendChild(b);
+      addSwatch(
+        bootColorWrap,
+        'btcolor',
+        bc.id,
+        bc.label,
+        bc.id === 'bootDefault' ? 'linear-gradient(135deg, #242426 50%, #B66F36 50%)' : bc.hex,
+        'boots',
+        () => {
+          this.draftAppearance.bootColorId = bc.id;
+        },
+      );
     }
 
-    const accessories: Array<{
-      key: 'gloves' | 'glasses' | 'backpack';
+    const gearToggles: Array<{
+      key: 'toolBelt' | 'radioClip' | 'chestLight' | 'kneePads';
       label: string;
       focus: CharacterFocusSection;
     }> = [
-      { key: 'gloves', label: 'Work Gloves', focus: 'shirt' },
-      { key: 'glasses', label: 'Safety Glasses', focus: 'helmet' },
-      { key: 'backpack', label: 'Field Backpack', focus: 'shirt' },
+      { key: 'toolBelt', label: 'Tool Belt', focus: 'shirt' },
+      { key: 'radioClip', label: 'Walkie-Talkie', focus: 'shirt' },
+      { key: 'chestLight', label: 'Chest Beacon', focus: 'shirt' },
+      { key: 'kneePads', label: 'Knee Pads', focus: 'pants' },
     ];
-    for (const acc of accessories) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mm-chip';
-      b.dataset.accessory = acc.key;
-      b.textContent = acc.label;
-      b.addEventListener('click', () => {
-        this.draftAppearance[acc.key] = !this.draftAppearance[acc.key];
-        this.syncCharacterControlSelections();
-        this.setCharacterFocus(acc.focus);
-        this.callbacks.onCharacterPreviewChange({ ...this.draftAppearance });
+    for (const gear of gearToggles) {
+      addChip(accWrap, 'gear', gear.key, gear.label, gear.focus, () => {
+        this.draftAppearance[gear.key] = !this.draftAppearance[gear.key];
       });
-      accWrap.appendChild(b);
     }
   }
 
   private syncCharacterControlSelections(): void {
-    const a = this.draftAppearance;
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-hstyle]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.hstyle === a.helmetStyle);
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-hcolor]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.hcolor === a.helmetColorId);
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-outfit]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.outfit === a.outfitId);
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-shcolor]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.shcolor === (a.shirtColorId ?? 'shirtDefault'));
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-pant]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.pant === a.pantColorId);
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-boot]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.boot === a.bootStyleId);
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-btcolor]').forEach((b) => {
-      b.classList.toggle('selected', b.dataset.btcolor === (a.bootColorId ?? 'bootDefault'));
-    });
-    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-accessory]').forEach((b) => {
-      const k = b.dataset.accessory as 'gloves' | 'glasses' | 'backpack';
+    const a = sanitizeCharacterAppearance(this.draftAppearance);
+    const mark = (attr: string, val: string) => {
+      this.charPanelEl.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((b) => {
+        const key = Object.keys(b.dataset)[0];
+        b.classList.toggle('selected', b.dataset[key] === val);
+      });
+    };
+    mark('data-hstyle', a.helmetStyle);
+    mark('data-hcolor', a.helmetColorId);
+    mark('data-skin', a.skinToneId!);
+    mark('data-hair', a.hairStyleId!);
+    mark('data-hcol', a.hairColorId!);
+    mark('data-facial', a.facialHairId!);
+    mark('data-eye', a.eyeColorId!);
+    mark('data-glasses', a.glassesStyleId!);
+    mark('data-outfit', a.outfitId);
+    mark('data-shcolor', a.shirtColorId ?? 'shirtDefault');
+    mark('data-glove', a.gloveStyleId!);
+    mark('data-glcolor', a.gloveColorId ?? 'gloveDefault');
+    mark('data-pack', a.backpackStyleId!);
+    mark('data-pkcolor', a.backpackColorId ?? 'packOlive');
+    mark('data-pant', a.pantColorId);
+    mark('data-boot', a.bootStyleId);
+    mark('data-btcolor', a.bootColorId ?? 'bootDefault');
+    this.charPanelEl.querySelectorAll<HTMLButtonElement>('[data-gear]').forEach((b) => {
+      const k = b.dataset.gear as 'toolBelt' | 'radioClip' | 'chestLight' | 'kneePads';
       b.classList.toggle('selected', Boolean(a[k]));
     });
   }
@@ -701,6 +808,7 @@ export class MainMenuController {
     spBtn.classList.toggle('active', panel === 'singlePlayer');
 
     this.charPanelEl.style.display = panel === 'character' ? 'flex' : 'none';
+    this.overlayEl.classList.toggle('mm-char-open', panel === 'character');
     this.howToPanelEl.style.display = panel === 'howToPlay' ? 'flex' : 'none';
     this.creditsPanelEl.style.display = panel === 'credits' ? 'flex' : 'none';
 

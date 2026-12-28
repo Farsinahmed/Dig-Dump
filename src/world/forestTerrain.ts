@@ -688,9 +688,26 @@ export class ForestTerrain implements TerrainSurface {
     new Array(8).fill(null);
   private readonly relaxNeighborCaps = new Float64Array(8);
 
-  constructor(device: GraphicsDevice | null = null, material: StandardMaterial | null = null) {
+  constructor(
+    device: GraphicsDevice | null = null,
+    material: StandardMaterial | null = null,
+    initialCenterX?: number,
+    initialCenterZ?: number,
+  ) {
     this.device = device;
     this.rootEntity = device ? new Entity('ForestTerrainRoot') : null;
+    if (typeof initialCenterX === 'number' && typeof initialCenterZ === 'number') {
+      this.streamCenterCx = clamp(
+        this.worldToChunkCoord(initialCenterX),
+        FOREST_STREAM_RADIUS,
+        this.chunkCountPerSide - 1 - FOREST_STREAM_RADIUS,
+      );
+      this.streamCenterCz = clamp(
+        this.worldToChunkCoord(initialCenterZ),
+        FOREST_STREAM_RADIUS,
+        this.chunkCountPerSide - 1 - FOREST_STREAM_RADIUS,
+      );
+    }
 
     if (device && material && this.rootEntity) {
       this.initChunkPool(device, material);
