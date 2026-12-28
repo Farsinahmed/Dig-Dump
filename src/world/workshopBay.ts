@@ -21,53 +21,55 @@ export const WORKSHOP_PAINTS: readonly WorkshopPaintSwatch[] = [
 ];
 
 /**
- * Enlarged drive-in steel Workshop centered at (-23, -21), facing +Z toward the quarry apron.
- * Clear doorway: 7.4 m wide x 5.2 m high; interior: 12.4 m wide x 10.4 m deep x 5.75 m ceiling.
+ * Heavy-equipment drive-in steel Garage centered at (-25, -25), facing +Z toward the quarry apron.
+ * Clear doorway: 14.0 m wide x 7.0 m high; clear interior: 24.0 m wide x 22.0 m deep x 8.0 m wall height.
+ * Giant Mining Haul Truck drives in, turns comfortably inside, and parks in clear bays.
  */
 export const WORKSHOP_BOUNDS = {
-  centerX: -23.0,
-  centerZ: -21.0,
-  halfWidth: 6.2,
-  halfDepth: 5.2,
-  doorHalfWidth: 3.7,
-  doorHeight: 5.2,
-  roofHeight: 5.75,
+  centerX: -25.0,
+  centerZ: -25.0,
+  halfWidth: 12.0,
+  halfDepth: 11.0,
+  doorHalfWidth: 7.0,
+  doorHeight: 7.0,
+  roofHeight: 8.0,
+  roofThickness: 0.36,
   floorY: 0.34,
+  floorTopY: 0.39,
+  roofTopY: 8.70,
 } as const;
 
 /**
- * Striped outdoor painting & service bay directly outside the workshop door (`+Z`)
- * so the giant Mining Haul Truck (or any vehicle) can also service there cleanly.
+ * Striped outdoor painting & inspection apron directly outside the garage door (`+Z`).
  */
 export const OUTDOOR_HAUL_PAINT_BAY = {
-  minX: -28.4,
-  maxX: -17.6,
-  minZ: -15.6,
-  maxZ: -6.4,
+  minX: -32.0,
+  maxX: -18.0,
+  minZ: -13.6,
+  maxZ: -5.2,
 } as const;
 
 export function isPointInsideWorkshopRoof(x: number, z: number): boolean {
   return (
-    x >= WORKSHOP_BOUNDS.centerX - WORKSHOP_BOUNDS.halfWidth &&
-    x <= WORKSHOP_BOUNDS.centerX + WORKSHOP_BOUNDS.halfWidth &&
-    z >= WORKSHOP_BOUNDS.centerZ - WORKSHOP_BOUNDS.halfDepth &&
-    z <= WORKSHOP_BOUNDS.centerZ + WORKSHOP_BOUNDS.halfDepth
+    x >= WORKSHOP_BOUNDS.centerX - WORKSHOP_BOUNDS.halfWidth - 0.7 &&
+    x <= WORKSHOP_BOUNDS.centerX + WORKSHOP_BOUNDS.halfWidth + 0.7 &&
+    z >= WORKSHOP_BOUNDS.centerZ - WORKSHOP_BOUNDS.halfDepth - 0.7 &&
+    z <= WORKSHOP_BOUNDS.centerZ + WORKSHOP_BOUNDS.halfDepth + 0.7
   );
 }
 
 /**
- * Returns true ONLY when the active seated vehicle is parked inside the workshop interior bay
- * (or on the outdoor heavy painting bay directly in front of the door for the Mining Haul Truck
- * or any parked vehicle pulled onto the striped pad).
+ * Returns true when a seated vehicle (including the Mining Haul Truck) is parked inside
+ * the enlarged garage interior bay, or when the Haul Truck is parked on the outdoor paint apron.
  */
 export function isVehicleInWorkshopBay(vehicleId: VehicleId, x: number, z: number): boolean {
   if (vehicleId === 'player') return false;
 
   const insideInterior =
-    x >= WORKSHOP_BOUNDS.centerX - WORKSHOP_BOUNDS.halfWidth + 0.6 &&
-    x <= WORKSHOP_BOUNDS.centerX + WORKSHOP_BOUNDS.halfWidth - 0.6 &&
-    z >= WORKSHOP_BOUNDS.centerZ - WORKSHOP_BOUNDS.halfDepth + 0.8 &&
-    z <= WORKSHOP_BOUNDS.centerZ + WORKSHOP_BOUNDS.halfDepth + 0.8;
+    x >= WORKSHOP_BOUNDS.centerX - WORKSHOP_BOUNDS.halfWidth + 0.8 &&
+    x <= WORKSHOP_BOUNDS.centerX + WORKSHOP_BOUNDS.halfWidth - 0.8 &&
+    z >= WORKSHOP_BOUNDS.centerZ - WORKSHOP_BOUNDS.halfDepth + 1.0 &&
+    z <= WORKSHOP_BOUNDS.centerZ + WORKSHOP_BOUNDS.halfDepth + 0.6;
 
   if (insideInterior) return true;
 

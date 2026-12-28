@@ -249,7 +249,7 @@ export async function startGameApp(
       textures.setQuality(quality);
       haulTruck = new MiningHaulTruck(device, materials, terrain, particles, wheelBatcher, textures);
       wheelLoader = new WheelLoader(device, materials, terrain, particles, wheelBatcher, textures);
-      const bikeClearingSpot = new Vec3(-18, 0, -14);
+      const bikeClearingSpot = new Vec3(-10.2, 0, -12.6);
       dirtBike = new DirtBike(
         device,
         materials,
@@ -601,7 +601,7 @@ export async function startGameApp(
               : a.id === 'jeep'
                 ? [8, -14]
                 : a.id === 'dirtBike'
-                  ? [-15.5, -13.2]
+                  ? [-10.2, -12.6]
                   : [-10, -14];
       const pos = a.getTransform().position;
       pos.set(home[0], terrain.sampleHeight(home[0], home[1]), home[1]);
@@ -2244,7 +2244,7 @@ export async function startGameApp(
         env.setWorkshopRackAttachment(att);
         excavator.updateVisuals();
       },
-      async moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0) {
+      async moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0, yOverride?: number) {
         if (inMainMenu) {
           await startGameplaySession('new');
         }
@@ -2253,11 +2253,40 @@ export async function startGameApp(
           if (v.id === id) {
             vehicleManager.switchImmediate(id);
             const tf = v.getTransform();
-            tf.position.set(x, terrain.sampleHeight(x, z), z);
-            v.restore({ x, y: tf.position.y, z, yaw: yawDeg, extra: { ...(v.serialize().extra ?? {}) } });
+            const targetY =
+              typeof yOverride === 'number'
+                ? yOverride
+                : collision.queryGroundSurface(terrain, x, z, terrain.sampleHeight(x, z), 1.5).height;
+            tf.position.set(x, targetY, z);
+            v.restore({ x, y: targetY, z, yaw: yawDeg, extra: { ...(v.serialize().extra ?? {}) } });
+            v.updateVisuals(0);
             break;
           }
         }
+      },
+      stepActiveForTest(moveZ: number, moveX: number, frames = 30) {
+        const active = vehicleManager.getActive();
+        const dt = 1 / 60;
+        const baseIn = input.consumeStepInput(0);
+        for (let i = 0; i < frames; i++) {
+          active.fixedUpdate(
+            dt,
+            { ...baseIn, moveZ, moveX },
+            terrain,
+            collision,
+            vehicleManager.getOtherDynamicColliders(active.id),
+          );
+        }
+        active.updateVisuals(0);
+        const tf = active.getTransform();
+        return {
+          id: active.id,
+          x: tf.position.x,
+          y: tf.position.y,
+          z: tf.position.z,
+          yaw: tf.yaw,
+          inBay: isVehicleInWorkshopBay(active.id, tf.position.x, tf.position.z),
+        };
       },
       stepJeepDriftDemo() {
         vehicleManager.switchImmediate('jeep');

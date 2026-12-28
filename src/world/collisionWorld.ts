@@ -34,7 +34,21 @@ export interface RockInstanceSurface {
 export interface GroundQueryHit {
   height: number;
   normal: Vec3;
-  kind: 'terrain' | 'bridge' | 'rock';
+  kind: 'terrain' | 'bridge' | 'rock' | 'platform';
+}
+
+export interface StaticPlatform {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Entities strictly below this Y (e.g. driving underneath a roof) ignore this deck. */
+  ignoreBelowY: number;
+  /** Top walkable/driveable surface Y at `minZ` (and uniform height if `topYAtMaxZ` is omitted). */
+  topY: number;
+  /** Optional ramp target height at `maxZ` for linear ramp slope along Z. */
+  topYAtMaxZ?: number;
 }
 
 export interface AuditedRockEntry {
@@ -159,6 +173,7 @@ export class CollisionWorld {
   private readonly streamedObstacleIds = new Set<string>();
   private readonly visualRocks = new Map<string, AuditedRockEntry>();
   private readonly surfacePatches: MeshSurfacePatch[] = [];
+  private readonly staticPlatforms: StaticPlatform[] = [];
   private readonly staticGrid = new Map<number, GridObstacleEntry[]>();
   private readonly streamedGrid = new Map<number, GridObstacleEntry[]>();
   private readonly globalEntries: GridObstacleEntry[] = [];
@@ -336,6 +351,53 @@ export class CollisionWorld {
 
   getSurfacePatches(): readonly MeshSurfacePatch[] {
     return this.surfacePatches;
+  }
+
+  /** Registers a solid horizontal deck or Z-ramp platform (e.g. garage floor, solid roof, access ramp). */
+  addStaticPlatform(platform: StaticPlatform): void {
+    const idx = this.staticPlatforms.findIndex((p) => p.id === platform.id);
+    if (idx >= 0) {
+      this.staticPlatforms[idx] = platform;
+    } else {
+      this.staticPlatforms.push(platform);
+    }
+  }
+
+  getStaticPlatforms(): readonly StaticPlatform[] {
+    return this.staticPlatforms;
+  }
+
+  private samplePlatformsAt(
+    x: number,
+    z: number,
+    refY: number,
+    maxStepM: number,
+    outNormal?: Vec3,
+  ): number {
+    let bestY = -Infinity;
+    for (let i = 0; i < this.staticPlatforms.length; i++) {
+      const p = this.staticPlatforms[i];
+      if (x < p.minX || x > p.maxX || z < p.minZ || z > p.maxZ) continue;
+      if (refY < p.ignoreBelowY) continue;
+      let platY = p.topY;
+      let nx = 0;
+      let ny = 1;
+      let nz = 0;
+      if (p.topYAtMaxZ !== undefined) {
+        const spanZ = Math.max(0.01, p.maxZ - p.minZ);
+        const t = clamp((z - p.minZ) / spanZ, 0, 1);
+        platY = p.topY + (p.topYAtMaxZ - p.topY) * t;
+        const dy = p.topYAtMaxZ - p.topY;
+        const inv = 1 / Math.hypot(spanZ, dy);
+        ny = spanZ * inv;
+        nz = -dy * inv;
+      }
+      if (platY > bestY && platY - refY <= maxStepM + 0.55) {
+        bestY = platY;
+        if (outNormal) outNormal.set(nx, ny, nz);
+      }
+    }
+    return bestY;
   }
 
   private sampleSurfacePatchesAt(
@@ -851,7 +913,7 @@ export class CollisionWorld {
     const curRefY = refY ?? baseY;
     let bestY = baseY;
     let bestRock: RockInstanceSurface | null = null;
-    let hitKind: 'terrain' | 'bridge' | 'rock' =
+    let hitKind: GroundQueryHit['kind'] =
       Math.abs(x - 76) <= 16.4 && Math.abs(z) <= 5.05 ? 'bridge' : 'terrain';
 
     if (this.surfacePatches.length > 0) {
@@ -861,6 +923,17 @@ export class CollisionWorld {
         bestY = patchY;
         outNormal.copy(patchNormal);
         hitKind = 'rock';
+      }
+    }
+
+    if (this.staticPlatforms.length > 0) {
+      const platNormal = new Vec3(0, 1, 0);
+      const platY = this.samplePlatformsAt(x, z, curRefY, maxStepM, platNormal);
+      if (platY > bestY) {
+        bestY = platY;
+        outNormal.copy(platNormal);
+        bestRock = null;
+        hitKind = 'platform';
       }
     }
 
@@ -958,6 +1031,12 @@ export class CollisionWorld {
       const patchY = this.sampleSurfacePatchesAt(x, z);
       if (patchY > bestY && patchY - vehicleY <= maxStepM + 0.45) {
         bestY = patchY;
+      }
+    }
+    if (this.staticPlatforms.length > 0) {
+      const platY = this.samplePlatformsAt(x, z, vehicleY, maxStepM);
+      if (platY > bestY) {
+        bestY = platY;
       }
     }
     const nearby = this.queryNearbyObstacles(x, z, 0.8);

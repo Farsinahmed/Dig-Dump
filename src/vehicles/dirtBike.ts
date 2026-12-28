@@ -100,7 +100,7 @@ export class DirtBike implements IVehicle {
   private configIndex = 0;
   private config: BikeConfig = BIKE_CONFIGS[0];
 
-  private readonly pos = new Vec3(-15.5, 0, -13.2);
+  private readonly pos = new Vec3(-10.2, 0, -12.6);
   private yawDeg = 90;
   private paintColorHex: string | null = null;
   private speed = 0;

@@ -504,7 +504,7 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   }
 
   // Construction yard quarry floor leveling + subtle uneven fractured stone undulations
-  const isWorkstationPad = x >= -31.5 && x <= -14.5 && z >= -28.0 && z <= -5.5;
+  const isWorkstationPad = x >= -45.5 && x <= -9.5 && z >= -42.5 && z <= -3.5;
   const isVehicleBayApron = x >= -20 && x <= 12 && z >= -26 && z <= 4;
   const quarryMicro =
     clearingFactor > 0.2 && !isWorkstationPad && !isVehicleBayApron
@@ -515,7 +515,7 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   base = base * (1 - clearingFactor) + (0.25 + quarryMicro) * clearingFactor;
 
   const isEastBridgeRoad = x > 14 && Math.abs(z) < 10.5;
-  const nearWorkstation = x >= -31.0 && x <= -14.5 && z >= -28.0 && z <= -6.0;
+  const nearWorkstation = x >= -42.8 && x <= -11.2 && z >= -38.5 && z <= -4.8;
   const southHill = sampleSouthHillsideCorridor(x, z);
   const onQuarryArc = (x < 16 || Math.abs(z) > 13) && !isEastBridgeRoad && !nearWorkstation;
   if (onQuarryArc && baseDist > 24 && baseDist < 48) {
@@ -530,14 +530,6 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   }
   if (southHill.corridorWeight > 0.002) {
     base = lerp(base, southHill.hillTargetHeight, southHill.corridorWeight);
-  }
-
-  // Guarantee completely flat quarry slab floor under the enlarged Vehicle Workshop & Outdoor Haul Paint Bay
-  const wsPadBlend =
-    (1 - smoothstep(7.2, 11.4, Math.abs(x + 23.0))) *
-    (1 - smoothstep(10.8, 14.5, Math.abs(z + 16.5)));
-  if (wsPadBlend > 0.001) {
-    base = lerp(base, 0.25, wsPadBlend);
   }
 
   // Timber bridge East & West approach ramps at z = 0 (flush abutment into bridge deck ends, gentle side taper)
@@ -581,6 +573,14 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   const offRoadClimb = sampleOffRoadClimb(x, z);
   if (offRoadClimb.blendWeight > 0.002) {
     base = lerp(base, offRoadClimb.targetHeight, offRoadClimb.blendWeight);
+  }
+
+  // Flatten & cut hillside cleanly around the enlarged Garage, West ramp & Outdoor Paint Bay AFTER track/hill skirts
+  const wsPadBlend =
+    (1 - smoothstep(17.5, 23.5, Math.abs(x + 27.0))) *
+    (1 - smoothstep(18.5, 24.5, Math.abs(z + 22.0)));
+  if (wsPadBlend > 0.001) {
+    base = lerp(base, 0.25, wsPadBlend);
   }
 
   // Riverbed, bridge abutments, workstation slab, bike track surface, climb route, and waterfall cliff rock CANNOT be dug

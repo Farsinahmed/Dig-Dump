@@ -92,8 +92,8 @@ function clamp(v: number, min: number, max: number): number {
  * so players immediately tell them apart from unbreakable cliffs and river bedrock.
  */
 export const DEFAULT_BREAKABLE_QUARRY_BOULDERS: readonly BreakableRockPlacement[] = [
-  { id: 'qb-0', x: -31.8, z: -7.5, sx: 1.7, sy: 1.45, sz: 1.5, yaw: 28, kind: 'blockyBoulder', crack: 0.94, volumeM3: 5.4 },
-  { id: 'qb-1', x: -30.2, z: -3.2, sx: 1.25, sy: 1.15, sz: 1.15, yaw: 112, kind: 'sharpChunk', crack: 0.98, volumeM3: 4.2 },
+  { id: 'qb-0', x: -46.8, z: -9.5, sx: 1.7, sy: 1.45, sz: 1.5, yaw: 28, kind: 'blockyBoulder', crack: 0.94, volumeM3: 5.4 },
+  { id: 'qb-1', x: -44.2, z: -1.8, sx: 1.25, sy: 1.15, sz: 1.15, yaw: 112, kind: 'sharpChunk', crack: 0.98, volumeM3: 4.2 },
   { id: 'qb-2', x: -31.0, z: 16.5, sx: 1.65, sy: 1.35, sz: 1.45, yaw: 52, kind: 'weatheredBoulder', crack: 0.88, volumeM3: 5.2 },
   { id: 'qb-3', x: -29.0, z: 19.8, sx: 1.2, sy: 1.25, sz: 1.1, yaw: 195, kind: 'sharpChunk', crack: 0.92, volumeM3: 4.0 },
   { id: 'qb-4', x: -11.5, z: 28.4, sx: 1.7, sy: 1.05, sz: 1.35, yaw: 80, kind: 'flatSlab', crack: 0.85, volumeM3: 4.6 },
@@ -102,8 +102,8 @@ export const DEFAULT_BREAKABLE_QUARRY_BOULDERS: readonly BreakableRockPlacement[
   { id: 'qb-7', x: 20.6, z: 22.8, sx: 1.18, sy: 0.95, sz: 1.1, yaw: 210, kind: 'sharpChunk', crack: 0.94, volumeM3: 3.8 },
   { id: 'qb-8', x: 20.8, z: -21.2, sx: 1.52, sy: 1.25, sz: 1.4, yaw: 68, kind: 'wideOutcrop', crack: 0.84, volumeM3: 4.9 },
   { id: 'qb-9', x: 18.2, z: -23.6, sx: 1.18, sy: 1.32, sz: 1.12, yaw: 160, kind: 'blockyBoulder', crack: 0.95, volumeM3: 4.2 },
-  { id: 'qb-10', x: -17.0, z: -28.4, sx: 1.45, sy: 1.2, sz: 1.3, yaw: 245, kind: 'weatheredBoulder', crack: 0.88, volumeM3: 4.5 },
-  { id: 'qb-11', x: -32.2, z: -20.2, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95, volumeM3: 4.6 },
+  { id: 'qb-10', x: -5.5, z: -33.2, sx: 1.45, sy: 1.2, sz: 1.3, yaw: 245, kind: 'weatheredBoulder', crack: 0.88, volumeM3: 4.5 },
+  { id: 'qb-11', x: -46.8, z: -25.0, sx: 1.4, sy: 1.3, sz: 1.25, yaw: 44, kind: 'sharpChunk', crack: 0.95, volumeM3: 4.6 },
   { id: 'qb-12', x: -28.5, z: 11.2, sx: 1.32, sy: 1.18, sz: 1.22, yaw: 132, kind: 'blockyBoulder', crack: 0.92, volumeM3: 4.4 },
   { id: 'qb-13', x: 4.5, z: -27.6, sx: 1.45, sy: 1.1, sz: 1.28, yaw: 302, kind: 'flatSlab', crack: 0.88, volumeM3: 4.5 },
   // Conveniently reachable mineralized ore boulders near the excavator dig zone
