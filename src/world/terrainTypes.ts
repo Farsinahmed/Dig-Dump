@@ -48,6 +48,7 @@ export interface ModifiedMapCell {
   x: number;
   z: number;
   deltaH: number;
+  flooded?: boolean;
 }
 
 export interface WaterSample {

@@ -253,8 +253,9 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
       if (mp.px < -cellPx || mp.px > width + cellPx || mp.py < -cellPx || mp.py > height + cellPx) {
         continue;
       }
-      ctx.fillStyle =
-        c.deltaH < 0
+      ctx.fillStyle = c.flooded
+        ? 'rgba(32, 149, 196, 0.92)'
+        : c.deltaH < 0
           ? 'rgba(91, 35, 13, 0.88)'
           : 'rgba(232, 155, 78, 0.86)';
       ctx.fillRect(mp.px - halfCell, mp.py - halfCell, cellPx, cellPx);

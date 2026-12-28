@@ -3,6 +3,7 @@ import type { AudioVolumeSettings } from '../core/audio';
 import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { BreakableRocksSaveData } from '../world/breakableRocks';
+import type { DugWaterSaveData } from '../world/dugWaterFlow';
 import type { QualityPreset } from '../ui/hud';
 import {
   sanitizeCharacterAppearance,
@@ -31,6 +32,7 @@ export interface SaveStateV1 {
   timeOfDay?: number;
   inventory: Record<string, number>;
   breakableRocks?: BreakableRocksSaveData;
+  dugWater?: DugWaterSaveData;
   characterAppearance?: CharacterAppearance;
   settings: {
     quality: QualityPreset;
@@ -184,6 +186,9 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
     inventory,
     ...(obj.breakableRocks && typeof obj.breakableRocks === 'object'
       ? { breakableRocks: obj.breakableRocks as BreakableRocksSaveData }
+      : {}),
+    ...(obj.dugWater && typeof obj.dugWater === 'object'
+      ? { dugWater: obj.dugWater as DugWaterSaveData }
       : {}),
     ...(characterAppearance ? { characterAppearance } : {}),
     settings: {

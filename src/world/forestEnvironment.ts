@@ -37,6 +37,7 @@ import { OUTDOOR_HAUL_PAINT_BAY, WORKSHOP_BOUNDS } from './workshopBay';
 import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator';
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
+import { DugWaterFlowSystem } from './dugWaterFlow';
 import type { WindState } from './windSystem';
 import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
 import { getBikeTrackStaticProps, getOffRoadClimbStaticProps } from './bikeTrackAndClimb';
@@ -65,6 +66,7 @@ export interface ForestEnvironment {
   fordCenter: Vec3;
   waterfallPos: Vec3;
   breakableRocks: BreakableRockSystem;
+  dugWaterFlow: DugWaterFlowSystem;
   setWorkshopRackAttachment: (activeAttachment: 'bucket' | 'breaker') => void;
   update: (
     timeSec: number,
@@ -522,6 +524,11 @@ export function buildForestEnvironment(
     riverEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
   }
   root.addChild(riverEntity);
+
+  const dugWaterFlow = new DugWaterFlowSystem(terrain, device, materials, textures);
+  terrain.attachWaterFlow(dugWaterFlow);
+  const dugWaterEntity = dugWaterFlow.getEntity();
+  if (dugWaterEntity) root.addChild(dugWaterEntity);
 
   // 6. Stepped Curved Cracked Cliff + Multi-Stream Accelerating Waterfall + Churning Plunge Pool
   const boulderMat = materials.getToonMaterial({
@@ -2236,6 +2243,7 @@ vec3 getWorldPosition() {
     fordCenter: new Vec3(fordPt.x, fordPt.surfaceY, fordPt.z),
     waterfallPos: new Vec3(WATERFALL_POS.x, WATERFALL_POS.poolY, WATERFALL_POS.z),
     breakableRocks,
+    dugWaterFlow,
     setWorkshopRackAttachment(activeAttachment: 'bucket' | 'breaker') {
       wsRackBucketEntity.enabled = activeAttachment === 'breaker';
       wsRackBreakerEntity.enabled = activeAttachment === 'bucket';
@@ -2257,6 +2265,7 @@ vec3 getWorldPosition() {
       }
       quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
       breakableRocks.setDetailLow(low);
+      dugWaterFlow.setLowQuality(low);
       waterfallSys.setLowQuality(low);
       if (changed && Number.isFinite(currentTileX) && Number.isFinite(currentTileZ)) {
         populateNearbyProps(
@@ -2317,6 +2326,8 @@ vec3 getWorldPosition() {
       breakableRocks.setActiveRange(playerX, playerZ);
       bridgeEntity.enabled =
         Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < (lowWaterMode ? 180 : 250);
+      dugWaterFlow.step(dt, rainIntensity);
+      terrain.flushPendingMeshesIfDue(false);
       waterfallSys.update(
         timeSec,
         dt,
@@ -2391,6 +2402,8 @@ vec3 getWorldPosition() {
       breakableRocks.destroy();
       riverMesh.destroy();
       waterfallSys.destroy();
+      terrain.attachWaterFlow(null);
+      dugWaterFlow.destroy();
       root.destroy();
     },
   };

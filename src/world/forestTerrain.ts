@@ -20,6 +20,7 @@ import type {
 } from './terrainTypes';
 import { sampleBikeTrack, sampleOffRoadClimb, sampleSouthHillsideCorridor } from './bikeTrackAndClimb';
 import { EXCAVATION_CONFIG } from '../vehicles/excavationConfig';
+import { DugWaterFlowSystem, type DugWaterTerrainBridge } from './dugWaterFlow';
 
 export const FOREST_WORLD_SIZE = 2400;
 export const FOREST_HALF_SIZE = 1200;
@@ -650,7 +651,7 @@ interface PooledChunkMesh {
  * two-layer volume conservation, waterfall cliff, monotonic river, bridge, ford, lake,
  * and distant low-draw-call horizon skirt.
  */
-export class ForestTerrain implements TerrainSurface {
+export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
   readonly worldSize = FOREST_WORLD_SIZE;
   readonly halfSize = FOREST_HALF_SIZE;
   readonly cellSize = FOREST_CELL_SIZE;
@@ -683,7 +684,9 @@ export class ForestTerrain implements TerrainSurface {
   private maxDirtyPerFrame = 3;
   private deformationRevision = 0;
   private modifiedMapCacheRev = -1;
+  private modifiedMapWaterVer = -1;
   private modifiedMapCache: ModifiedMapCell[] = [];
+  private waterFlow: DugWaterFlowSystem | null = null;
 
   private readonly normalScratch = new Vec3();
   private readonly relaxExcesses = new Float64Array(8);
@@ -903,11 +906,95 @@ export class ForestTerrain implements TerrainSurface {
     return false;
   }
 
+  attachWaterFlow(flow: DugWaterFlowSystem | null): void {
+    this.waterFlow = flow;
+    this.modifiedMapWaterVer = -1;
+  }
+
+  getWaterFlow(): DugWaterFlowSystem | null {
+    return this.waterFlow;
+  }
+
+  getModifiedChunkCoords(): Array<{ cx: number; cz: number }> {
+    const out: Array<{ cx: number; cz: number }> = [];
+    for (const ch of this.modifiedChunks.values()) {
+      out.push({ cx: ch.cx, cz: ch.cz });
+    }
+    return out;
+  }
+
+  sampleGridCellForWater(
+    gx: number,
+    gz: number,
+  ): { groundY: number; dugDepth: number; diggable: boolean } {
+    const maxG = this.chunkCountPerSide * this.chunkCells;
+    const cx = clamp(gx, 0, maxG);
+    const cz = clamp(gz, 0, maxG);
+    const v = this.sampleVertexAtGrid(cx, cz);
+    return {
+      groundY: v.base + v.loose,
+      dugDepth: v.dugDepth,
+      diggable: v.diggable,
+    };
+  }
+
+  sampleProceduralRiverForWater(worldX: number, worldZ: number) {
+    const alongBack =
+      -(worldX - WATERFALL_POS.x) * Math.SQRT1_2 - (worldZ - WATERFALL_POS.z) * Math.SQRT1_2;
+    const isUpper = alongBack > 14 && worldX < WATERFALL_POS.x + 80 && worldZ < WATERFALL_POS.z + 80;
+    const rv = isUpper
+      ? getClosestUpperRiverPoint(worldX, worldZ)
+      : getClosestRiverPoint(worldX, worldZ);
+    return {
+      dist: rv.dist,
+      halfWidth: rv.halfWidth,
+      surfaceY: rv.surfaceY,
+      dirX: rv.dirX,
+      dirZ: rv.dirZ,
+      flowSpeed: rv.flowSpeed,
+      t: rv.t,
+    };
+  }
+
+  markChunkDirtyAtGrid(gx: number, gz: number): void {
+    const maxG = this.chunkCountPerSide * this.chunkCells;
+    const cGx = clamp(gx, 0, maxG);
+    const cGz = clamp(gz, 0, maxG);
+    const cx = clamp(Math.floor(cGx / this.chunkCells), 0, this.chunkCountPerSide - 1);
+    const cz = clamp(Math.floor(cGz / this.chunkCells), 0, this.chunkCountPerSide - 1);
+    const lx = cGx - cx * this.chunkCells;
+    const lz = cGz - cz * this.chunkCells;
+    const mark = (mcx: number, mcz: number) => {
+      if (mcx < 0 || mcx >= this.chunkCountPerSide || mcz < 0 || mcz >= this.chunkCountPerSide) return;
+      const key = this.chunkKey(mcx, mcz);
+      const existing = this.modifiedChunks.get(key);
+      if (existing) {
+        existing.dirtyMesh = true;
+        this.hasPendingMeshFlush = true;
+      } else {
+        // Also refresh streamed chunk slots that show unmodified ground adjacent to flooded trench edges
+        for (const slot of this.chunkPool) {
+          if (slot.assignedKey === key) {
+            const sparse = this.getOrCreateSparseChunk(mcx, mcz);
+            sparse.dirtyMesh = true;
+            this.hasPendingMeshFlush = true;
+            break;
+          }
+        }
+      }
+    };
+    mark(cx, cz);
+    if (lx === 0 && cx > 0) mark(cx - 1, cz);
+    if (lz === 0 && cz > 0) mark(cx, cz - 1);
+  }
+
   getModifiedCellsForMap(): readonly ModifiedMapCell[] {
-    if (this.modifiedMapCacheRev === this.deformationRevision) {
+    const waterVer = this.waterFlow?.getActiveVersion() ?? 0;
+    if (this.modifiedMapCacheRev === this.deformationRevision && this.modifiedMapWaterVer === waterVer) {
       return this.modifiedMapCache;
     }
     this.modifiedMapCacheRev = this.deformationRevision;
+    this.modifiedMapWaterVer = waterVer;
     const cells: ModifiedMapCell[] = [];
     const side = this.vertsPerChunkSide;
     for (const ch of this.modifiedChunks.values()) {
@@ -918,10 +1005,14 @@ export class ForestTerrain implements TerrainSurface {
           const idx = lz * side + lx;
           const deltaH = ch.base[idx] + ch.loose[idx] - (ch.initialBase[idx] + ch.initialLoose[idx]);
           if (Math.abs(deltaH) > 0.14) {
+            const wx = originX + lx * this.cellSize;
+            const wz = originZ + lz * this.cellSize;
+            const floodDepth = this.waterFlow?.sampleFloodWaterState(wx, wz)?.depth ?? 0;
             cells.push({
-              x: originX + lx * this.cellSize,
-              z: originZ + lz * this.cellSize,
+              x: wx,
+              z: wz,
               deltaH,
+              flooded: floodDepth > 0.025,
             });
           }
         }
@@ -1021,7 +1112,16 @@ export class ForestTerrain implements TerrainSurface {
       };
     }
 
+    const flood = this.waterFlow?.sampleFloodWaterState(worldX, worldZ) ?? null;
+
     if (rv.dist > rv.halfWidth + 4) {
+      if (flood) {
+        return {
+          ...flood,
+          distToRiver: rv.dist,
+          tNorm: rv.t,
+        };
+      }
       return {
         depth: 0,
         flowX: 0,
@@ -1034,7 +1134,12 @@ export class ForestTerrain implements TerrainSurface {
     }
 
     const ground = this.sampleRawGroundHeight(worldX, worldZ);
-    const depth = ground < effectiveSurfaceY ? effectiveSurfaceY - ground : 0;
+    let depth = ground < effectiveSurfaceY ? effectiveSurfaceY - ground : 0;
+    let outSurfaceY = effectiveSurfaceY;
+    if (flood && flood.depth > depth) {
+      depth = flood.depth;
+      outSurfaceY = Math.max(effectiveSurfaceY, flood.surfaceY);
+    }
     const depthFactor = clamp(depth / 1.15, 0.22, 1.35);
     const widthFactor = clamp(12.5 / Math.max(6.5, rv.halfWidth), 0.22, 1.55);
     const flowScale = depth > 0.02 ? clamp(depthFactor * widthFactor, 0.18, 1.65) : 0;
@@ -1068,7 +1173,7 @@ export class ForestTerrain implements TerrainSurface {
       flowX,
       flowZ,
       flowSpeed,
-      surfaceY: effectiveSurfaceY,
+      surfaceY: outSurfaceY,
       distToRiver: rv.dist,
       tNorm: rv.t,
     };
@@ -1582,6 +1687,8 @@ export class ForestTerrain implements TerrainSurface {
   reset(): void {
     this.modifiedChunks.clear();
     this.deformationRevision++;
+    this.modifiedMapWaterVer = -1;
+    this.waterFlow?.reset();
     this.rebuildVisiblePool(true);
   }
 
@@ -1994,6 +2101,14 @@ export class ForestTerrain implements TerrainSurface {
           lerpColorBytes(COLOR_GRASS_LUSH, COLOR_ROCK, smoothstep(0.2, 0.48, slope), slot.colors, l4);
         } else {
           lerpColorBytes(COLOR_GRASS_LUSH, COLOR_GRASS_HIGH, smoothstep(2.0, 16.0, h), slot.colors, l4);
+        }
+
+        const wet = this.waterFlow?.getWetnessAtGrid(gx, gz) ?? 0;
+        if (wet > 0.03) {
+          const mul = 1 - wet * 0.44;
+          slot.colors[l4] = Math.round(slot.colors[l4] * mul * 0.94);
+          slot.colors[l4 + 1] = Math.round(slot.colors[l4 + 1] * mul * 0.88);
+          slot.colors[l4 + 2] = Math.round(slot.colors[l4 + 2] * mul * 0.78);
         }
       }
     }

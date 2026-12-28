@@ -546,6 +546,7 @@ export async function startGameApp(
       timeOfDay,
       inventory: { ...inventory },
       breakableRocks: env.breakableRocks.serialize(),
+      dugWater: env.dugWaterFlow.exportSaveData(),
       characterAppearance,
       settings: {
         quality,
@@ -774,10 +775,14 @@ export async function startGameApp(
     player.applyAppearance(characterAppearance);
   };
 
+  let lastWaterSaveVer = 0;
+
   const applySavedWorldSnapshot = (snap: SaveStateV1 | null) => {
     if (!snap) {
       terrain.reset();
       env.breakableRocks.reset();
+      env.dugWaterFlow.reset();
+      lastWaterSaveVer = env.dugWaterFlow.getActiveVersion();
       excavator.setAttachment('bucket');
       for (const v of vehicleManager.getAll()) {
         v.setPaintColor?.(null);
@@ -807,6 +812,9 @@ export async function startGameApp(
     if (snap.breakableRocks) {
       env.breakableRocks.restore(snap.breakableRocks);
     }
+    env.dugWaterFlow.restoreSaveData(snap.dugWater);
+    lastWaterSaveVer = env.dugWaterFlow.getActiveVersion();
+    terrain.flushPendingMeshesIfDue(true);
     for (const v of vehicleManager.getAll()) {
       const vData = snap.vehicles[v.id];
       if (vData) v.restore(vData);
@@ -1575,6 +1583,10 @@ export async function startGameApp(
         undefined,
         windNow,
       );
+      if (env.dugWaterFlow.getActiveVersion() !== lastWaterSaveVer) {
+        lastWaterSaveVer = env.dugWaterFlow.getActiveVersion();
+        saveManager.markDirty();
+      }
 
       const waterSample = terrain.sampleWaterState(activeTf.position.x, activeTf.position.z);
       const wDepth = waterSample.depth;
@@ -2264,6 +2276,40 @@ export async function startGameApp(
           dumped,
           mapCells: terrain.getModifiedCellsForMap().length,
           exportedChunks: terrain.exportModifiedChunks().length,
+        };
+      },
+      dumpAtForTest(x: number, z: number, radius = 2.5, vol = 8.0) {
+        const beforeY = terrain.sampleHeight(x, z);
+        const dumped = terrain.dumpBrush(x, z, radius, vol);
+        terrain.flushPendingMeshesIfDue(true);
+        env.update(simTime, 0.1, x, z, undefined, 0);
+        return {
+          beforeY,
+          afterY: terrain.sampleHeight(x, z),
+          dumped,
+        };
+      },
+      stepWaterFlowForTest(seconds: number, rainIntensity = 0) {
+        const steps = Math.max(1, Math.round(seconds / 0.1));
+        for (let i = 0; i < steps; i++) {
+          env.dugWaterFlow.step(0.1, rainIntensity);
+        }
+        terrain.flushPendingMeshesIfDue(true);
+        return {
+          activeVersion: env.dugWaterFlow.getActiveVersion(),
+          mapCells: terrain.getModifiedCellsForMap().length,
+          totalDc: app.stats.drawCalls.total,
+        };
+      },
+      getWaterAtForTest(x: number, z: number) {
+        const ws = terrain.sampleWaterState(x, z);
+        return {
+          groundY: terrain.sampleRawGroundHeight(x, z),
+          depth: ws.depth,
+          surfaceY: ws.surfaceY,
+          flowSpeed: ws.flowSpeed,
+          flowX: ws.flowX,
+          flowZ: ws.flowZ,
         };
       },
       async moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0, yOverride?: number) {
