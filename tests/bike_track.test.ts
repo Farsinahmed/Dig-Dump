@@ -49,7 +49,7 @@ function makeInput(moveZ: number, moveX: number): ControlInput {
 }
 
 describe('Dirt Bike Track layout and full-lap rideability', () => {
-  it('places loop outside quarry base, away from river, wide enough for two bikes, and non-diggable', () => {
+  it('places loop outside quarry base, away from river, wide enough for two bikes, and diggable on soil', () => {
     const loop = getBikeTrackPolyline(1);
     const access = getBikeAccessPathPolyline(1);
     expect(loop.length).toBeGreaterThan(40);
@@ -61,7 +61,7 @@ describe('Dirt Bike Track layout and full-lap rideability', () => {
       expect(distBase).toBeGreaterThan(46);
       const proc = sampleProceduralForest(pt.x, pt.z);
       expect(proc.riverDist).toBeGreaterThan(proc.riverHalfW + 8);
-      expect(proc.diggable).toBe(false);
+      expect(proc.diggable).toBe(true);
     }
 
     // Access path connects near quarry NE edge into track start smoothly

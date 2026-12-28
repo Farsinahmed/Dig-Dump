@@ -2032,12 +2032,13 @@ vec3 getWorldPosition() {
           const wz = baseWz + hash2d(cx, cz, 201 + i * 2) * FOREST_CHUNK_WORLD;
           const proc = sampleProceduralForest(wx, wz);
 
-          // Reeds grow right along moist riverbanks & plunge pool edges
+          // Reeds grow right along moist riverbanks & plunge pool edges (cleared if soil underneath is dug)
           if (
             proc.riverDist >= proc.riverHalfW - 0.5 &&
             proc.riverDist <= proc.riverHalfW + 5.5 &&
             nReed < MAX_REEDS
           ) {
+            if (terrain.isSoilDisturbedAt?.(wx, wz, 1.8)) continue;
             const rwy = terrain.sampleRawGroundHeight(wx, wz);
             tmpPos.set(wx, rwy - 0.08, wz);
             tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 240 + i) * 360, 0);
@@ -2051,6 +2052,7 @@ vec3 getWorldPosition() {
           if (proc.clearingFactor > 0.6 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.2 || proc.waterfallBlocked) continue;
           if (wx >= -46.5 && wx <= -9.5 && wz >= -43.5 && wz <= -3.5) continue;
           if (Math.abs(wz) < 6.5 && wx > 32 && wx < 116) continue;
+          if (terrain.isSoilDisturbedAt?.(wx, wz, 1.8)) continue;
 
           const wy = terrain.sampleRawGroundHeight(wx, wz);
           if (wy <= proc.waterSurfaceY + 0.16) continue;
@@ -2082,6 +2084,7 @@ vec3 getWorldPosition() {
           const wy = terrain.sampleRawGroundHeight(wx, wz);
           const inWaterEdge = proc.riverDist < proc.riverHalfW + 1.5 && i === 0;
           if (!inWaterEdge && proc.riverDist < proc.riverHalfW + 2.5) continue;
+          if (!inWaterEdge && terrain.isSoilDisturbedAt?.(wx, wz, 1.8)) continue;
 
           const roll = hash2d(cx, cz, 360 + i);
           const sclX = (inWaterEdge ? 0.65 : 0.85) + hash2d(cx, cz, 380 + i) * 0.75;
@@ -2149,6 +2152,7 @@ vec3 getWorldPosition() {
           if (proc.clearingFactor > 0.28 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
           if (wx >= -46.5 && wx <= -9.5 && wz >= -43.5 && wz <= -3.5) continue;
           if (Math.abs(wz) < 7.5 && wx > 30 && wx < 115) continue;
+          if (terrain.isSoilDisturbedAt?.(wx, wz, 2.2)) continue;
 
           terrain.sampleNormal(wx, wz, tmpNorm);
           if (tmpNorm.y < 0.82) continue;
@@ -2220,6 +2224,8 @@ vec3 getWorldPosition() {
   const fordPt = getClosestRiverPoint(FOREST_FORD_CENTER.x, FOREST_FORD_CENTER.z);
   let curNightFactor = 0;
   const curFogColor = new Color(0.76, 0.87, 0.91);
+  let lastTerrainDeformRev = terrain.getDeformationRevision?.() ?? 0;
+  let propRefreshCooldown = 0;
 
   return {
     root,
@@ -2324,11 +2330,18 @@ vec3 getWorldPosition() {
 
       const tx = clampTile(playerX);
       const tz = clampTile(playerZ);
+      const curDeformRev = terrain.getDeformationRevision?.() ?? lastTerrainDeformRev;
+      propRefreshCooldown = Math.max(0, propRefreshCooldown - dt);
       if (tx !== currentTileX || tz !== currentTileZ) {
         currentTileX = tx;
         currentTileZ = tz;
+        lastTerrainDeformRev = curDeformRev;
         terrain.updateStreamingCenter(playerX, playerZ);
         populateNearbyProps(tx, tz, playerX, playerZ);
+      } else if (curDeformRev !== lastTerrainDeformRev && (propRefreshCooldown <= 0 || dt === 0)) {
+        lastTerrainDeformRev = curDeformRev;
+        propRefreshCooldown = 0.14;
+        populateNearbyProps(currentTileX, currentTileZ, playerX, playerZ);
       } else if (Math.hypot(playerX - lastLodX, playerZ - lastLodZ) > 14) {
         updateTreeLodBuckets(playerX, playerZ);
       }

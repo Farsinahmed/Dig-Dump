@@ -10,6 +10,7 @@ import {
   Vec3,
 } from 'playcanvas';
 import type {
+  ModifiedMapCell,
   ModifiedTerrainChunkRecord,
   ProtectedFootprint,
   RaycastHit,
@@ -462,7 +463,6 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
   let activeRiverDist = riverDist;
   let activeRiverHalfW = halfW;
   let activeWaterY = rv.surfaceY;
-  let isHighlandZone = false;
 
   const latNorm48 = clamp(Math.abs(latEscarp) / 48, 0, 1);
   const cliffEdgeCurve = 15.8 - latNorm48 * latNorm48 * 13.8;
@@ -481,7 +481,6 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     const behindWall = smoothstep(cliffEdgeCurve, cliffEdgeCurve + slopeSpreadRun, alongBack);
     const broadHighlandMask = smoothstep(1150, 260, Math.abs(latEscarp)) * behindWall;
     if (broadHighlandMask > 0.015) {
-      isHighlandZone = true;
       const upRv = getClosestUpperRiverPoint(x, z);
       const ridgeH =
         Math.max(0, Math.sin(x * 0.011 + 0.7) * Math.cos(z * 0.009 - 0.3) * 7.8 + 5.2) +
@@ -583,11 +582,13 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     base = lerp(base, 0.25, wsPadBlend);
   }
 
-  // Riverbed, bridge abutments, workstation slab, bike track surface, climb route, and waterfall cliff rock CANNOT be dug
+  // Concrete bridge abutments, garage slab/ramp, waterfall rock cliff, and deep riverbed cannot be dug;
+  // ALL other soil across forest, hills, riverbanks, dirt bike track, off-road climb & slopes is diggable!
   const nearBridgeAbutment =
     Math.abs(z) < 7 && (Math.abs(x - 59.5) < 4.5 || Math.abs(x - 92.5) < 4.5);
-  const inRiverChannel = activeRiverDist <= activeRiverHalfW + 2.5;
-  const isSolidCliff = waterfallBlocked || isHighlandZone;
+  const isDeepRiverbed =
+    activeRiverDist < Math.max(1.2, activeRiverHalfW * 0.52) && base < activeWaterY - 0.55;
+  const isSolidCliff = waterfallBlocked;
 
   const finalLoose =
     offRoadClimb.mudFactor > 0.08
@@ -601,11 +602,9 @@ export function sampleProceduralForest(x: number, z: number): ProceduralSample {
     loose: finalLoose,
     diggable:
       !nearBridgeAbutment &&
-      !inRiverChannel &&
+      !isDeepRiverbed &&
       !isSolidCliff &&
-      !nearWorkstation &&
-      bikeTrack.diggable &&
-      offRoadClimb.diggable,
+      !nearWorkstation,
     clearingFactor,
     riverDist: activeRiverDist,
     riverHalfW: activeRiverHalfW,
@@ -629,6 +628,7 @@ interface SparseChunkData {
   base: Float32Array;
   loose: Float32Array;
   initialBase: Float32Array;
+  initialLoose: Float32Array;
   diggable: Uint8Array;
   dirtyMesh: boolean;
 }
@@ -681,6 +681,9 @@ export class ForestTerrain implements TerrainSurface {
   private lastMeshFlushMs = 0;
   private hasPendingMeshFlush = false;
   private maxDirtyPerFrame = 3;
+  private deformationRevision = 0;
+  private modifiedMapCacheRev = -1;
+  private modifiedMapCache: ModifiedMapCell[] = [];
 
   private readonly normalScratch = new Vec3();
   private readonly relaxExcesses = new Float64Array(8);
@@ -751,6 +754,7 @@ export class ForestTerrain implements TerrainSurface {
     const base = new Float32Array(count);
     const loose = new Float32Array(count);
     const initialBase = new Float32Array(count);
+    const initialLoose = new Float32Array(count);
     const diggable = new Uint8Array(count);
 
     const originX = -this.halfSize + cx * FOREST_CHUNK_WORLD;
@@ -765,6 +769,7 @@ export class ForestTerrain implements TerrainSurface {
         base[i] = s.base;
         initialBase[i] = s.base;
         loose[i] = s.loose;
+        initialLoose[i] = s.loose;
         diggable[i] = s.diggable ? 1 : 0;
       }
     }
@@ -776,6 +781,7 @@ export class ForestTerrain implements TerrainSurface {
       base,
       loose,
       initialBase,
+      initialLoose,
       diggable,
       dirtyMesh: true,
     };
@@ -807,27 +813,122 @@ export class ForestTerrain implements TerrainSurface {
   private setVertexAtGrid(gx: number, gz: number, baseVal: number, looseVal: number): void {
     const baseCx = clamp(Math.floor(gx / this.chunkCells), 0, this.chunkCountPerSide - 1);
     const baseCz = clamp(Math.floor(gz / this.chunkCells), 0, this.chunkCountPerSide - 1);
+    const modX = gx % this.chunkCells;
+    const modZ = gz % this.chunkCells;
 
     const candidates: Array<[number, number, number, number]> = [
       [baseCx, baseCz, gx - baseCx * this.chunkCells, gz - baseCz * this.chunkCells],
     ];
-    if (gx % this.chunkCells === 0 && baseCx > 0) {
+    if (modX === 0 && baseCx > 0) {
       candidates.push([baseCx - 1, baseCz, this.chunkCells, gz - baseCz * this.chunkCells]);
     }
-    if (gz % this.chunkCells === 0 && baseCz > 0) {
+    if (modZ === 0 && baseCz > 0) {
       candidates.push([baseCx, baseCz - 1, gx - baseCx * this.chunkCells, this.chunkCells]);
     }
-    if (gx % this.chunkCells === 0 && gz % this.chunkCells === 0 && baseCx > 0 && baseCz > 0) {
+    if (modX === 0 && modZ === 0 && baseCx > 0 && baseCz > 0) {
       candidates.push([baseCx - 1, baseCz - 1, this.chunkCells, this.chunkCells]);
     }
 
+    let changed = false;
     for (const [cx, cz, lx, lz] of candidates) {
       const ch = this.getOrCreateSparseChunk(cx, cz);
       const idx = lz * this.vertsPerChunkSide + lx;
+      if (Math.abs(ch.base[idx] - baseVal) > 1e-6 || Math.abs(ch.loose[idx] - looseVal) > 1e-6) {
+        changed = true;
+      }
       ch.base[idx] = baseVal;
       ch.loose[idx] = looseVal;
       ch.dirtyMesh = true;
     }
+
+    if (changed) {
+      this.deformationRevision++;
+      // Keep normals seamless across adjacent chunks when editing within 1 cell of a border
+      if (modX <= 1 && baseCx > 0) {
+        const nb = this.modifiedChunks.get(this.chunkKey(baseCx - 1, baseCz));
+        if (nb) nb.dirtyMesh = true;
+      } else if (modX >= this.chunkCells - 1 && baseCx + 1 < this.chunkCountPerSide) {
+        const nb = this.modifiedChunks.get(this.chunkKey(baseCx + 1, baseCz));
+        if (nb) nb.dirtyMesh = true;
+      }
+      if (modZ <= 1 && baseCz > 0) {
+        const nb = this.modifiedChunks.get(this.chunkKey(baseCx, baseCz - 1));
+        if (nb) nb.dirtyMesh = true;
+      } else if (modZ >= this.chunkCells - 1 && baseCz + 1 < this.chunkCountPerSide) {
+        const nb = this.modifiedChunks.get(this.chunkKey(baseCx, baseCz + 1));
+        if (nb) nb.dirtyMesh = true;
+      }
+    }
+  }
+
+  getDeformationRevision(): number {
+    return this.deformationRevision;
+  }
+
+  isDiggableAt(worldX: number, worldZ: number): boolean {
+    const maxG = this.chunkCountPerSide * this.chunkCells;
+    const ix = clamp(Math.round((worldX + this.halfSize) / this.cellSize), 0, maxG);
+    const iz = clamp(Math.round((worldZ + this.halfSize) / this.cellSize), 0, maxG);
+    return this.sampleVertexAtGrid(ix, iz).diggable;
+  }
+
+  isSoilDisturbedAt(worldX: number, worldZ: number, radius = 1.6): boolean {
+    if (this.modifiedChunks.size === 0) return false;
+    const maxG = this.chunkCountPerSide * this.chunkCells;
+    const minIx = clamp(Math.floor((worldX - radius + this.halfSize) / this.cellSize), 0, maxG);
+    const maxIx = clamp(Math.ceil((worldX + radius + this.halfSize) / this.cellSize), 0, maxG);
+    const minIz = clamp(Math.floor((worldZ - radius + this.halfSize) / this.cellSize), 0, maxG);
+    const maxIz = clamp(Math.ceil((worldZ + radius + this.halfSize) / this.cellSize), 0, maxG);
+    const rSq = radius * radius;
+
+    for (let gz = minIz; gz <= maxIz; gz++) {
+      const wz = -this.halfSize + gz * this.cellSize;
+      const dz = wz - worldZ;
+      for (let gx = minIx; gx <= maxIx; gx++) {
+        const wx = -this.halfSize + gx * this.cellSize;
+        const dx = wx - worldX;
+        if (dx * dx + dz * dz > rSq) continue;
+        const cx = clamp(Math.floor(gx / this.chunkCells), 0, this.chunkCountPerSide - 1);
+        const cz = clamp(Math.floor(gz / this.chunkCells), 0, this.chunkCountPerSide - 1);
+        const sparse = this.modifiedChunks.get(this.chunkKey(cx, cz));
+        if (!sparse) continue;
+        const lx = gx - cx * this.chunkCells;
+        const lz = gz - cz * this.chunkCells;
+        const idx = lz * this.vertsPerChunkSide + lx;
+        const dug = sparse.initialBase[idx] - sparse.base[idx];
+        const pile = Math.abs(sparse.loose[idx] - sparse.initialLoose[idx]);
+        if (dug > 0.08 || pile > 0.16) return true;
+      }
+    }
+    return false;
+  }
+
+  getModifiedCellsForMap(): readonly ModifiedMapCell[] {
+    if (this.modifiedMapCacheRev === this.deformationRevision) {
+      return this.modifiedMapCache;
+    }
+    this.modifiedMapCacheRev = this.deformationRevision;
+    const cells: ModifiedMapCell[] = [];
+    const side = this.vertsPerChunkSide;
+    for (const ch of this.modifiedChunks.values()) {
+      const originX = -this.halfSize + ch.cx * FOREST_CHUNK_WORLD;
+      const originZ = -this.halfSize + ch.cz * FOREST_CHUNK_WORLD;
+      for (let lz = 0; lz < this.chunkCells; lz += 2) {
+        for (let lx = 0; lx < this.chunkCells; lx += 2) {
+          const idx = lz * side + lx;
+          const deltaH = ch.base[idx] + ch.loose[idx] - (ch.initialBase[idx] + ch.initialLoose[idx]);
+          if (Math.abs(deltaH) > 0.14) {
+            cells.push({
+              x: originX + lx * this.cellSize,
+              z: originZ + lz * this.cellSize,
+              deltaH,
+            });
+          }
+        }
+      }
+    }
+    this.modifiedMapCache = cells;
+    return cells;
   }
 
   sampleRawGroundHeight(worldX: number, worldZ: number): number {
@@ -1400,9 +1501,26 @@ export class ForestTerrain implements TerrainSurface {
     return true;
   }
 
+  private isChunkActuallyChanged(ch: SparseChunkData): boolean {
+    const len = ch.base.length;
+    for (let i = 0; i < len; i++) {
+      if (
+        Math.abs(ch.base[i] - ch.initialBase[i]) > 1e-4 ||
+        Math.abs(ch.loose[i] - ch.initialLoose[i]) > 1e-4
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   exportModifiedChunks(): ModifiedTerrainChunkRecord[] {
     const out: ModifiedTerrainChunkRecord[] = [];
-    for (const ch of this.modifiedChunks.values()) {
+    for (const [key, ch] of this.modifiedChunks.entries()) {
+      if (!this.isChunkActuallyChanged(ch)) {
+        this.modifiedChunks.delete(key);
+        continue;
+      }
       out.push({
         cx: ch.cx,
         cz: ch.cz,
@@ -1417,6 +1535,7 @@ export class ForestTerrain implements TerrainSurface {
     if (!Array.isArray(records)) return false;
     const expectedLen = this.vertsPerChunkSide * this.vertsPerChunkSide;
     this.modifiedChunks.clear();
+    this.deformationRevision++;
 
     for (const rec of records) {
       if (
@@ -1435,7 +1554,7 @@ export class ForestTerrain implements TerrainSurface {
       baseRef.base.set(rec.base);
       baseRef.loose.set(rec.loose);
 
-      // Protect new Bike Track & redesigned South Off-Road Climb from stale pre-update saved chunk data
+      // Protect strictly non-diggable structures (concrete buildings, bridge abutments, waterfall cliff, deep channel)
       const side = this.vertsPerChunkSide;
       const originX = -this.halfSize + rec.cx * FOREST_CHUNK_WORLD;
       const originZ = -this.halfSize + rec.cz * FOREST_CHUNK_WORLD;
@@ -1445,17 +1564,12 @@ export class ForestTerrain implements TerrainSurface {
           const wx = originX + lx * this.cellSize;
           const idx = lz * side + lx;
           const proc = sampleProceduralForest(wx, wz);
-          const isProtectedRoad =
-            proc.trackBlend > 0.02 ||
-            proc.climbBlend > 0.02 ||
-            (proc.climbCorridor > 0.08 && wz > 21.5);
-          if (isProtectedRoad || !proc.diggable) {
+          if (!proc.diggable) {
             baseRef.base[idx] = proc.base;
             baseRef.initialBase[idx] = proc.base;
-            baseRef.diggable[idx] = proc.diggable ? 1 : 0;
-            if (!proc.diggable) {
-              baseRef.loose[idx] = proc.loose;
-            }
+            baseRef.diggable[idx] = 0;
+            baseRef.loose[idx] = proc.loose;
+            baseRef.initialLoose[idx] = proc.loose;
           }
         }
       }
@@ -1467,6 +1581,7 @@ export class ForestTerrain implements TerrainSurface {
 
   reset(): void {
     this.modifiedChunks.clear();
+    this.deformationRevision++;
     this.rebuildVisiblePool(true);
   }
 
@@ -1756,17 +1871,21 @@ export class ForestTerrain implements TerrainSurface {
     let rebuilt = 0;
     let remainingDirty = false;
     let touchedPerimeter = false;
+    const rebuiltCoords: Array<{ cx: number; cz: number }> = [];
     for (const slot of this.chunkPool) {
       if (!slot.assignedKey) continue;
       const sparse = this.modifiedChunks.get(slot.assignedKey);
       if (sparse && sparse.dirtyMesh) {
-        if (!force && rebuilt >= this.maxDirtyPerFrame) {
+        const sharesSeam =
+          rebuiltCoords.some((rc) => Math.abs(rc.cx - slot.cx) <= 1 && Math.abs(rc.cz - slot.cz) <= 1);
+        if (!force && rebuilt >= this.maxDirtyPerFrame && !sharesSeam) {
           remainingDirty = true;
           continue;
         }
         this.populatePooledChunk(slot, slot.cx, slot.cz);
         sparse.dirtyMesh = false;
         rebuilt++;
+        rebuiltCoords.push({ cx: slot.cx, cz: slot.cz });
         if (slot.cx === minCx || slot.cx === maxCx || slot.cz === minCz || slot.cz === maxCz) {
           touchedPerimeter = true;
         }

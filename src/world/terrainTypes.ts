@@ -44,6 +44,12 @@ export interface ModifiedTerrainChunkRecord {
   loose: Float32Array;
 }
 
+export interface ModifiedMapCell {
+  x: number;
+  z: number;
+  deltaH: number;
+}
+
 export interface WaterSample {
   depth: number;
   flowX: number;
@@ -66,6 +72,10 @@ export interface TerrainSurface {
   sampleLooseDepth(worldX: number, worldZ: number): number;
   sampleWaterDepth?(worldX: number, worldZ: number): number;
   sampleWaterState?(worldX: number, worldZ: number): WaterSample;
+  isDiggableAt?(worldX: number, worldZ: number): boolean;
+  getDeformationRevision?(): number;
+  isSoilDisturbedAt?(worldX: number, worldZ: number, radius?: number): boolean;
+  getModifiedCellsForMap?(): readonly ModifiedMapCell[];
   getWeatherGripFactor?(): number;
   raycast(origin: Vec3, direction: Vec3, maxDist?: number, outHit?: RaycastHit): RaycastHit;
   digBrush(

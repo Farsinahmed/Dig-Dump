@@ -1427,7 +1427,7 @@ export async function startGameApp(
               64,
             );
             const rockHit = env.breakableRocks.raycast(rayOrigin, rayDir, 64);
-            terrain.raycast(rayOrigin, rayDir, 56, cursorHit);
+            terrain.raycast(rayOrigin, rayDir, 68, cursorHit);
             const terrainDist = cursorHit.hit
               ? Math.hypot(
                   cursorHit.x - rayOrigin.x,
@@ -1455,8 +1455,9 @@ export async function startGameApp(
               hoverBreakableRock = Boolean(
                 env.breakableRocks.hasRockNear(cursorHit.x, cursorHit.z, 1.4),
               );
+              const soilOk = terrain.isDiggableAt?.(cursorHit.x, cursorHit.z) ?? true;
               const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
-              hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
+              hoverDiggable = soilOk && (!waterCheck || waterCheck.depth <= 0.45);
             }
           } else if (cursorHit.hit) {
             const truckHit = raycastHaulTruckBox(
@@ -1473,8 +1474,9 @@ export async function startGameApp(
               hoverBreakableRock = true;
               hoverDiggable = excavator.getAttachment() === 'breaker';
             } else {
+              const soilOk = terrain.isDiggableAt?.(cursorHit.x, cursorHit.z) ?? true;
               const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
-              hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
+              hoverDiggable = soilOk && (!waterCheck || waterCheck.depth <= 0.45);
             }
           }
         } else {
@@ -1487,8 +1489,9 @@ export async function startGameApp(
           cursorHit.normal.copy(normalScratch);
           cursorHit.hit = true;
           hoverBreakableRock = Boolean(env.breakableRocks.hasRockNear(cursorHit.x, cursorHit.z, 1.8));
+          const soilOk = terrain.isDiggableAt?.(cursorHit.x, cursorHit.z) ?? true;
           const waterCheck = terrain.sampleWaterState?.(cursorHit.x, cursorHit.z);
-          hoverDiggable = !waterCheck || waterCheck.depth <= 0.35;
+          hoverDiggable = soilOk && (!waterCheck || waterCheck.depth <= 0.45);
         }
 
         excavator.setHoverTarget(
@@ -2056,6 +2059,7 @@ export async function startGameApp(
           !insideWorkstation && vehicleManager.isVehicleSeated() ? weatherNow.intensity * 0.72 : 0,
         camLookYawDeg: cameraCtrl.getYawDeg() + 180,
         markers,
+        deformedCells: terrain.getModifiedCellsForMap(),
         inWorkshopBay,
         workshopVehicleLabel: active.label,
         workshopAttachment: excavator.getAttachment(),
@@ -2243,6 +2247,24 @@ export async function startGameApp(
         excavator.setAttachment(att);
         env.setWorkshopRackAttachment(att);
         excavator.updateVisuals();
+      },
+      digAtForTest(x: number, z: number, radius = 3.2, vol = 8.0, dumpX?: number, dumpZ?: number) {
+        const beforeY = terrain.sampleHeight(x, z);
+        const dug = terrain.digBrush(x, z, radius, vol);
+        let dumped = 0;
+        if (dug > 0 && typeof dumpX === 'number' && typeof dumpZ === 'number') {
+          dumped = terrain.dumpBrush(dumpX, dumpZ, radius, dug);
+        }
+        terrain.flushPendingMeshesIfDue(true);
+        env.update(simTime, 0, x, z, undefined, 0);
+        return {
+          beforeY,
+          afterY: terrain.sampleHeight(x, z),
+          dug,
+          dumped,
+          mapCells: terrain.getModifiedCellsForMap().length,
+          exportedChunks: terrain.exportModifiedChunks().length,
+        };
       },
       async moveActiveVehicle(id: VehicleId, x: number, z: number, yawDeg = 0, yOverride?: number) {
         if (inMainMenu) {

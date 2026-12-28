@@ -531,7 +531,8 @@ export function sampleBikeTrack(x: number, z: number): BikeTrackSample {
   }
 
   const onTrack = trackFactor > 0.25 || pathFactor > 0.25;
-  const protectSurface = loopHit.dist < BIKE_TRACK_HALF_WIDTH + 4.5 || pathHit.dist < BIKE_ACCESS_HALF_WIDTH + 2.5;
+  void loopHit;
+  void pathHit;
 
   return {
     onTrack,
@@ -542,7 +543,7 @@ export function sampleBikeTrack(x: number, z: number): BikeTrackSample {
     hasHeightOverride: blendWeight > 0.01,
     blendWeight,
     surfaceKind,
-    diggable: !protectSurface,
+    diggable: true,
   };
 }
 
@@ -900,8 +901,8 @@ export function sampleOffRoadClimb(x: number, z: number): OffRoadClimbSample {
 
   // Side shoulder camber lip (slight natural earth bank outer side)
   const targetHeight = centerY + pitchWave + trailBump - rutDepth - mudSag;
-
-  const protectRoad = effDist < halfW + 3.0 && z >= 16;
+  void effDist;
+  void halfW;
 
   return {
     onRoute: routeFactor > 0.25,
@@ -910,7 +911,7 @@ export function sampleOffRoadClimb(x: number, z: number): OffRoadClimbSample {
     rutFactor: clamp(rutRaw, 0, 1),
     targetHeight,
     blendWeight,
-    diggable: !protectRoad,
+    diggable: true,
   };
 }
 

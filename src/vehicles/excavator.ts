@@ -1631,7 +1631,7 @@ export class Excavator implements IVehicle {
         y: fy,
         z: fz,
         isTruck: truckNearFront,
-        diggable: !water || water.depth <= 0.35,
+        diggable: (terrain.isDiggableAt?.(fx, fz) ?? true) && (!water || water.depth <= 0.45),
         inReach: true,
       };
     };
@@ -2000,7 +2000,12 @@ export class Excavator implements IVehicle {
       const dist = Math.hypot(job.x - this.pos.x, job.z - this.pos.z);
       if (dist < EXCAVATOR_MIN_REACH || dist > EXCAVATOR_MAX_REACH) return 'Out of reach';
       const water = terrain.sampleWaterState?.(job.x, job.z);
-      if (water && water.depth > 0.35) return 'Cannot dig here';
+      if (
+        (terrain.isDiggableAt && !terrain.isDiggableAt(job.x, job.z)) ||
+        (water && water.depth > 0.45)
+      ) {
+        return 'Cannot dig here';
+      }
       this.startLockedJob(job);
       return null;
     }

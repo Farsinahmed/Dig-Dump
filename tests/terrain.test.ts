@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TerrainField, type CellResolution, type ProtectedFootprint } from '../src/world/terrain';
+import { ForestTerrain, getClosestRiverPoint } from '../src/world/forestTerrain';
+import { getBikeTrackPolyline, getOffRoadClimbPolyline } from '../src/world/bikeTrackAndClimb';
+import { migrateSaveState, CURRENT_SCHEMA_VERSION } from '../src/storage/saveManager';
 
 function assertConserved(before: number, after: number, deltaExpected: number, eps = 1e-3): void {
   expect(Number.isFinite(after)).toBe(true);
@@ -186,5 +189,83 @@ describe('TerrainField two-layer volume conservation', () => {
 
     // Log comparison metrics for Phase 2 resolution review
     console.info('Phase 2 Terrain Cell Benchmark:', JSON.stringify(results));
+  });
+});
+
+describe('Part 3: Dig Anywhere, Grass Cleanup, Mini-map Data, Seamless Chunk Borders & Sparse Saves', () => {
+  it('deforms soil everywhere (forest, hills, riverbanks, bike track, off-road climb) while keeping concrete & cliffs protected', () => {
+    const terrain = new ForestTerrain(null, null);
+    const rv = getClosestRiverPoint(60, -140);
+    const bankX = rv.x - rv.dirZ * (rv.halfWidth + 1.5);
+    const bankZ = rv.z + rv.dirX * (rv.halfWidth + 1.5);
+    const trackPt = getBikeTrackPolyline(1)[4];
+    const climbPt = getOffRoadClimbPolyline(1)[12];
+
+    const soilSpots: Array<[string, number, number]> = [
+      ['forest', -160, 140],
+      ['hill', 260, -210],
+      ['riverbank', bankX, bankZ],
+      ['bikeTrack', trackPt.x, trackPt.z],
+      ['offRoadSlope', climbPt.x, climbPt.z],
+    ];
+
+    for (const [label, x, z] of soilSpots) {
+      const before = terrain.sampleHeight(x, z);
+      const dug = terrain.digBrush(x, z, 3.0, 5.5);
+      expect(dug, `${label} should be diggable`).toBeGreaterThan(2.0);
+      const after = terrain.sampleHeight(x, z);
+      expect(after, `${label} height should drop`).toBeLessThan(before - 0.15);
+      expect(terrain.isSoilDisturbedAt(x, z, 1.8)).toBe(true);
+    }
+
+    // Concrete garage floor & bridge abutment remain protected
+    expect(terrain.digBrush(-25, -25, 2.5, 4.0)).toBe(0);
+    expect(terrain.digBrush(59.5, 0, 2.0, 4.0)).toBe(0);
+  });
+
+  it('keeps chunk boundaries seamless, exposes deformed cells for mini-map, and saves only actually changed chunks', () => {
+    const terrain = new ForestTerrain(null, null);
+    expect(terrain.exportModifiedChunks().length).toBe(0);
+
+    // Dig straddling exact chunk boundary x = -80, z = 0 (corner shared by 4 chunks!)
+    const before = terrain.sampleHeight(-80, 0);
+    const dug = terrain.digBrush(-80, 0, 3.2, 6.0);
+    expect(dug).toBeGreaterThan(2.5);
+    expect(terrain.sampleHeight(-80, 0)).toBeLessThan(before - 0.15);
+
+    // Adjacent corner neighbors stay continuous across seam (no cliff/step gap across -80 or 0)
+    const hCenter = terrain.sampleHeight(-80, 0);
+    const hNegX = terrain.sampleHeight(-80.2, 0);
+    const hPosX = terrain.sampleHeight(-79.8, 0);
+    expect(Math.abs(hPosX - hCenter)).toBeLessThan(0.18);
+    expect(Math.abs(hNegX - hCenter)).toBeLessThan(0.18);
+
+    // Mini-map deformed cell feed includes negative deltaH hole
+    const cells = terrain.getModifiedCellsForMap();
+    expect(cells.some((c) => c.deltaH < -0.14 && Math.hypot(c.x + 80, c.z) < 6)).toBe(true);
+
+    // Only touched corner chunks (~4) are exported, never all 900 world chunks
+    const exported = terrain.exportModifiedChunks();
+    expect(exported.length).toBeGreaterThanOrEqual(1);
+    expect(exported.length).toBeLessThanOrEqual(4);
+
+    // Track/slope deformation survives IndexedDB migration + importModifiedChunks without getting wiped
+    const trackPt = getBikeTrackPolyline(1)[8];
+    terrain.digBrush(trackPt.x, trackPt.z, 3.0, 4.5);
+    const expectedTrackY = terrain.sampleHeight(trackPt.x, trackPt.z);
+    const saved = migrateSaveState({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      savedAt: Date.now(),
+      terrain: { cellSize: terrain.cellSize, modifiedChunks: terrain.exportModifiedChunks() },
+      activeVehicle: 'excavator',
+      vehicles: {},
+      dirtMovedM3: 10,
+      inventory: {},
+      settings: { quality: 'high', muted: false },
+    });
+    expect(saved).not.toBeNull();
+    const reloaded = new ForestTerrain(null, null);
+    expect(reloaded.importModifiedChunks(saved!.terrain.modifiedChunks!)).toBe(true);
+    expect(reloaded.sampleHeight(trackPt.x, trackPt.z)).toBeCloseTo(expectedTrackY, 3);
   });
 });

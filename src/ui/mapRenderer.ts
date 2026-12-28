@@ -1,4 +1,5 @@
 import type { VehicleId } from '../vehicles/types';
+import type { ModifiedMapCell } from '../world/terrainTypes';
 import {
   FOREST_BRIDGE,
   FOREST_HALF_SIZE,
@@ -32,6 +33,7 @@ export interface WorldMapRenderOptions {
   mapUpYawDeg: number;
   activeId: VehicleId;
   markers: readonly MapVehicleMarker[];
+  deformedCells?: readonly ModifiedMapCell[];
   showLabels?: boolean;
   showGrid?: boolean;
 }
@@ -239,6 +241,24 @@ export function renderWorldMapCanvas(opts: WorldMapRenderOptions): void {
     ctx.beginPath();
     ctx.arc(lakePt.px, lakePt.py, Math.max(4, LAKE_CENTER.radius * pxPerMeter), 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // Live Terrain Excavations (dug trenches/holes) & Dumped Spoil Heaps
+  if (opts.deformedCells && opts.deformedCells.length > 0) {
+    const cellPx = Math.max(2.0, 4.4 * pxPerMeter);
+    const halfCell = cellPx * 0.5;
+    for (let i = 0; i < opts.deformedCells.length; i++) {
+      const c = opts.deformedCells[i];
+      const mp = toMap(c.x, c.z);
+      if (mp.px < -cellPx || mp.px > width + cellPx || mp.py < -cellPx || mp.py > height + cellPx) {
+        continue;
+      }
+      ctx.fillStyle =
+        c.deltaH < 0
+          ? 'rgba(91, 35, 13, 0.88)'
+          : 'rgba(232, 155, 78, 0.86)';
+      ctx.fillRect(mp.px - halfCell, mp.py - halfCell, cellPx, cellPx);
+    }
   }
 
   // Timber Bridge accurately rotated at (76, 0)

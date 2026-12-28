@@ -16,6 +16,7 @@ import type { VehicleId } from '../vehicles/types';
 import { WORKSHOP_PAINTS } from '../world/workshopBay';
 import { BUILD_VERSION } from '../version';
 import { renderWorldMapCanvas, type MapVehicleMarker } from './mapRenderer';
+import type { ModifiedMapCell } from '../world/terrainTypes';
 
 export type QualityPreset = 'high' | 'eco';
 
@@ -85,6 +86,7 @@ export interface HudViewState {
   rainLensOpacity?: number;
   camLookYawDeg: number;
   markers: readonly MinimapMarker[];
+  deformedCells?: readonly ModifiedMapCell[];
   inWorkshopBay?: boolean;
   workshopVehicleLabel?: string;
   workshopAttachment?: 'bucket' | 'breaker';
@@ -1041,9 +1043,9 @@ export class HudController {
       this.workshopCancelBtn.disabled = !dirtyPaint;
     }
 
-    this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers);
+    this.renderMinimap(state.activeId, state.camLookYawDeg, state.markers, state.deformedCells);
     if (this.fullMapOpen) {
-      this.renderFullMap(state.activeId, state.markers);
+      this.renderFullMap(state.activeId, state.markers, state.deformedCells);
     }
 
     for (const btn of this.vehButtons) {
@@ -1065,7 +1067,11 @@ export class HudController {
     }
   }
 
-  private renderFullMap(activeId: VehicleId, markers: readonly MinimapMarker[]): void {
+  private renderFullMap(
+    activeId: VehicleId,
+    markers: readonly MinimapMarker[],
+    deformedCells?: readonly ModifiedMapCell[],
+  ): void {
     const ctx = this.fullMapCtx;
     if (!ctx) return;
     if (this.fullMapFollowMe) {
@@ -1087,6 +1093,7 @@ export class HudController {
       mapUpYawDeg: 180, // North-up topographic world view (-Z up, +X right)
       activeId,
       markers,
+      deformedCells,
       showLabels: true,
       showGrid: true,
     });
@@ -1096,6 +1103,7 @@ export class HudController {
     activeId: VehicleId,
     camLookYawDeg: number,
     markers: readonly MinimapMarker[],
+    deformedCells?: readonly ModifiedMapCell[],
   ): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
@@ -1112,6 +1120,7 @@ export class HudController {
       mapUpYawDeg: camLookYawDeg,
       activeId,
       markers,
+      deformedCells,
       showLabels: false,
       showGrid: false,
     });
