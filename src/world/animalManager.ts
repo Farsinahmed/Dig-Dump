@@ -216,7 +216,7 @@ export class AnimalManager {
           receiveShadows: true,
         });
         if (ent.render) {
-          ent.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1350, 80, 1350));
+          ent.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(120, 40, 120));
         }
         this.root.addChild(ent);
         this.batches.set(sp, { vb, mi, matrices });
@@ -595,10 +595,38 @@ export class AnimalManager {
         count++;
       }
       batch.mi.instancingCount = count;
+      const entNode = batch.mi.node as Entity | null;
+      if (entNode) entNode.enabled = count > 0;
       if (count > 0) {
         const locked = batch.vb.lock() as ArrayBuffer;
         new Float32Array(locked).set(batch.matrices.subarray(0, count * 16));
         batch.vb.unlock();
+        if (entNode?.render?.customAabb) {
+          let minX = Infinity;
+          let minY = Infinity;
+          let minZ = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let maxZ = -Infinity;
+          for (let j = 0; j < count; j++) {
+            const off = j * 16;
+            const x = batch.matrices[off + 12];
+            const y = batch.matrices[off + 13];
+            const z = batch.matrices[off + 14];
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+          }
+          entNode.render.customAabb.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+          entNode.render.customAabb.halfExtents.set(
+            (maxX - minX) * 0.5 + 3,
+            (maxY - minY) * 0.5 + 3,
+            (maxZ - minZ) * 0.5 + 3,
+          );
+        }
       }
     }
   }

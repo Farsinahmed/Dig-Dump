@@ -15,6 +15,7 @@ import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
+import { fitMatrixBatchBounds, isShadowBoxNeeded, isSphereInView, type ViewCullState } from '../world/viewCulling';
 
 interface WheelSlot {
   visible: boolean;
@@ -93,7 +94,7 @@ export class WheelBatcher {
       receiveShadows: true,
     });
     if (this.entity.render) {
-      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
+      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(40, 20, 40));
     }
   }
 
@@ -134,11 +135,16 @@ export class WheelBatcher {
     s.qw = rot.w;
   }
 
-  flush(): void {
+  flush(view?: ViewCullState): void {
     let active = 0;
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       if (!s.visible) continue;
+      if (view) {
+        const inView = isSphereInView(s.px, s.py, s.pz, s.radius + 0.6, view);
+        const needShadow = inView || isShadowBoxNeeded(s.px, s.py, s.pz, s.radius, s.radius, s.radius, view);
+        if (!needShadow) continue;
+      }
       this.scratchPos.set(s.px, s.py, s.pz);
       this.scratchQuat.set(s.qx, s.qy, s.qz, s.qw);
       this.scratchScale.set(s.width, s.radius, s.radius);
@@ -147,10 +153,14 @@ export class WheelBatcher {
       active++;
     }
     this.mi.instancingCount = active;
+    this.entity.enabled = active > 0;
     if (active > 0) {
       const locked = this.vb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.matrices.subarray(0, active * 16));
       this.vb.unlock();
+      if (this.entity.render?.customAabb) {
+        fitMatrixBatchBounds(this.matrices, active, this.entity.render.customAabb, 2, 2);
+      }
     }
   }
 

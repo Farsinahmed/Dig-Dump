@@ -17,6 +17,7 @@ import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrainTypes';
 import type { RockColliderProfile } from './rockGenerator';
+import { fitMatrixBatchBounds } from './viewCulling';
 
 export interface RockInstanceSurface {
   originX: number;
@@ -1569,15 +1570,16 @@ export class CollisionWorld {
         p.y = terrain.sampleHeight(p.x, p.z);
       }
     }
-    this.writePropInstances(this.cones, this.coneMatrices, this.coneBuffer);
-    this.writePropInstances(this.barrels, this.barrelMatrices, this.barrelBuffer);
-    this.writePropInstances(this.logs, this.logMatrices, this.logBuffer);
+    this.writePropInstances(this.cones, this.coneMatrices, this.coneBuffer, this.coneMeshInst);
+    this.writePropInstances(this.barrels, this.barrelMatrices, this.barrelBuffer, this.barrelMeshInst);
+    this.writePropInstances(this.logs, this.logMatrices, this.logBuffer, this.logMeshInst);
   }
 
   private writePropInstances(
     list: readonly KnockOverProp[],
     matrices: Float32Array | null,
     vb: VertexBuffer | null,
+    mi: MeshInstance | null,
   ): void {
     if (!matrices || !vb || list.length === 0) return;
     for (let i = 0; i < list.length; i++) {
@@ -1600,6 +1602,10 @@ export class CollisionWorld {
     const locked = vb.lock() as ArrayBuffer;
     new Float32Array(locked).set(matrices);
     vb.unlock();
+    const propEnt = mi?.node as Entity | null;
+    if (propEnt?.render?.customAabb) {
+      fitMatrixBatchBounds(matrices, list.length, propEnt.render.customAabb, 3, 2);
+    }
   }
 
   pushOutFromFootprint(

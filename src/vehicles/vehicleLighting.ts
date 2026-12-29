@@ -18,6 +18,7 @@ import {
   VertexFormat,
 } from 'playcanvas';
 import { hexColor } from '../core/palette';
+import { fitMatrixBatchBounds } from '../world/viewCulling';
 import { mergeGeometries, type GeometryPart } from '../core/geometryBuilder';
 import { setSlopeRotationQuat } from './groundSuspension';
 
@@ -319,8 +320,9 @@ export class CheapBeamBatcher {
       receiveShadows: false,
     });
     if (this.entity.render) {
-      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 2, 0), new Vec3(1400, 120, 1400));
+      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 2, 0), new Vec3(40, 20, 40));
     }
+    this.entity.enabled = false;
   }
 
   private buildFeatheredBeamConeMesh(device: GraphicsDevice): Mesh {
@@ -392,5 +394,8 @@ export class CheapBeamBatcher {
     const locked = this.vb.lock() as ArrayBuffer;
     new Float32Array(locked).set(this.matrices.subarray(0, this.count * 16));
     this.vb.unlock();
+    if (this.entity.render?.customAabb) {
+      fitMatrixBatchBounds(this.matrices, this.count, this.entity.render.customAabb, 14, 6);
+    }
   }
 }

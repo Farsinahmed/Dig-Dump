@@ -15,6 +15,7 @@ import {
 import { PALETTE } from './palette';
 import { ToonMaterialFactory } from './toonMaterial';
 import type { TerrainSurface } from '../world/terrainTypes';
+import { fitMatrixBatchBounds } from '../world/viewCulling';
 
 interface DustParticle {
   x: number;
@@ -85,6 +86,10 @@ export class ParticlePool {
   private readonly scratchPos = new Vec3();
   private readonly scratchQuat = new Quat();
   private readonly scratchScale = new Vec3();
+  private readonly dustEntity: Entity;
+  private readonly dirtEntity: Entity;
+  private readonly splashEntity: Entity;
+  private readonly bloodEntity: Entity;
 
   constructor(device: GraphicsDevice, materials: ToonMaterialFactory) {
     this.root = new Entity('ParticlePoolRoot');
@@ -109,14 +114,16 @@ export class ParticlePool {
     this.dustMi.instancingCount = 0;
 
     const dustEntity = new Entity('DustInstancePool');
+    this.dustEntity = dustEntity;
     dustEntity.addComponent('render', {
       meshInstances: [this.dustMi],
       castShadows: false,
       receiveShadows: false,
     });
     if (dustEntity.render) {
-      dustEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+      dustEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 20, 40));
     }
+    dustEntity.enabled = false;
     this.root.addChild(dustEntity);
 
     // 2. Tumbling dirt chunks (#9E3F18, castShadows: false)
@@ -137,14 +144,16 @@ export class ParticlePool {
     this.dirtMi.instancingCount = 0;
 
     const dirtEntity = new Entity('DirtInstancePool');
+    this.dirtEntity = dirtEntity;
     dirtEntity.addComponent('render', {
       meshInstances: [this.dirtMi],
       castShadows: false,
       receiveShadows: true,
     });
     if (dirtEntity.render) {
-      dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+      dirtEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 20, 40));
     }
+    dirtEntity.enabled = false;
     this.root.addChild(dirtEntity);
 
     // 3. White-aqua water splashes, waterfall mist & rapid rock foam (castShadows: false)
@@ -164,14 +173,16 @@ export class ParticlePool {
     this.splashMi.instancingCount = 0;
 
     const splashEntity = new Entity('SplashInstancePool');
+    this.splashEntity = splashEntity;
     splashEntity.addComponent('render', {
       meshInstances: [this.splashMi],
       castShadows: false,
       receiveShadows: false,
     });
     if (splashEntity.render) {
-      splashEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+      splashEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 20, 40));
     }
+    splashEntity.enabled = false;
     this.root.addChild(splashEntity);
 
     // 4. Stylized crimson droplets for small-animal vehicle impact (0 draw calls unless active)
@@ -193,14 +204,16 @@ export class ParticlePool {
     this.bloodMi.instancingCount = 0;
 
     const bloodEntity = new Entity('BloodSplashInstancePool');
+    this.bloodEntity = bloodEntity;
     bloodEntity.addComponent('render', {
       meshInstances: [this.bloodMi],
       castShadows: false,
       receiveShadows: false,
     });
     if (bloodEntity.render) {
-      bloodEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1300, 60, 1300));
+      bloodEntity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 20, 40));
     }
+    bloodEntity.enabled = false;
     this.root.addChild(bloodEntity);
   }
 
@@ -401,6 +414,7 @@ export class ParticlePool {
   private flushBuffers(): void {
     const dustCount = this.dustList.length;
     this.dustMi.instancingCount = dustCount;
+    this.dustEntity.enabled = dustCount > 0;
     if (dustCount > 0) {
       for (let i = 0; i < dustCount; i++) {
         const p = this.dustList[i];
@@ -419,10 +433,14 @@ export class ParticlePool {
       const locked = this.dustVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.dustMatrices.subarray(0, dustCount * 16));
       this.dustVb.unlock();
+      if (this.dustEntity.render?.customAabb) {
+        fitMatrixBatchBounds(this.dustMatrices, dustCount, this.dustEntity.render.customAabb, 3, 3);
+      }
     }
 
     const dirtCount = this.dirtList.length;
     this.dirtMi.instancingCount = dirtCount;
+    this.dirtEntity.enabled = dirtCount > 0;
     if (dirtCount > 0) {
       for (let i = 0; i < dirtCount; i++) {
         const c = this.dirtList[i];
@@ -437,10 +455,14 @@ export class ParticlePool {
       const locked = this.dirtVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.dirtMatrices.subarray(0, dirtCount * 16));
       this.dirtVb.unlock();
+      if (this.dirtEntity.render?.customAabb) {
+        fitMatrixBatchBounds(this.dirtMatrices, dirtCount, this.dirtEntity.render.customAabb, 2, 2);
+      }
     }
 
     const splashCount = this.splashList.length;
     this.splashMi.instancingCount = splashCount;
+    this.splashEntity.enabled = splashCount > 0;
     if (splashCount > 0) {
       for (let i = 0; i < splashCount; i++) {
         const sp = this.splashList[i];
@@ -458,10 +480,14 @@ export class ParticlePool {
       const locked = this.splashVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.splashMatrices.subarray(0, splashCount * 16));
       this.splashVb.unlock();
+      if (this.splashEntity.render?.customAabb) {
+        fitMatrixBatchBounds(this.splashMatrices, splashCount, this.splashEntity.render.customAabb, 3, 3);
+      }
     }
 
     const bloodCount = this.bloodList.length;
     this.bloodMi.instancingCount = bloodCount;
+    this.bloodEntity.enabled = bloodCount > 0;
     if (bloodCount > 0) {
       for (let i = 0; i < bloodCount; i++) {
         const b = this.bloodList[i];
@@ -476,6 +502,9 @@ export class ParticlePool {
       const locked = this.bloodVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.bloodMatrices.subarray(0, bloodCount * 16));
       this.bloodVb.unlock();
+      if (this.bloodEntity.render?.customAabb) {
+        fitMatrixBatchBounds(this.bloodMatrices, bloodCount, this.bloodEntity.render.customAabb, 2, 2);
+      }
     }
   }
 

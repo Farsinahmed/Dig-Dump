@@ -588,6 +588,12 @@ export class DugWaterFlowSystem {
     if (!this.mesh || !this.positions || !this.uvs || !this.colors || !this.entity) return;
     let qCount = 0;
     const cs = this.terrain.cellSize;
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
 
     for (const c of this.cells.values()) {
       if (qCount >= MAX_RENDER_QUADS) break;
@@ -599,6 +605,12 @@ export class DugWaterFlowSystem {
       // Avoid double-drawing water quads deep inside existing center river/lake channel
       if (rv.dist < rv.halfWidth * 0.65 && c.surfaceY <= rv.surfaceY + 0.36) continue;
       const half = cs * 0.5;
+      minX = Math.min(minX, cx - half);
+      minY = Math.min(minY, c.lastGroundY);
+      minZ = Math.min(minZ, cz - half);
+      maxX = Math.max(maxX, cx + half);
+      maxY = Math.max(maxY, c.surfaceY + 0.2);
+      maxZ = Math.max(maxZ, cz + half);
 
       const cornerCoords: Array<[number, number, number, number]> = [
         [cx - half, cz - half, -1, -1],
@@ -686,7 +698,10 @@ export class DugWaterFlowSystem {
       }
     }
     if (this.entity.render) {
-      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 4, 0), new Vec3(1300, 80, 1300));
+      this.entity.render.customAabb = new BoundingBox(
+        new Vec3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5),
+        new Vec3((maxX - minX) * 0.5 + 2, (maxY - minY) * 0.5 + 2, (maxZ - minZ) * 0.5 + 2),
+      );
     }
     this.entity.enabled = true;
   }

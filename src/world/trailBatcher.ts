@@ -115,8 +115,9 @@ export class TrailBatcher {
       receiveShadows: true,
     });
     if (this.entity.render) {
-      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 5, 0), new Vec3(1250, 60, 1250));
+      this.entity.render.customAabb = new BoundingBox(new Vec3(0, 2, 0), new Vec3(40, 12, 40));
     }
+    this.entity.enabled = false;
   }
 
   stamp(
@@ -199,24 +200,58 @@ export class TrailBatcher {
     }
 
     this.mi.instancingCount = activeDirt;
+    this.wetMi.instancingCount = activeWet;
+    this.wakeMi.instancingCount = activeWake;
+    const totalDecals = activeDirt + activeWet + activeWake;
+    this.entity.enabled = totalDecals > 0;
+    if (totalDecals <= 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    const expandBox = (mats: Float32Array, cnt: number) => {
+      for (let i = 0; i < cnt; i++) {
+        const off = i * 16;
+        const x = mats[off + 12];
+        const y = mats[off + 13];
+        const z = mats[off + 14];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+    };
+
     if (activeDirt > 0) {
       const locked = this.vb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.matrices.subarray(0, activeDirt * 16));
       this.vb.unlock();
+      expandBox(this.matrices, activeDirt);
     }
-
-    this.wetMi.instancingCount = activeWet;
     if (activeWet > 0) {
       const locked = this.wetVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.wetMatrices.subarray(0, activeWet * 16));
       this.wetVb.unlock();
+      expandBox(this.wetMatrices, activeWet);
     }
-
-    this.wakeMi.instancingCount = activeWake;
     if (activeWake > 0) {
       const locked = this.wakeVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.wakeMatrices.subarray(0, activeWake * 16));
       this.wakeVb.unlock();
+      expandBox(this.wakeMatrices, activeWake);
+    }
+    if (this.entity.render?.customAabb && Number.isFinite(minX)) {
+      this.entity.render.customAabb.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+      this.entity.render.customAabb.halfExtents.set(
+        (maxX - minX) * 0.5 + 3,
+        (maxY - minY) * 0.5 + 4,
+        (maxZ - minZ) * 0.5 + 3,
+      );
     }
   }
 
@@ -226,6 +261,7 @@ export class TrailBatcher {
     this.mi.instancingCount = 0;
     this.wetMi.instancingCount = 0;
     this.wakeMi.instancingCount = 0;
+    this.entity.enabled = false;
   }
 
   destroy(): void {

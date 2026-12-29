@@ -38,6 +38,14 @@ import { buildFracturedRockGeometry, type RockShapeKind } from './rockGenerator'
 import { createFractalTreeLibrary, type TreeSpecies } from './fractalTreeBuilder';
 import { buildForestWaterfall } from './waterfallBuilder';
 import { DugWaterFlowSystem } from './dugWaterFlow';
+import {
+  fitMatrixBatchBounds,
+  isBoundingBoxInView,
+  isBoxInView,
+  isShadowBoxNeeded,
+  isSphereInView,
+  type ViewCullState,
+} from './viewCulling';
 import type { WindState } from './windSystem';
 import { setSlopeRotationQuat } from '../vehicles/groundSuspension';
 import { getBikeTrackStaticProps, getOffRoadClimbStaticProps } from './bikeTrackAndClimb';
@@ -81,6 +89,7 @@ export interface ForestEnvironment {
   ) => void;
   setAtmosphereTint: (nightFactor: number, fogColor: Color) => void;
   setWaterLowQuality: (low: boolean) => void;
+  updateViewCulling: (view: ViewCullState) => void;
   getNearestRiverPoint: (x: number, z: number, out?: Vec3) => Vec3;
   destroy: () => void;
 }
@@ -117,8 +126,9 @@ function makeInstancedEntity(
     receiveShadows: true,
   });
   if (entity.render) {
-    entity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(1350, 80, 1350));
+    entity.render.customAabb = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 24, 40));
   }
+  entity.enabled = false;
   return { entity, vb, mi, matrices };
 }
 
@@ -132,39 +142,16 @@ function uploadMatrixBatch(
   padY = 14,
 ): void {
   mi.instancingCount = count;
+  if (entity) {
+    entity.enabled = count > 0;
+  }
   if (count <= 0) return;
   const locked = vb.lock() as ArrayBuffer;
   new Float32Array(locked).set(matrices.subarray(0, count * 16));
   vb.unlock();
 
   if (entity?.render?.customAabb) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let minZ = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    let maxZ = -Infinity;
-    for (let i = 0; i < count; i++) {
-      const off = i * 16;
-      const x = matrices[off + 12];
-      const y = matrices[off + 13];
-      const z = matrices[off + 14];
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
-    }
-    const cx = (minX + maxX) * 0.5;
-    const cy = (minY + maxY) * 0.5 + padY * 0.35;
-    const cz = (minZ + maxZ) * 0.5;
-    entity.render.customAabb.center.set(cx, cy, cz);
-    entity.render.customAabb.halfExtents.set(
-      (maxX - minX) * 0.5 + padXZ,
-      (maxY - minY) * 0.5 + padY,
-      (maxZ - minZ) * 0.5 + padXZ,
-    );
+    fitMatrixBatchBounds(matrices, count, entity.render.customAabb, padXZ, padY);
   }
 }
 
@@ -361,41 +348,68 @@ export function buildForestEnvironment(
     });
   }
 
-  // 5. Monotonic Upper Highland Channel + Lower Winding River + Terminal Lake Mesh (shallow green -> deep blue)
+  // 5. Monotonic Upper Highland Channel + Lower Winding River + Terminal Lake Split into Frustum-Culled Chunks
   const pts = getRiverPathPoints();
   const upPts = getUpperRiverPathPoints();
-  const LAKE_SEGS = 24;
-  const upperRibbonVerts = upPts.length * 3;
-  const lowerRibbonVerts = pts.length * 3;
-  const riverVerts = upperRibbonVerts + lowerRibbonVerts + 1 + LAKE_SEGS;
-  const riverPos = new Float32Array(riverVerts * 3);
-  const riverNorm = new Float32Array(riverVerts * 3);
-  const riverUv = new Float32Array(riverVerts * 2);
-  const riverColors = new Uint8Array(riverVerts * 4);
-  const riverIdx = new Uint16Array(
-    (upPts.length - 1) * 12 + (pts.length - 1) * 12 + LAKE_SEGS * 3,
-  );
 
   const shallowCol = new Color().fromString('#489F82');
   const midCol = new Color().fromString('#247282');
   const deepCol = new Color().fromString('#15446B');
   const rapidCol = new Color().fromString('#BFE4EB');
 
-  const writeRibbon = (
+  const waterMat = materials.getToonMaterial({
+    color: '#FFFFFF',
+    vertexColors: true,
+    diffuseMap: textures?.waterTex,
+    tiling: [1.5, 2.2],
+    gloss: 0.92,
+    opacity: 0.84,
+    depthWrite: false,
+    keyTag: textures ? 'forest-river-tex-v2' : 'forest-river-v2',
+  });
+  waterMat.cull = CULLFACE_NONE;
+  waterMat.update();
+
+  const riverRootEntity = new Entity('ForestRiverAndLake');
+  root.addChild(riverRootEntity);
+  const riverChunks: Array<{ entity: Entity; mesh: Mesh; bounds: BoundingBox }> = [];
+
+  const createRiverRibbonChunk = (
+    name: string,
     ribbon: readonly (typeof pts)[number][],
-    baseVertex: number,
-    rOff: number,
-    isUpperRibbon = false,
+    startIdx: number,
+    endIdxInclusive: number,
+    distOffset: number,
+    isUpperRibbon: boolean,
   ): number => {
-    let distAccum = 0;
-    for (let i = 0; i < ribbon.length; i++) {
+    const segLen = endIdxInclusive - startIdx + 1;
+    if (segLen < 2) return distOffset;
+    const vCount = segLen * 3;
+    const pos = new Float32Array(vCount * 3);
+    const norm = new Float32Array(vCount * 3);
+    const uv = new Float32Array(vCount * 2);
+    const col = new Uint8Array(vCount * 4);
+    const idx = new Uint16Array((segLen - 1) * 12);
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    let distAccum = distOffset;
+    let endDist = distOffset;
+
+    for (let li = 0; li < segLen; li++) {
+      const i = startIdx + li;
       const p = ribbon[i];
-      if (i > 0) {
+      if (li > 0) {
         distAccum += Math.hypot(p.x - ribbon[i - 1].x, p.z - ribbon[i - 1].z);
+      }
+      if (li < segLen - 1) {
+        endDist = distAccum + Math.hypot(ribbon[i + 1].x - p.x, ribbon[i + 1].z - p.z);
       }
       const rightX = -p.dirZ;
       const rightZ = p.dirX;
-      // Taper upper river end cleanly right into notched waterfall lip without overhanging wings
       const lipTaper =
         isUpperRibbon && i >= ribbon.length - 4
           ? 1 - (i - (ribbon.length - 4)) / 3
@@ -416,114 +430,157 @@ export function buildForestEnvironment(
               : midCol;
 
       for (let s = 0; s < 3; s++) {
-        const vIdx = baseVertex + i * 3 + s;
-        riverPos[vIdx * 3] = coords[s][0];
-        riverPos[vIdx * 3 + 1] = p.surfaceY;
-        riverPos[vIdx * 3 + 2] = coords[s][1];
-        riverNorm[vIdx * 3 + 1] = 1;
-        riverUv[vIdx * 2] = s * 1.1;
-        riverUv[vIdx * 2 + 1] = distAccum / 14;
+        const vx = coords[s][0];
+        const vy = p.surfaceY;
+        const vz = coords[s][1];
+        if (vx < minX) minX = vx;
+        if (vy < minY) minY = vy;
+        if (vz < minZ) minZ = vz;
+        if (vx > maxX) maxX = vx;
+        if (vy > maxY) maxY = vy;
+        if (vz > maxZ) maxZ = vz;
 
+        const vIdx = li * 3 + s;
+        pos[vIdx * 3] = vx;
+        pos[vIdx * 3 + 1] = vy;
+        pos[vIdx * 3 + 2] = vz;
+        norm[vIdx * 3 + 1] = 1;
+        uv[vIdx * 2] = s * 1.1;
+        uv[vIdx * 2 + 1] = distAccum / 14;
         const c = s === 1 ? centerColor : shallowCol;
-        riverColors[vIdx * 4] = Math.round(c.r * 255);
-        riverColors[vIdx * 4 + 1] = Math.round(c.g * 255);
-        riverColors[vIdx * 4 + 2] = Math.round(c.b * 255);
-        riverColors[vIdx * 4 + 3] = s === 1 ? 225 : 145;
+        col[vIdx * 4] = Math.round(c.r * 255);
+        col[vIdx * 4 + 1] = Math.round(c.g * 255);
+        col[vIdx * 4 + 2] = Math.round(c.b * 255);
+        col[vIdx * 4 + 3] = s === 1 ? 225 : 145;
       }
     }
 
-    for (let i = 0; i < ribbon.length - 1; i++) {
-      const a0 = baseVertex + i * 3;
+    let rOff = 0;
+    for (let li = 0; li < segLen - 1; li++) {
+      const a0 = li * 3;
       const a1 = a0 + 1;
       const a2 = a0 + 2;
       const b0 = a0 + 3;
       const b1 = a0 + 4;
       const b2 = a0 + 5;
-      riverIdx[rOff++] = a0;
-      riverIdx[rOff++] = a1;
-      riverIdx[rOff++] = b0;
-      riverIdx[rOff++] = a1;
-      riverIdx[rOff++] = b1;
-      riverIdx[rOff++] = b0;
-
-      riverIdx[rOff++] = a1;
-      riverIdx[rOff++] = a2;
-      riverIdx[rOff++] = b1;
-      riverIdx[rOff++] = a2;
-      riverIdx[rOff++] = b2;
-      riverIdx[rOff++] = b1;
+      idx[rOff++] = a0;
+      idx[rOff++] = a1;
+      idx[rOff++] = b0;
+      idx[rOff++] = a1;
+      idx[rOff++] = b1;
+      idx[rOff++] = b0;
+      idx[rOff++] = a1;
+      idx[rOff++] = a2;
+      idx[rOff++] = b1;
+      idx[rOff++] = a2;
+      idx[rOff++] = b2;
+      idx[rOff++] = b1;
     }
-    return rOff;
+
+    const mesh = new Mesh(device);
+    mesh.setPositions(pos);
+    mesh.setNormals(norm);
+    mesh.setUvs(0, uv);
+    mesh.setColors32(col);
+    mesh.setIndices(idx);
+    mesh.update(PRIMITIVE_TRIANGLES);
+
+    const bounds = new BoundingBox(
+      new Vec3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5),
+      new Vec3((maxX - minX) * 0.5 + 3, (maxY - minY) * 0.5 + 3.5, (maxZ - minZ) * 0.5 + 3),
+    );
+    const ent = new Entity(name);
+    ent.addComponent('render', {
+      meshInstances: [new MeshInstance(mesh, waterMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    if (ent.render) ent.render.customAabb = bounds;
+    riverRootEntity.addChild(ent);
+    riverChunks.push({ entity: ent, mesh, bounds });
+    return distAccum === endDist ? distAccum : endDist - Math.hypot(
+      ribbon[endIdxInclusive].x - ribbon[endIdxInclusive - 1].x,
+      ribbon[endIdxInclusive].z - ribbon[endIdxInclusive - 1].z,
+    );
   };
 
-  let rIi = writeRibbon(upPts, 0, 0, true);
-  rIi = writeRibbon(pts, upperRibbonVerts, rIi, false);
+  // Upper river in 2 spatial chunks
+  const upSplit = Math.max(2, Math.floor(upPts.length * 0.5));
+  let upDist = createRiverRibbonChunk('UpperRiverChunk_0', upPts, 0, upSplit, 0, true);
+  createRiverRibbonChunk('UpperRiverChunk_1', upPts, upSplit, upPts.length - 1, upDist, true);
 
-  // Add full circular Terminal Lake water disc at (LAKE_CENTER.x, LAKE_CENTER.z)
-  const lakeCenterIdx = upperRibbonVerts + lowerRibbonVerts;
-  riverPos[lakeCenterIdx * 3] = LAKE_CENTER.x;
-  riverPos[lakeCenterIdx * 3 + 1] = LAKE_CENTER.surfaceY;
-  riverPos[lakeCenterIdx * 3 + 2] = LAKE_CENTER.z;
-  riverNorm[lakeCenterIdx * 3 + 1] = 1;
-  riverUv[lakeCenterIdx * 2] = 0.5;
-  riverUv[lakeCenterIdx * 2 + 1] = 0.5;
-  riverColors[lakeCenterIdx * 4] = Math.round(deepCol.r * 255);
-  riverColors[lakeCenterIdx * 4 + 1] = Math.round(deepCol.g * 255);
-  riverColors[lakeCenterIdx * 4 + 2] = Math.round(deepCol.b * 255);
-  riverColors[lakeCenterIdx * 4 + 3] = 235;
-
-  const lakeRad = LAKE_CENTER.radius + 6;
-  for (let s = 0; s < LAKE_SEGS; s++) {
-    const ang = (s / LAKE_SEGS) * Math.PI * 2;
-    const vi = lakeCenterIdx + 1 + s;
-    riverPos[vi * 3] = LAKE_CENTER.x + Math.cos(ang) * lakeRad;
-    riverPos[vi * 3 + 1] = LAKE_CENTER.surfaceY;
-    riverPos[vi * 3 + 2] = LAKE_CENTER.z + Math.sin(ang) * lakeRad;
-    riverNorm[vi * 3 + 1] = 1;
-    riverUv[vi * 2] = Math.cos(ang) * 4;
-    riverUv[vi * 2 + 1] = Math.sin(ang) * 4;
-    riverColors[vi * 4] = Math.round(shallowCol.r * 255);
-    riverColors[vi * 4 + 1] = Math.round(shallowCol.g * 255);
-    riverColors[vi * 4 + 2] = Math.round(shallowCol.b * 255);
-    riverColors[vi * 4 + 3] = 175;
-  }
-  for (let s = 0; s < LAKE_SEGS; s++) {
-    const next = (s + 1) % LAKE_SEGS;
-    riverIdx[rIi++] = lakeCenterIdx;
-    riverIdx[rIi++] = lakeCenterIdx + 1 + next;
-    riverIdx[rIi++] = lakeCenterIdx + 1 + s;
+  // Lower river in 18 compact ~135m chunks along the 2.4km path so tight AABBs never false-cull at endpoints
+  const RIVER_CHUNK_COUNT = 18;
+  let lowDist = 0;
+  for (let ci = 0; ci < RIVER_CHUNK_COUNT; ci++) {
+    const sIdx = Math.floor((ci / RIVER_CHUNK_COUNT) * (pts.length - 1));
+    const eIdx = Math.min(pts.length - 1, Math.floor(((ci + 1) / RIVER_CHUNK_COUNT) * (pts.length - 1)));
+    let stepDist = 0;
+    for (let k = sIdx + 1; k <= eIdx; k++) {
+      stepDist += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
+    }
+    createRiverRibbonChunk(`LowerRiverChunk_${ci}`, pts, sIdx, eIdx, lowDist, false);
+    lowDist += stepDist;
   }
 
-  const riverMesh = new Mesh(device);
-  riverMesh.setPositions(riverPos);
-  riverMesh.setNormals(riverNorm);
-  riverMesh.setUvs(0, riverUv);
-  riverMesh.setColors32(riverColors);
-  riverMesh.setIndices(riverIdx);
-  riverMesh.update(PRIMITIVE_TRIANGLES);
-
-  const waterMat = materials.getToonMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    diffuseMap: textures?.waterTex,
-    tiling: [1.5, 2.2],
-    gloss: 0.92,
-    opacity: 0.84,
-    depthWrite: false,
-    keyTag: textures ? 'forest-river-tex-v2' : 'forest-river-v2',
-  });
-  waterMat.cull = CULLFACE_NONE;
-  waterMat.update();
-  const riverEntity = new Entity('ForestRiverAndLake');
-  riverEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(riverMesh, waterMat)],
-    castShadows: false,
-    receiveShadows: true,
-  });
-  if (riverEntity.render) {
-    riverEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1300, 60, 1300));
+  // Terminal Lake water disc chunk
+  {
+    const LAKE_SEGS = 24;
+    const lakeRad = LAKE_CENTER.radius + 6;
+    const lakePos = new Float32Array((1 + LAKE_SEGS) * 3);
+    const lakeNorm = new Float32Array((1 + LAKE_SEGS) * 3);
+    const lakeUv = new Float32Array((1 + LAKE_SEGS) * 2);
+    const lakeCol = new Uint8Array((1 + LAKE_SEGS) * 4);
+    const lakeIdx = new Uint16Array(LAKE_SEGS * 3);
+    lakePos[0] = LAKE_CENTER.x;
+    lakePos[1] = LAKE_CENTER.surfaceY;
+    lakePos[2] = LAKE_CENTER.z;
+    lakeNorm[1] = 1;
+    lakeUv[0] = 0.5;
+    lakeUv[1] = 0.5;
+    lakeCol[0] = Math.round(deepCol.r * 255);
+    lakeCol[1] = Math.round(deepCol.g * 255);
+    lakeCol[2] = Math.round(deepCol.b * 255);
+    lakeCol[3] = 235;
+    for (let s = 0; s < LAKE_SEGS; s++) {
+      const ang = (s / LAKE_SEGS) * Math.PI * 2;
+      const vi = 1 + s;
+      lakePos[vi * 3] = LAKE_CENTER.x + Math.cos(ang) * lakeRad;
+      lakePos[vi * 3 + 1] = LAKE_CENTER.surfaceY;
+      lakePos[vi * 3 + 2] = LAKE_CENTER.z + Math.sin(ang) * lakeRad;
+      lakeNorm[vi * 3 + 1] = 1;
+      lakeUv[vi * 2] = Math.cos(ang) * 4;
+      lakeUv[vi * 2 + 1] = Math.sin(ang) * 4;
+      lakeCol[vi * 4] = Math.round(shallowCol.r * 255);
+      lakeCol[vi * 4 + 1] = Math.round(shallowCol.g * 255);
+      lakeCol[vi * 4 + 2] = Math.round(shallowCol.b * 255);
+      lakeCol[vi * 4 + 3] = 175;
+      const next = (s + 1) % LAKE_SEGS;
+      lakeIdx[s * 3] = 0;
+      lakeIdx[s * 3 + 1] = 1 + next;
+      lakeIdx[s * 3 + 2] = 1 + s;
+    }
+    const lakeMesh = new Mesh(device);
+    lakeMesh.setPositions(lakePos);
+    lakeMesh.setNormals(lakeNorm);
+    lakeMesh.setUvs(0, lakeUv);
+    lakeMesh.setColors32(lakeCol);
+    lakeMesh.setIndices(lakeIdx);
+    lakeMesh.update(PRIMITIVE_TRIANGLES);
+    const lakeBounds = new BoundingBox(
+      new Vec3(LAKE_CENTER.x, LAKE_CENTER.surfaceY, LAKE_CENTER.z),
+      new Vec3(lakeRad + 2, 2.5, lakeRad + 2),
+    );
+    const lakeEnt = new Entity('TerminalLakeChunk');
+    lakeEnt.addComponent('render', {
+      meshInstances: [new MeshInstance(lakeMesh, waterMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    if (lakeEnt.render) lakeEnt.render.customAabb = lakeBounds;
+    riverRootEntity.addChild(lakeEnt);
+    riverChunks.push({ entity: lakeEnt, mesh: lakeMesh, bounds: lakeBounds });
   }
-  root.addChild(riverEntity);
 
   const dugWaterFlow = new DugWaterFlowSystem(terrain, device, materials, textures);
   terrain.attachWaterFlow(dugWaterFlow);
@@ -545,10 +602,40 @@ export function buildForestEnvironment(
   root.addChild(waterfallSys.cliffEntity);
   root.addChild(waterfallSys.waterEntity);
 
-  // 6b. Rugged Displaced Quarry Cliff Walls (no regular cake slices — varied heights, depths & overhangs)
-  const quarryWallParts: GeometryPart[] = [];
-  const quarryWallLowParts: GeometryPart[] = [];
-  const quarryRubbleParts: GeometryPart[] = [];
+  // 6b. Rugged Displaced Quarry Cliff Walls split into 2 directional spatial chunks (NorthWest vs South)
+  const quarryWallSectorPartsHi: GeometryPart[][] = [[], []];
+  const quarryWallSectorPartsLo: GeometryPart[][] = [[], []];
+  const quarryWallSectorExtents: Array<{
+    minX: number;
+    minY: number;
+    minZ: number;
+    maxX: number;
+    maxY: number;
+    maxZ: number;
+  }> = Array.from({ length: 2 }, () => ({
+    minX: Infinity,
+    minY: Infinity,
+    minZ: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+    maxZ: -Infinity,
+  }));
+  const quarryRubbleSectorParts: GeometryPart[][] = [[], []];
+  const quarryRubbleSectorExtents: Array<{
+    minX: number;
+    minY: number;
+    minZ: number;
+    maxX: number;
+    maxY: number;
+    maxZ: number;
+  }> = Array.from({ length: 2 }, () => ({
+    minX: Infinity,
+    minY: Infinity,
+    minZ: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+    maxZ: -Infinity,
+  }));
 
   // Overlapping asymmetrical crags, buttresses & broken rock shelves framing West / NW / SW quarry arc
   const quarryWalls: Array<{
@@ -608,11 +695,19 @@ export function buildForestEnvironment(
       detailLevel: 'low',
     });
     const embedY = w.x < -38 || w.z < -36 ? wy - 1.55 : wy - 0.75;
-    quarryWallParts.push({
+    const secIdx = w.z < -12 ? 0 : 1;
+    const ext = quarryWallSectorExtents[secIdx];
+    ext.minX = Math.min(ext.minX, w.x - w.sx * 1.4);
+    ext.maxX = Math.max(ext.maxX, w.x + w.sx * 1.4);
+    ext.minY = Math.min(ext.minY, embedY - 1);
+    ext.maxY = Math.max(ext.maxY, embedY + w.sy * 1.6);
+    ext.minZ = Math.min(ext.minZ, w.z - w.sz * 1.4);
+    ext.maxZ = Math.max(ext.maxZ, w.z + w.sz * 1.4);
+    quarryWallSectorPartsHi[secIdx].push({
       geometry: builtHi.geometry,
       transform: trsMatrix(w.x, embedY, w.z, w.pitchDeg, w.yawDeg, 0),
     });
-    quarryWallLowParts.push({
+    quarryWallSectorPartsLo[secIdx].push({
       geometry: builtLo.geometry,
       transform: trsMatrix(w.x, embedY, w.z, w.pitchDeg, w.yawDeg, 0),
     });
@@ -685,7 +780,15 @@ export function buildForestEnvironment(
       mossAmount: 0,
       crackAmount: 0.9,
     });
-    quarryRubbleParts.push({
+    const rSecIdx = rz < 0 ? 0 : 1;
+    const rExt = quarryRubbleSectorExtents[rSecIdx];
+    rExt.minX = Math.min(rExt.minX, rx - rs * 1.5);
+    rExt.maxX = Math.max(rExt.maxX, rx + rs * 1.5);
+    rExt.minY = Math.min(rExt.minY, ry - 1.0);
+    rExt.maxY = Math.max(rExt.maxY, ry + rs + 1.0);
+    rExt.minZ = Math.min(rExt.minZ, rz - rs * 1.5);
+    rExt.maxZ = Math.max(rExt.maxZ, rz + rs * 1.5);
+    quarryRubbleSectorParts[rSecIdx].push({
       geometry: built.geometry,
       transform: trsMatrix(rx, ry - 0.16, rz, 0, rYaw, 0),
     });
@@ -741,8 +844,15 @@ export function buildForestEnvironment(
   const qsRot = new Quat();
   const qsScl = new Vec3();
   const qsMat = new Mat4();
-  let nQuarryScatter = 0;
-  for (let i = 0; i < 120 && nQuarryScatter < MAX_QUARRY_SCATTER; i++) {
+  interface PropPlacement {
+    x: number;
+    y: number;
+    z: number;
+    r: number;
+    m16: Float32Array;
+  }
+  const quarryScatterList: PropPlacement[] = [];
+  for (let i = 0; i < 120 && quarryScatterList.length < MAX_QUARRY_SCATTER; i++) {
     const ang = hash2d(i, 19, 1) * Math.PI * 2;
     const rad = 18.5 + hash2d(i, 23, 2) * 19.5;
     const wx = Math.cos(ang) * rad;
@@ -766,9 +876,11 @@ export function buildForestEnvironment(
     setSlopeRotationQuat(qsRot, qYaw, qPitch, qRoll);
     qsScl.set(sx, sy, sz);
     qsMat.setTRS(qsPos, qsRot, qsScl);
-    quarryScatter.matrices.set(qsMat.data, nQuarryScatter++ * 16);
+    const m16 = new Float32Array(qsMat.data);
+    quarryScatterList.push({ x: wx, y: wy, z: wz, r: Math.max(sx, sz) * 1.2 + 0.6, m16 });
+    quarryScatter.matrices.set(m16, (quarryScatterList.length - 1) * 16);
 
-    const qRockId = `quarry-scatter-${nQuarryScatter}`;
+    const qRockId = `quarry-scatter-${quarryScatterList.length}`;
     const estH = quarryScatterBase.height * sy * 0.85;
     collision.addStaticObstacle(
       CollisionWorld.createRockObbObstacle(
@@ -795,27 +907,56 @@ export function buildForestEnvironment(
       height: estH,
     });
   }
-  uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, nQuarryScatter, quarryScatter.entity, 6, 4);
+  uploadMatrixBatch(quarryScatter.vb, quarryScatter.mi, quarryScatter.matrices, quarryScatterList.length, quarryScatter.entity, 4, 4);
   root.addChild(quarryScatter.entity);
 
-  const quarryWallMeshHi = mergeGeometries(device, quarryWallParts, true);
-  const quarryWallMeshLo = mergeGeometries(device, quarryWallLowParts, true);
-  const quarryWallMi = new MeshInstance(quarryWallMeshHi, boulderMat);
-  const quarryWallsEntity = new Entity('QuarryWallsAndBoulders');
-  quarryWallsEntity.addComponent('render', {
-    meshInstances: [quarryWallMi],
-    castShadows: true,
-    receiveShadows: true,
-  });
-  root.addChild(quarryWallsEntity);
+  const quarryWallSectors: Array<{
+    entity: Entity;
+    mi: MeshInstance;
+    meshHi: Mesh;
+    meshLo: Mesh;
+    bounds: BoundingBox;
+  }> = [];
+  for (let s = 0; s < quarryWallSectorPartsHi.length; s++) {
+    if (quarryWallSectorPartsHi[s].length === 0) continue;
+    const meshHi = mergeGeometries(device, quarryWallSectorPartsHi[s], true);
+    const meshLo = mergeGeometries(device, quarryWallSectorPartsLo[s], true);
+    const ext = quarryWallSectorExtents[s];
+    const bounds = new BoundingBox(
+      new Vec3((ext.minX + ext.maxX) * 0.5, (ext.minY + ext.maxY) * 0.5, (ext.minZ + ext.maxZ) * 0.5),
+      new Vec3((ext.maxX - ext.minX) * 0.5 + 1.5, (ext.maxY - ext.minY) * 0.5 + 1.5, (ext.maxZ - ext.minZ) * 0.5 + 1.5),
+    );
+    const mi = new MeshInstance(meshHi, boulderMat);
+    const ent = new Entity(`QuarryWallsSector_${s}`);
+    ent.addComponent('render', {
+      meshInstances: [mi],
+      castShadows: true,
+      receiveShadows: true,
+    });
+    if (ent.render) ent.render.customAabb = bounds;
+    root.addChild(ent);
+    quarryWallSectors.push({ entity: ent, mi, meshHi, meshLo, bounds });
+  }
 
-  const quarryRubbleEntity = new Entity('QuarryFloorSlabsAndRubble');
-  quarryRubbleEntity.addComponent('render', {
-    meshInstances: [new MeshInstance(mergeGeometries(device, quarryRubbleParts, true), boulderMat)],
-    castShadows: false,
-    receiveShadows: true,
-  });
-  root.addChild(quarryRubbleEntity);
+  const quarryRubbleSectors: Array<{ entity: Entity; mesh: Mesh; bounds: BoundingBox }> = [];
+  for (let s = 0; s < quarryRubbleSectorParts.length; s++) {
+    if (quarryRubbleSectorParts[s].length === 0) continue;
+    const mesh = mergeGeometries(device, quarryRubbleSectorParts[s], true);
+    const ext = quarryRubbleSectorExtents[s];
+    const bounds = new BoundingBox(
+      new Vec3((ext.minX + ext.maxX) * 0.5, (ext.minY + ext.maxY) * 0.5, (ext.minZ + ext.maxZ) * 0.5),
+      new Vec3((ext.maxX - ext.minX) * 0.5 + 1.0, (ext.maxY - ext.minY) * 0.5 + 1.0, (ext.maxZ - ext.minZ) * 0.5 + 1.0),
+    );
+    const ent = new Entity(`QuarryFloorRubbleSector_${s}`);
+    ent.addComponent('render', {
+      meshInstances: [new MeshInstance(mesh, boulderMat)],
+      castShadows: false,
+      receiveShadows: true,
+    });
+    if (ent.render) ent.render.customAabb = bounds;
+    root.addChild(ent);
+    quarryRubbleSectors.push({ entity: ent, mesh, bounds });
+  }
 
   // 6c. Large Heavy-Equipment Drive-In Garage at (-25, -25), Solid Roof + Ramp & Outdoor Haul Paint Apron
   const wsX = WORKSHOP_BOUNDS.centerX;
@@ -1872,6 +2013,13 @@ vec3 getWorldPosition() {
     matrix16: Float32Array;
   }
   const treePlacements: TreePlacement[] = [];
+  const bushPlacements: PropPlacement[] = [];
+  const grassPlacements: PropPlacement[] = [];
+  const reedPlacements: PropPlacement[] = [];
+  const rockBoulderPlacements: PropPlacement[] = [];
+  const rockSlabPlacements: PropPlacement[] = [];
+  const rockChunkPlacements: PropPlacement[] = [];
+  const logPlacements: PropPlacement[] = [];
   const nearCounts = new Array<number>(fractalTrees.variants.length).fill(0);
   const midCounts: Record<TreeSpecies, number> = { pine: 0, oak: 0, birch: 0 };
   const farCounts: Record<TreeSpecies, number> = { pine: 0, oak: 0, birch: 0 };
@@ -1880,8 +2028,33 @@ vec3 getWorldPosition() {
   let currentTileZ = Number.NaN;
   let lastLodX = Number.NaN;
   let lastLodZ = Number.NaN;
+  let lastCullState: ViewCullState | null = null;
+  let lastCullCamX = Number.NaN;
+  let lastCullCamZ = Number.NaN;
+  let lastCullFwdX = Number.NaN;
+  let lastCullFwdY = Number.NaN;
+  let lastCullFwdZ = Number.NaN;
 
-  const updateTreeLodBuckets = (focusX: number, focusZ: number) => {
+  const filterPropBatch = (
+    list: readonly PropPlacement[],
+    batch: ReturnType<typeof makeInstancedEntity>,
+    maxCount: number,
+    view: ViewCullState | null,
+    padXZ: number,
+    padY: number,
+  ) => {
+    let out = 0;
+    for (let i = 0; i < list.length && out < maxCount; i++) {
+      const p = list[i];
+      if (!view || isSphereInView(p.x, p.y, p.z, p.r, view)) {
+        batch.matrices.set(p.m16, out * 16);
+        out++;
+      }
+    }
+    uploadMatrixBatch(batch.vb, batch.mi, batch.matrices, out, batch.entity, padXZ, padY);
+  };
+
+  const updateTreeLodBuckets = (focusX: number, focusZ: number, view: ViewCullState | null = lastCullState) => {
     nearCounts.fill(0);
     midCounts.pine = 0;
     midCounts.oak = 0;
@@ -1904,16 +2077,27 @@ vec3 getWorldPosition() {
       const dz = tp.wz - focusZ;
       const distSq = dx * dx + dz * dz;
       const sp = speciesOrder[tp.speciesIdx];
+      const boundR = 7.2 * tp.scale;
+      const inView = !view || isSphereInView(tp.wx, tp.wy + 4.4 * tp.scale, tp.wz, boundR, view);
 
       if (distSq <= nearRadiusSq) {
-        const poolIdx = tp.speciesIdx * 3 + tp.variantIndex;
-        const n = nearCounts[poolIdx];
-        if (n < MAX_NEAR_VARIANT) {
-          nearTreePools[poolIdx].matrices.set(tp.matrix16, n * 16);
-          nearCounts[poolIdx] = n + 1;
-          continue;
+        const castsShadow = tp.variantIndex === 0 && !lowWaterMode;
+        const needShadow =
+          castsShadow &&
+          view !== null &&
+          isShadowBoxNeeded(tp.wx, tp.wy + 4.4 * tp.scale, tp.wz, 3.6 * tp.scale, 5.2 * tp.scale, 3.6 * tp.scale, view);
+        if (inView || needShadow) {
+          const poolIdx = tp.speciesIdx * 3 + tp.variantIndex;
+          const n = nearCounts[poolIdx];
+          if (n < MAX_NEAR_VARIANT) {
+            nearTreePools[poolIdx].matrices.set(tp.matrix16, n * 16);
+            nearCounts[poolIdx] = n + 1;
+          }
         }
+        continue;
       }
+
+      if (!inView) continue;
 
       if (distSq <= midRadiusSq && midCounts[sp] < MAX_MID_SPECIES) {
         midTreePools[sp].matrices.set(tp.matrix16, midCounts[sp]++ * 16);
@@ -1929,8 +2113,8 @@ vec3 getWorldPosition() {
         nearTreePools[i].matrices,
         nearCounts[i],
         nearTreePools[i].entity,
-        8,
-        14,
+        6,
+        12,
       );
     }
     for (const sp of speciesOrder) {
@@ -1940,8 +2124,8 @@ vec3 getWorldPosition() {
         midTreePools[sp].matrices,
         midCounts[sp],
         midTreePools[sp].entity,
-        10,
-        14,
+        6,
+        12,
       );
       uploadMatrixBatch(
         billboardTreePools[sp].vb,
@@ -1949,23 +2133,34 @@ vec3 getWorldPosition() {
         billboardTreePools[sp].matrices,
         farCounts[sp],
         billboardTreePools[sp].entity,
-        10,
-        14,
+        6,
+        12,
       );
     }
     lastLodX = focusX;
     lastLodZ = focusZ;
   };
 
+  const applyViewFilterToDynamicBatches = (view: ViewCullState | null) => {
+    filterPropBatch(quarryScatterList, quarryScatter, MAX_QUARRY_SCATTER, view, 3, 2);
+    filterPropBatch(bushPlacements, bushes, MAX_BUSHES, view, 3, 3);
+    filterPropBatch(grassPlacements, grass, MAX_GRASS, view, 2, 2);
+    filterPropBatch(reedPlacements, reeds, MAX_REEDS, view, 2, 3);
+    filterPropBatch(rockBoulderPlacements, rockBoulders, MAX_ROCK_BOULDERS, view, 4, 4);
+    filterPropBatch(rockSlabPlacements, rockSlabs, MAX_ROCK_SLABS, view, 4, 4);
+    filterPropBatch(rockChunkPlacements, rockChunks, MAX_ROCK_CHUNKS, view, 4, 4);
+    filterPropBatch(logPlacements, logs, MAX_LOGS, view, 4, 3);
+  };
+
   const populateNearbyProps = (centerTileX: number, centerTileZ: number, focusX = 0, focusZ = 0) => {
     treePlacements.length = 0;
-    let nBush = 0;
-    let nGrass = 0;
-    let nReed = 0;
-    let nRockBoulders = 0;
-    let nRockSlabs = 0;
-    let nRockChunks = 0;
-    let nLog = 0;
+    bushPlacements.length = 0;
+    grassPlacements.length = 0;
+    reedPlacements.length = 0;
+    rockBoulderPlacements.length = 0;
+    rockSlabPlacements.length = 0;
+    rockChunkPlacements.length = 0;
+    logPlacements.length = 0;
     rapidFoamSpots.length = 0;
     const streamedObstacles: StaticObstacle[] = [];
 
@@ -2043,7 +2238,7 @@ vec3 getWorldPosition() {
           if (
             proc.riverDist >= proc.riverHalfW - 0.5 &&
             proc.riverDist <= proc.riverHalfW + 5.5 &&
-            nReed < MAX_REEDS
+            reedPlacements.length < MAX_REEDS
           ) {
             if (terrain.isSoilDisturbedAt?.(wx, wz, 1.8)) continue;
             const rwy = terrain.sampleRawGroundHeight(wx, wz);
@@ -2052,7 +2247,13 @@ vec3 getWorldPosition() {
             const rScl = 0.8 + hash2d(cx, cz, 250 + i) * 0.5;
             tmpScl.set(rScl, rScl, rScl);
             tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-            reeds.matrices.set(tmpMat.data, nReed++ * 16);
+            reedPlacements.push({
+              x: wx,
+              y: rwy + 0.8,
+              z: wz,
+              r: 1.5 * rScl,
+              m16: new Float32Array(tmpMat.data),
+            });
             continue;
           }
 
@@ -2071,10 +2272,13 @@ vec3 getWorldPosition() {
           tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 290 + i) * 360, 0);
           tmpScl.set(scl, scl, scl);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-          if (nGrass < MAX_GRASS) grass.matrices.set(tmpMat.data, nGrass++ * 16);
+          const m16 = new Float32Array(tmpMat.data);
+          if (grassPlacements.length < MAX_GRASS) {
+            grassPlacements.push({ x: wx, y: wy + 0.4, z: wz, r: 1.2 * scl, m16 });
+          }
 
-          if (i < maxBushIdx && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush < MAX_BUSHES) {
-            bushes.matrices.set(tmpMat.data, nBush++ * 16);
+          if (i < maxBushIdx && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && bushPlacements.length < MAX_BUSHES) {
+            bushPlacements.push({ x: wx, y: wy + 0.7, z: wz, r: 1.8 * scl, m16 });
           }
         }
 
@@ -2105,14 +2309,21 @@ vec3 getWorldPosition() {
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
 
           let rockProfile = builtForestBoulder.profile;
-          if (roll < 0.45 && nRockBoulders < MAX_ROCK_BOULDERS) {
-            rockBoulders.matrices.set(tmpMat.data, nRockBoulders++ * 16);
+          const rPlace: PropPlacement = {
+            x: wx,
+            y: wy,
+            z: wz,
+            r: Math.max(sclX, sclZ) * 1.35 + 0.8,
+            m16: new Float32Array(tmpMat.data),
+          };
+          if (roll < 0.45 && rockBoulderPlacements.length < MAX_ROCK_BOULDERS) {
+            rockBoulderPlacements.push(rPlace);
             rockProfile = builtForestBoulder.profile;
-          } else if (roll < 0.72 && nRockSlabs < MAX_ROCK_SLABS) {
-            rockSlabs.matrices.set(tmpMat.data, nRockSlabs++ * 16);
+          } else if (roll < 0.72 && rockSlabPlacements.length < MAX_ROCK_SLABS) {
+            rockSlabPlacements.push(rPlace);
             rockProfile = builtForestSlab.profile;
-          } else if (nRockChunks < MAX_ROCK_CHUNKS) {
-            rockChunks.matrices.set(tmpMat.data, nRockChunks++ * 16);
+          } else if (rockChunkPlacements.length < MAX_ROCK_CHUNKS) {
+            rockChunkPlacements.push(rPlace);
             rockProfile = builtForestChunk.profile;
           } else {
             continue;
@@ -2151,7 +2362,7 @@ vec3 getWorldPosition() {
         // Fallen Logs
         const logPerChunk = lowWaterMode ? 1 : 2;
         for (let i = 0; i < logPerChunk; i++) {
-          if (nLog >= MAX_LOGS) break;
+          if (logPlacements.length >= MAX_LOGS) break;
           if (hash2d(cx, cz, 450 + i) > 0.65) continue;
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 471 + i * 2) * FOREST_CHUNK_WORLD;
@@ -2170,7 +2381,13 @@ vec3 getWorldPosition() {
           tmpRot.setFromEulerAngles(0, yaw, 0);
           tmpScl.set(1, 1, 1);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-          logs.matrices.set(tmpMat.data, nLog++ * 16);
+          logPlacements.push({
+            x: wx,
+            y: wy + 0.3,
+            z: wz,
+            r: 2.8,
+            m16: new Float32Array(tmpMat.data),
+          });
 
           streamedObstacles.push({
             id: `log-${cx}-${cz}-${i}`,
@@ -2187,14 +2404,8 @@ vec3 getWorldPosition() {
       }
     }
 
-    updateTreeLodBuckets(focusX, focusZ);
-    uploadMatrixBatch(bushes.vb, bushes.mi, bushes.matrices, nBush, bushes.entity, 4, 4);
-    uploadMatrixBatch(grass.vb, grass.mi, grass.matrices, nGrass, grass.entity, 4, 4);
-    uploadMatrixBatch(reeds.vb, reeds.mi, reeds.matrices, nReed, reeds.entity, 4, 4);
-    uploadMatrixBatch(rockBoulders.vb, rockBoulders.mi, rockBoulders.matrices, nRockBoulders, rockBoulders.entity, 6, 6);
-    uploadMatrixBatch(rockSlabs.vb, rockSlabs.mi, rockSlabs.matrices, nRockSlabs, rockSlabs.entity, 6, 6);
-    uploadMatrixBatch(rockChunks.vb, rockChunks.mi, rockChunks.matrices, nRockChunks, rockChunks.entity, 6, 6);
-    uploadMatrixBatch(logs.vb, logs.mi, logs.matrices, nLog, logs.entity, 6, 4);
+    updateTreeLodBuckets(focusX, focusZ, lastCullState);
+    applyViewFilterToDynamicBatches(lastCullState);
 
     collision.setStreamedObstacles(streamedObstacles);
   };
@@ -2263,7 +2474,9 @@ vec3 getWorldPosition() {
         sunLightEntity.light.shadowType = low ? SHADOW_PCF1_16F : SHADOW_PCF3_16F;
         sunLightEntity.light.shadowDistance = low ? 34 : 58;
       }
-      quarryWallMi.mesh = low ? quarryWallMeshLo : quarryWallMeshHi;
+      for (const sec of quarryWallSectors) {
+        sec.mi.mesh = low ? sec.meshLo : sec.meshHi;
+      }
       breakableRocks.setDetailLow(low);
       dugWaterFlow.setLowQuality(low);
       waterfallSys.setLowQuality(low);
@@ -2275,7 +2488,67 @@ vec3 getWorldPosition() {
           Number.isFinite(lastLodZ) ? lastLodZ : 0,
         );
       } else if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
-        updateTreeLodBuckets(lastLodX, lastLodZ);
+        updateTreeLodBuckets(lastLodX, lastLodZ, lastCullState);
+      }
+    },
+    updateViewCulling(view: ViewCullState) {
+      lastCullState = view;
+      terrain.updateViewCulling(view);
+      for (let i = 0; i < riverChunks.length; i++) {
+        const rc = riverChunks[i];
+        rc.entity.enabled = isBoundingBoxInView(rc.bounds, view);
+      }
+      for (let s = 0; s < quarryWallSectors.length; s++) {
+        const sec = quarryWallSectors[s];
+        const b = sec.bounds;
+        const inView = isBoundingBoxInView(b, view);
+        const needShadow =
+          !lowWaterMode &&
+          isShadowBoxNeeded(b.center.x, b.center.y, b.center.z, b.halfExtents.x, b.halfExtents.y, b.halfExtents.z, view);
+        sec.entity.enabled = inView || needShadow;
+        sec.mi.castShadow = needShadow;
+      }
+      for (let s = 0; s < quarryRubbleSectors.length; s++) {
+        const sec = quarryRubbleSectors[s];
+        sec.entity.enabled = isBoundingBoxInView(sec.bounds, view);
+      }
+      workstationEntity.enabled =
+        isBoxInView(wsX, wsFloorTopY + wallH * 0.5, wsZ, wsHW + 3, wallH + 2, wsHD + 3, view) ||
+        (!lowWaterMode && isShadowBoxNeeded(wsX, wsFloorTopY + wallH * 0.5, wsZ, wsHW + 3, wallH + 2, wsHD + 3, view));
+      bridgeEntity.enabled =
+        isBoxInView(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z, FOREST_BRIDGE.halfX + 1, 5, FOREST_BRIDGE.halfZ + 1, view) ||
+        (!lowWaterMode && isShadowBoxNeeded(FOREST_BRIDGE.x, FOREST_BRIDGE.deckY, FOREST_BRIDGE.z, FOREST_BRIDGE.halfX + 1, 5, FOREST_BRIDGE.halfZ + 1, view));
+      const nearBikeInView = isBoxInView(-74, 4, -84, 52, 22, 52, view);
+      bikeTrackPropsEntity.enabled = nearBikeInView;
+      bikeTrackRocksEntity.enabled = nearBikeInView;
+      const climbInView = isBoxInView(8, 12, 58, 48, 28, 48, view);
+      offRoadClimbRootsEntity.enabled = climbInView;
+      offRoadClimbRocksEntity.enabled = climbInView;
+
+      const wfInView = isBoxInView(WATERFALL_POS.x, WATERFALL_POS.poolY + 10, WATERFALL_POS.z, 54, 26, 54, view);
+      waterfallSys.cliffEntity.enabled = wfInView;
+      waterfallSys.waterEntity.enabled = wfInView;
+
+      const movedSq =
+        Number.isFinite(lastCullCamX)
+          ? (view.camX - lastCullCamX) ** 2 + (view.camZ - lastCullCamZ) ** 2
+          : Infinity;
+      const dirDot =
+        Number.isFinite(lastCullFwdX)
+          ? view.fwdX * lastCullFwdX + view.fwdY * lastCullFwdY + view.fwdZ * lastCullFwdZ
+          : -1;
+      if (movedSq > 12.25 || dirDot < 0.9968) {
+        lastCullCamX = view.camX;
+        lastCullCamZ = view.camZ;
+        lastCullFwdX = view.fwdX;
+        lastCullFwdY = view.fwdY;
+        lastCullFwdZ = view.fwdZ;
+        updateTreeLodBuckets(
+          Number.isFinite(lastLodX) ? lastLodX : view.camX,
+          Number.isFinite(lastLodZ) ? lastLodZ : view.camZ,
+          view,
+        );
+        applyViewFilterToDynamicBatches(view);
       }
     },
     update(
@@ -2313,19 +2586,21 @@ vec3 getWorldPosition() {
       }
       const distQuarry = Math.hypot(playerX, playerZ);
       const qMax = lowWaterMode ? 150 : 210;
-      workstationEntity.enabled = distQuarry < qMax;
-      quarryScatter.entity.enabled = distQuarry < (lowWaterMode ? 120 : 180);
-      quarryRubbleEntity.enabled = distQuarry < qMax;
-      quarryWallsEntity.enabled = distQuarry < (lowWaterMode ? 175 : 260);
-      const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < (lowWaterMode ? 190 : 280);
-      bikeTrackPropsEntity.enabled = nearBikeTrack;
-      bikeTrackRocksEntity.enabled = nearBikeTrack;
-      const nearOffRoadClimb = Math.hypot(playerX - 8, playerZ - 58) < (lowWaterMode ? 175 : 240);
-      offRoadClimbRootsEntity.enabled = nearOffRoadClimb;
-      offRoadClimbRocksEntity.enabled = nearOffRoadClimb;
+      if (!lastCullState) {
+        workstationEntity.enabled = distQuarry < qMax;
+        quarryScatter.entity.enabled = distQuarry < (lowWaterMode ? 120 : 180);
+        for (const sec of quarryRubbleSectors) sec.entity.enabled = distQuarry < qMax;
+        for (const sec of quarryWallSectors) sec.entity.enabled = distQuarry < (lowWaterMode ? 175 : 260);
+        const nearBikeTrack = Math.hypot(playerX + 74, playerZ + 84) < (lowWaterMode ? 190 : 280);
+        bikeTrackPropsEntity.enabled = nearBikeTrack;
+        bikeTrackRocksEntity.enabled = nearBikeTrack;
+        const nearOffRoadClimb = Math.hypot(playerX - 8, playerZ - 58) < (lowWaterMode ? 175 : 240);
+        offRoadClimbRootsEntity.enabled = nearOffRoadClimb;
+        offRoadClimbRocksEntity.enabled = nearOffRoadClimb;
+        bridgeEntity.enabled =
+          Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < (lowWaterMode ? 180 : 250);
+      }
       breakableRocks.setActiveRange(playerX, playerZ);
-      bridgeEntity.enabled =
-        Math.hypot(playerX - FOREST_BRIDGE.x, playerZ - FOREST_BRIDGE.z) < (lowWaterMode ? 180 : 250);
       dugWaterFlow.step(dt, rainIntensity);
       terrain.flushPendingMeshesIfDue(false);
       waterfallSys.update(
@@ -2354,7 +2629,7 @@ vec3 getWorldPosition() {
         propRefreshCooldown = 0.14;
         populateNearbyProps(currentTileX, currentTileZ, playerX, playerZ);
       } else if (Math.hypot(playerX - lastLodX, playerZ - lastLodZ) > 14) {
-        updateTreeLodBuckets(playerX, playerZ);
+        updateTreeLodBuckets(playerX, playerZ, lastCullState);
       }
 
       // River rock rapid foam sprays (throttled in Low water mode)
@@ -2400,7 +2675,12 @@ vec3 getWorldPosition() {
       quarryScatter.vb.destroy();
       logs.vb.destroy();
       breakableRocks.destroy();
-      riverMesh.destroy();
+      for (const rc of riverChunks) rc.mesh.destroy();
+      for (const ws of quarryWallSectors) {
+        ws.meshHi.destroy();
+        ws.meshLo.destroy();
+      }
+      for (const rs of quarryRubbleSectors) rs.mesh.destroy();
       waterfallSys.destroy();
       terrain.attachWaterFlow(null);
       dugWaterFlow.destroy();

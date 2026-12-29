@@ -23,6 +23,7 @@ import {
 import { PALETTE, hexColor } from '../core/palette';
 import type { ToonMaterialFactory } from '../core/toonMaterial';
 import { aimSpotLightEntity, type VehicleLightingState } from '../vehicles/vehicleLighting';
+import { fitMatrixBatchBounds } from './viewCulling';
 import { getRiverPathPoints } from './forestTerrain';
 
 /**
@@ -406,7 +407,7 @@ export class AtmosphereController {
       receiveShadows: false,
     });
     if (mistEntity.render) {
-      mistEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1400, 80, 1400));
+      mistEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(120, 30, 120));
     }
     this.root.addChild(mistEntity);
   }
@@ -513,9 +514,15 @@ export class AtmosphereController {
         const locked = this.mistVb.lock() as ArrayBuffer;
         new Float32Array(locked).set(this.mistMatrices.subarray(0, count * 16));
         this.mistVb.unlock();
+        const mistEnt = this.mistMi.node as Entity | null;
+        if (mistEnt?.render?.customAabb) {
+          fitMatrixBatchBounds(this.mistMatrices, count, mistEnt.render.customAabb, 36, 12);
+        }
       }
+      if (this.mistMi.node) this.mistMi.node.enabled = count > 0;
     } else {
       this.mistMi.instancingCount = 0;
+      if (this.mistMi.node) this.mistMi.node.enabled = false;
     }
 
     if (this.wsLampEntity.light) {

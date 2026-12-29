@@ -16,6 +16,7 @@ import {
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface } from './terrainTypes';
 import type { WindState } from './windSystem';
+import { fitMatrixBatchBounds } from './viewCulling';
 
 export type RainGrade = 'clear' | 'drizzle' | 'normal' | 'heavy';
 
@@ -191,7 +192,7 @@ export class WeatherSystem {
       receiveShadows: false,
     });
     if (dropEntity.render) {
-      dropEntity.render.customAabb = new BoundingBox(new Vec3(0, 10, 0), new Vec3(1400, 90, 1400));
+      dropEntity.render.customAabb = new BoundingBox(new Vec3(0, 10, 0), new Vec3(36, 22, 36));
     }
     this.root.addChild(dropEntity);
 
@@ -222,7 +223,7 @@ export class WeatherSystem {
       receiveShadows: false,
     });
     if (ringEntity.render) {
-      ringEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(1400, 80, 1400));
+      ringEntity.render.customAabb = new BoundingBox(new Vec3(0, 6, 0), new Vec3(36, 16, 36));
     }
     this.root.addChild(ringEntity);
 
@@ -277,7 +278,7 @@ export class WeatherSystem {
       receiveShadows: false,
     });
     if (leafEntity.render) {
-      leafEntity.render.customAabb = new BoundingBox(new Vec3(0, 12, 0), new Vec3(1400, 90, 1400));
+      leafEntity.render.customAabb = new BoundingBox(new Vec3(0, 12, 0), new Vec3(40, 24, 40));
     }
     this.root.addChild(leafEntity);
 
@@ -416,6 +417,8 @@ export class WeatherSystem {
     if (this.intensity < 0.02) {
       this.dropMi.instancingCount = 0;
       this.ringMi.instancingCount = 0;
+      if (this.dropMi.node) this.dropMi.node.enabled = false;
+      if (this.ringMi.node) this.ringMi.node.enabled = false;
       return;
     }
 
@@ -457,11 +460,16 @@ export class WeatherSystem {
     }
 
     this.dropMi.instancingCount = activeDrops;
+    if (this.dropMi.node) this.dropMi.node.enabled = activeDrops > 0;
     if (activeDrops > 0) {
       this.dropMat.opacity = 0.28 + this.intensity * 0.36;
       const locked = this.dropVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.dropMatrices.subarray(0, activeDrops * 16));
       this.dropVb.unlock();
+      const dropEnt = this.dropMi.node as Entity | null;
+      if (dropEnt?.render?.customAabb) {
+        fitMatrixBatchBounds(this.dropMatrices, activeDrops, dropEnt.render.customAabb, 4, 6);
+      }
     }
 
     // Splash rings around active player/vehicle
@@ -498,10 +506,15 @@ export class WeatherSystem {
     }
 
     this.ringMi.instancingCount = activeRings;
+    if (this.ringMi.node) this.ringMi.node.enabled = activeRings > 0;
     if (activeRings > 0) {
       const locked = this.ringVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.ringMatrices.subarray(0, activeRings * 16));
       this.ringVb.unlock();
+      const ringEnt = this.ringMi.node as Entity | null;
+      if (ringEnt?.render?.customAabb) {
+        fitMatrixBatchBounds(this.ringMatrices, activeRings, ringEnt.render.customAabb, 3, 2);
+      }
     }
   }
 
@@ -572,6 +585,10 @@ export class WeatherSystem {
     const locked = this.leafVb.lock() as ArrayBuffer;
     new Float32Array(locked).set(this.leafMatrices.subarray(0, count * 16));
     this.leafVb.unlock();
+    const leafEnt = this.leafMi.node as Entity | null;
+    if (leafEnt?.render?.customAabb) {
+      fitMatrixBatchBounds(this.leafMatrices, count, leafEnt.render.customAabb, 4, 4);
+    }
   }
 
   destroy(): void {
