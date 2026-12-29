@@ -245,13 +245,15 @@ export class TrailBatcher {
       this.wakeVb.unlock();
       expandBox(this.wakeMatrices, activeWake);
     }
-    if (this.entity.render?.customAabb && Number.isFinite(minX)) {
-      this.entity.render.customAabb.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
-      this.entity.render.customAabb.halfExtents.set(
+    if (this.entity.render) {
+      const box = this.entity.render.customAabb ?? new BoundingBox();
+      box.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+      box.halfExtents.set(
         (maxX - minX) * 0.5 + 3,
         (maxY - minY) * 0.5 + 4,
         (maxZ - minZ) * 0.5 + 3,
       );
+      this.entity.render.customAabb = box;
     }
   }
 

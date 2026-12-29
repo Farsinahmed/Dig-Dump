@@ -1,4 +1,4 @@
-import { BoundingBox, CameraComponent, Vec3 } from 'playcanvas';
+import { BoundingBox, CameraComponent, Entity, Vec3 } from 'playcanvas';
 
 const DEG2RAD = Math.PI / 180;
 
@@ -380,4 +380,22 @@ export function fitMatrixBatchBounds(
     (maxY - minY) * 0.5 + padY,
     (maxZ - minZ) * 0.5 + padXZ,
   );
+}
+
+/**
+ * Updates `outBox` from `count` instance matrices and re-assigns `entity.render.customAabb`
+ * so PlayCanvas's setter updates `mi._customAabb` and invalidates `_aabbVer` for frustum culling.
+ */
+export function syncEntityBoundsFromMatrices(
+  entity: Entity | null | undefined,
+  matrices: Float32Array,
+  count: number,
+  outBox: BoundingBox,
+  padXZ = 4,
+  padY = 6,
+): void {
+  fitMatrixBatchBounds(matrices, count, outBox, padXZ, padY);
+  if (entity?.render) {
+    entity.render.customAabb = outBox;
+  }
 }

@@ -16,7 +16,7 @@ import {
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface } from './terrainTypes';
 import type { WindState } from './windSystem';
-import { fitMatrixBatchBounds } from './viewCulling';
+import { syncEntityBoundsFromMatrices } from './viewCulling';
 
 export type RainGrade = 'clear' | 'drizzle' | 'normal' | 'heavy';
 
@@ -467,8 +467,9 @@ export class WeatherSystem {
       new Float32Array(locked).set(this.dropMatrices.subarray(0, activeDrops * 16));
       this.dropVb.unlock();
       const dropEnt = this.dropMi.node as Entity | null;
-      if (dropEnt?.render?.customAabb) {
-        fitMatrixBatchBounds(this.dropMatrices, activeDrops, dropEnt.render.customAabb, 4, 6);
+      if (dropEnt?.render) {
+        const box = dropEnt.render.customAabb ?? new BoundingBox();
+        syncEntityBoundsFromMatrices(dropEnt, this.dropMatrices, activeDrops, box, 4, 6);
       }
     }
 
@@ -512,8 +513,9 @@ export class WeatherSystem {
       new Float32Array(locked).set(this.ringMatrices.subarray(0, activeRings * 16));
       this.ringVb.unlock();
       const ringEnt = this.ringMi.node as Entity | null;
-      if (ringEnt?.render?.customAabb) {
-        fitMatrixBatchBounds(this.ringMatrices, activeRings, ringEnt.render.customAabb, 3, 2);
+      if (ringEnt?.render) {
+        const box = ringEnt.render.customAabb ?? new BoundingBox();
+        syncEntityBoundsFromMatrices(ringEnt, this.ringMatrices, activeRings, box, 3, 2);
       }
     }
   }
@@ -586,8 +588,9 @@ export class WeatherSystem {
     new Float32Array(locked).set(this.leafMatrices.subarray(0, count * 16));
     this.leafVb.unlock();
     const leafEnt = this.leafMi.node as Entity | null;
-    if (leafEnt?.render?.customAabb) {
-      fitMatrixBatchBounds(this.leafMatrices, count, leafEnt.render.customAabb, 4, 4);
+    if (leafEnt?.render) {
+      const box = leafEnt.render.customAabb ?? new BoundingBox();
+      syncEntityBoundsFromMatrices(leafEnt, this.leafMatrices, count, box, 4, 4);
     }
   }
 

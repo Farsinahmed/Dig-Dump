@@ -6,6 +6,7 @@ import {
   isBoxInView,
   isShadowBoxNeeded,
   isSphereInView,
+  syncEntityBoundsFromMatrices,
   updateViewCullState,
 } from '../src/world/viewCulling';
 
@@ -67,5 +68,36 @@ describe('Step 1: View-based frustum + 15-degree margin culling', () => {
     expect(box.halfExtents.x).toBeCloseTo(7, 4);
     expect(box.halfExtents.y).toBeCloseTo(6, 4);
     expect(box.halfExtents.z).toBeCloseTo(7, 4);
+  });
+
+  it('invokes entity.render.customAabb setter whenever instanced matrices move so PlayCanvas clones updated bounds', () => {
+    // Mirrors PlayCanvas MeshInstance.setCustomAabb which clones the assigned BoundingBox
+    let clonedAabb: BoundingBox | null = null;
+    const renderComp = {
+      get customAabb() {
+        return clonedAabb;
+      },
+      set customAabb(value: BoundingBox | null) {
+        clonedAabb = value ? new BoundingBox(value.center.clone(), value.halfExtents.clone()) : null;
+      },
+    };
+    const fakeEntity = { render: renderComp } as never;
+    const sharedBox = new BoundingBox(new Vec3(0, 8, 0), new Vec3(40, 20, 40));
+    renderComp.customAabb = sharedBox;
+
+    // Move instances far away to (-160, 16, -140) and (-140, 18, -120)
+    const mats = new Float32Array(32);
+    mats[12] = -160; mats[13] = 16; mats[14] = -140;
+    mats[28] = -140; mats[29] = 18; mats[30] = -120;
+
+    syncEntityBoundsFromMatrices(fakeEntity, mats, 2, sharedBox, 3, 4);
+
+    expect(clonedAabb).not.toBeNull();
+    expect(clonedAabb!.center.x).toBeCloseTo(-150, 4);
+    expect(clonedAabb!.center.y).toBeCloseTo(17, 4);
+    expect(clonedAabb!.center.z).toBeCloseTo(-130, 4);
+    expect(clonedAabb!.halfExtents.x).toBeCloseTo(13, 4);
+    expect(clonedAabb!.halfExtents.y).toBeCloseTo(5, 4);
+    expect(clonedAabb!.halfExtents.z).toBeCloseTo(13, 4);
   });
 });

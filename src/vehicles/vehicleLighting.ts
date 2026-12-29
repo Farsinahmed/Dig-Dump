@@ -18,7 +18,7 @@ import {
   VertexFormat,
 } from 'playcanvas';
 import { hexColor } from '../core/palette';
-import { fitMatrixBatchBounds } from '../world/viewCulling';
+import { syncEntityBoundsFromMatrices } from '../world/viewCulling';
 import { mergeGeometries, type GeometryPart } from '../core/geometryBuilder';
 import { setSlopeRotationQuat } from './groundSuspension';
 
@@ -283,6 +283,7 @@ export class CheapBeamBatcher {
   private readonly tmpScl = new Vec3();
   private readonly tmpMat = new Mat4();
   private readonly tmpYawQuat = new Quat();
+  private readonly boundsBox = new BoundingBox();
 
   constructor(device: GraphicsDevice, maxInstances = 8) {
     this.maxInstances = maxInstances;
@@ -394,8 +395,6 @@ export class CheapBeamBatcher {
     const locked = this.vb.lock() as ArrayBuffer;
     new Float32Array(locked).set(this.matrices.subarray(0, this.count * 16));
     this.vb.unlock();
-    if (this.entity.render?.customAabb) {
-      fitMatrixBatchBounds(this.matrices, this.count, this.entity.render.customAabb, 14, 6);
-    }
+    syncEntityBoundsFromMatrices(this.entity, this.matrices, this.count, this.boundsBox, 16, 8);
   }
 }

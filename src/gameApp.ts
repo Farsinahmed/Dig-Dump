@@ -35,12 +35,6 @@ import {
 import { DEFAULT_CELL_SIZE } from './world/terrain';
 import { WindSystem } from './world/windSystem';
 import { ForestTerrain } from './world/forestTerrain';
-import {
-  createEmptyViewCullState,
-  isShadowBoxNeeded,
-  isSphereInView,
-  updateViewCullState,
-} from './world/viewCulling';
 import type { RaycastHit } from './world/terrainTypes';
 import { CursorRing, raycastHaulTruckBox, type CursorMarkerTone } from './world/cursorRing';
 import { CollisionWorld } from './world/collisionWorld';
@@ -158,7 +152,6 @@ export async function startGameApp(
   app.root.addChild(cameraEntity);
   const cameraComp = cameraEntity.camera!;
   cameraComp.frustumCulling = true;
-  const viewCullState = createEmptyViewCullState();
 
   onProgress?.(42, 'Generating materials & terrain...');
   markStage('appInit');
@@ -1267,19 +1260,7 @@ export async function startGameApp(
       );
       particles.step(clampedDt, terrain);
       cameraComp.clearColor = pAtmo.skyHorizon;
-      updateViewCullState(
-        viewCullState,
-        cameraEntity.getPosition(),
-        cameraEntity.forward,
-        cameraComp,
-        canvas.width || window.innerWidth,
-        canvas.height || window.innerHeight,
-        env.sunLightEntity.forward,
-        env.sunLightEntity.light?.shadowDistance ?? 58,
-        15,
-      );
-      env.updateViewCulling(viewCullState);
-      wheelBatcher.flush(viewCullState);
+      wheelBatcher.flush();
       hud.tickToast(rawDt);
       return;
     }
@@ -1818,19 +1799,7 @@ export async function startGameApp(
     );
     const riverNear = env.getNearestRiverPoint(activeTf.position.x, activeTf.position.z);
     const camPosNow = cameraEntity.getPosition();
-    updateViewCullState(
-      viewCullState,
-      camPosNow,
-      cameraEntity.forward,
-      cameraComp,
-      canvas.width || window.innerWidth,
-      canvas.height || window.innerHeight,
-      env.sunLightEntity.forward,
-      env.sunLightEntity.light?.shadowDistance ?? 58,
-      15,
-    );
-    env.updateViewCulling(viewCullState);
-    wheelBatcher.flush(viewCullState);
+    wheelBatcher.flush();
     const windRenderNow = windSystem.getState();
     weather.step(
       rawDt,
@@ -1876,32 +1845,8 @@ export async function startGameApp(
       const vt = v.getTransform();
       const dist = Math.hypot(vt.position.x - camPosNow.x, vt.position.z - camPosNow.z);
       if ('entity' in v && v.entity instanceof Entity) {
-        const vRad =
-          v.id === 'haulTruck'
-            ? 6.5
-            : v.id === 'excavator'
-              ? 5.8
-              : v.id === 'wheelLoader'
-                ? 4.8
-                : v.id === 'player'
-                  ? 1.8
-                  : 3.2;
-        const inV =
-          isAct ||
-          (dist < 265 && isSphereInView(vt.position.x, vt.position.y + 1.5, vt.position.z, vRad, viewCullState));
-        const needS =
-          !inV &&
-          quality !== 'eco' &&
-          isShadowBoxNeeded(
-            vt.position.x,
-            vt.position.y + 1.5,
-            vt.position.z,
-            vRad * 0.75,
-            2.6,
-            vRad * 0.75,
-            viewCullState,
-          );
-        v.entity.enabled = inV || needS;
+        // Never cull the player or nearby vehicles by hand; PlayCanvas frustum culling handles active camera visibility
+        v.entity.enabled = isAct || v.id === 'player' || dist < 360;
       }
       if (v.updateLights) {
         const vMode = v.getLightMode?.() ?? 'off';
@@ -2299,46 +2244,10 @@ export async function startGameApp(
         if (opts.lookAt) {
           cameraEntity.lookAt(opts.lookAt[0], opts.lookAt[1], opts.lookAt[2]);
         }
-        updateViewCullState(
-          viewCullState,
-          cameraEntity.getPosition(),
-          cameraEntity.forward,
-          cameraComp,
-          canvas.width || window.innerWidth,
-          canvas.height || window.innerHeight,
-          env.sunLightEntity.forward,
-          env.sunLightEntity.light?.shadowDistance ?? 58,
-          15,
-        );
-        env.updateViewCulling(viewCullState);
-        wheelBatcher.flush(viewCullState);
+        wheelBatcher.flush();
         for (const v of vehicleManager.getAll()) {
           if ('entity' in v && v.entity instanceof Entity) {
-            const vt = v.getTransform();
-            const vRad =
-              v.id === 'haulTruck'
-                ? 6.5
-                : v.id === 'excavator'
-                  ? 5.8
-                  : v.id === 'wheelLoader'
-                    ? 4.8
-                    : v.id === 'player'
-                      ? 1.8
-                      : 3.2;
-            const inV = isSphereInView(vt.position.x, vt.position.y + 1.5, vt.position.z, vRad, viewCullState);
-            const needS =
-              !inV &&
-              quality !== 'eco' &&
-              isShadowBoxNeeded(
-                vt.position.x,
-                vt.position.y + 1.5,
-                vt.position.z,
-                vRad * 0.75,
-                2.6,
-                vRad * 0.75,
-                viewCullState,
-              );
-            v.entity.enabled = inV || needS;
+            v.entity.enabled = true;
           }
         }
         const dc = app.stats.drawCalls;

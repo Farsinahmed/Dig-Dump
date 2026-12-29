@@ -21,7 +21,7 @@ import type {
 import { sampleBikeTrack, sampleOffRoadClimb, sampleSouthHillsideCorridor } from './bikeTrackAndClimb';
 import { EXCAVATION_CONFIG } from '../vehicles/excavationConfig';
 import { DugWaterFlowSystem, type DugWaterTerrainBridge } from './dugWaterFlow';
-import { isBoundingBoxInView, type ViewCullState } from './viewCulling';
+import type { ViewCullState } from './viewCulling';
 
 export const FOREST_WORLD_SIZE = 2400;
 export const FOREST_HALF_SIZE = 1200;
@@ -1714,21 +1714,19 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
   }
 
   /**
-   * Hides off-screen terrain sub-chunks (40m x 40m) and horizon skirt wings outside
-   * camera view + 15° margin while keeping all terrain physics, digging & water flow intact.
+   * Keeps all active 40m x 40m terrain sub-chunks and directional horizon wings enabled so
+   * PlayCanvas built-in frustum culling handles active-camera visibility cleanly without angle hiding.
    */
-  updateViewCulling(view: ViewCullState): void {
+  updateViewCulling(_view?: ViewCullState): void {
     for (let i = 0; i < this.chunkPool.length; i++) {
       const slot = this.chunkPool[i];
       if (!slot.assignedKey) continue;
       for (let q = 0; q < slot.subChunks.length; q++) {
-        const sub = slot.subChunks[q];
-        sub.entity.enabled = isBoundingBoxInView(sub.bounds, view);
+        slot.subChunks[q].entity.enabled = true;
       }
     }
     for (let w = 0; w < this.horizonWings.length; w++) {
-      const wing = this.horizonWings[w];
-      wing.entity.enabled = isBoundingBoxInView(wing.bounds, view);
+      this.horizonWings[w].entity.enabled = true;
     }
   }
 

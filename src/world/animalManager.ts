@@ -601,7 +601,7 @@ export class AnimalManager {
         const locked = batch.vb.lock() as ArrayBuffer;
         new Float32Array(locked).set(batch.matrices.subarray(0, count * 16));
         batch.vb.unlock();
-        if (entNode?.render?.customAabb) {
+        if (entNode?.render) {
           let minX = Infinity;
           let minY = Infinity;
           let minZ = Infinity;
@@ -620,12 +620,14 @@ export class AnimalManager {
             if (y > maxY) maxY = y;
             if (z > maxZ) maxZ = z;
           }
-          entNode.render.customAabb.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
-          entNode.render.customAabb.halfExtents.set(
+          const box = entNode.render.customAabb ?? new BoundingBox();
+          box.center.set((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+          box.halfExtents.set(
             (maxX - minX) * 0.5 + 3,
             (maxY - minY) * 0.5 + 3,
             (maxZ - minZ) * 0.5 + 3,
           );
+          entNode.render.customAabb = box;
         }
       }
     }

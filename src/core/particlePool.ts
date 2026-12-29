@@ -15,7 +15,7 @@ import {
 import { PALETTE } from './palette';
 import { ToonMaterialFactory } from './toonMaterial';
 import type { TerrainSurface } from '../world/terrainTypes';
-import { fitMatrixBatchBounds } from '../world/viewCulling';
+import { syncEntityBoundsFromMatrices } from '../world/viewCulling';
 
 interface DustParticle {
   x: number;
@@ -90,6 +90,10 @@ export class ParticlePool {
   private readonly dirtEntity: Entity;
   private readonly splashEntity: Entity;
   private readonly bloodEntity: Entity;
+  private readonly dustBounds = new BoundingBox();
+  private readonly dirtBounds = new BoundingBox();
+  private readonly splashBounds = new BoundingBox();
+  private readonly bloodBounds = new BoundingBox();
 
   constructor(device: GraphicsDevice, materials: ToonMaterialFactory) {
     this.root = new Entity('ParticlePoolRoot');
@@ -433,9 +437,7 @@ export class ParticlePool {
       const locked = this.dustVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.dustMatrices.subarray(0, dustCount * 16));
       this.dustVb.unlock();
-      if (this.dustEntity.render?.customAabb) {
-        fitMatrixBatchBounds(this.dustMatrices, dustCount, this.dustEntity.render.customAabb, 3, 3);
-      }
+      syncEntityBoundsFromMatrices(this.dustEntity, this.dustMatrices, dustCount, this.dustBounds, 3, 3);
     }
 
     const dirtCount = this.dirtList.length;
@@ -455,9 +457,7 @@ export class ParticlePool {
       const locked = this.dirtVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.dirtMatrices.subarray(0, dirtCount * 16));
       this.dirtVb.unlock();
-      if (this.dirtEntity.render?.customAabb) {
-        fitMatrixBatchBounds(this.dirtMatrices, dirtCount, this.dirtEntity.render.customAabb, 2, 2);
-      }
+      syncEntityBoundsFromMatrices(this.dirtEntity, this.dirtMatrices, dirtCount, this.dirtBounds, 2, 2);
     }
 
     const splashCount = this.splashList.length;
@@ -480,9 +480,7 @@ export class ParticlePool {
       const locked = this.splashVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.splashMatrices.subarray(0, splashCount * 16));
       this.splashVb.unlock();
-      if (this.splashEntity.render?.customAabb) {
-        fitMatrixBatchBounds(this.splashMatrices, splashCount, this.splashEntity.render.customAabb, 3, 3);
-      }
+      syncEntityBoundsFromMatrices(this.splashEntity, this.splashMatrices, splashCount, this.splashBounds, 3, 3);
     }
 
     const bloodCount = this.bloodList.length;
@@ -502,9 +500,7 @@ export class ParticlePool {
       const locked = this.bloodVb.lock() as ArrayBuffer;
       new Float32Array(locked).set(this.bloodMatrices.subarray(0, bloodCount * 16));
       this.bloodVb.unlock();
-      if (this.bloodEntity.render?.customAabb) {
-        fitMatrixBatchBounds(this.bloodMatrices, bloodCount, this.bloodEntity.render.customAabb, 2, 2);
-      }
+      syncEntityBoundsFromMatrices(this.bloodEntity, this.bloodMatrices, bloodCount, this.bloodBounds, 2, 2);
     }
   }
 

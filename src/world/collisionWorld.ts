@@ -17,7 +17,7 @@ import { PALETTE } from '../core/palette';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { TerrainSurface, ProtectedFootprint, CircleFootprint, ObbFootprint } from './terrainTypes';
 import type { RockColliderProfile } from './rockGenerator';
-import { fitMatrixBatchBounds } from './viewCulling';
+import { syncEntityBoundsFromMatrices } from './viewCulling';
 
 export interface RockInstanceSurface {
   originX: number;
@@ -1603,8 +1603,9 @@ export class CollisionWorld {
     new Float32Array(locked).set(matrices);
     vb.unlock();
     const propEnt = mi?.node as Entity | null;
-    if (propEnt?.render?.customAabb) {
-      fitMatrixBatchBounds(matrices, list.length, propEnt.render.customAabb, 3, 2);
+    if (propEnt?.render) {
+      const box = propEnt.render.customAabb ?? new BoundingBox();
+      syncEntityBoundsFromMatrices(propEnt, matrices, list.length, box, 3, 2);
     }
   }
 
