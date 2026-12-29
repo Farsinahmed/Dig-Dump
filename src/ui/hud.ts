@@ -18,7 +18,11 @@ import { BUILD_VERSION } from '../version';
 import { renderWorldMapCanvas, type MapVehicleMarker } from './mapRenderer';
 import type { ModifiedMapCell } from '../world/terrainTypes';
 
-export type QualityPreset = 'high' | 'eco';
+import {
+  normalizeQualityPreset,
+  type QualityPreset,
+} from '../core/graphicsConfig';
+export type { QualityPreset };
 
 export interface HudCallbacks {
   onSelectVehicle: (id: VehicleId) => void;
@@ -27,7 +31,7 @@ export interface HudCallbacks {
   onToggleLights: () => void;
   onReturnToBase: () => void;
   onReturnToMainMenu?: () => void;
-  onToggleQuality: () => void;
+  onSelectQuality: (preset: QualityPreset) => void;
   onToggleMute: () => void;
   onVolumeChange: (bus: AudioBus, value: number) => void;
   onToggleTouch: (enabled: boolean) => void;
@@ -109,7 +113,9 @@ export class HudController {
   private readonly settingsLightsBtn: HTMLButtonElement;
   private readonly settingsLightsLabel: HTMLElement;
   private readonly settingsBrakeBtn: HTMLButtonElement;
-  private readonly settingsQualityBtn: HTMLButtonElement;
+  private readonly settingsQualityLowBtn: HTMLButtonElement;
+  private readonly settingsQualityMedBtn: HTMLButtonElement;
+  private readonly settingsQualityHighBtn: HTMLButtonElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
   private readonly settingsTouchBtn: HTMLButtonElement;
   private readonly settingsStatsBtn: HTMLButtonElement;
@@ -431,7 +437,11 @@ export class HudController {
             <div class="settings-section-title">Graphics &amp; Display</div>
             <div class="settings-row">
               <span>Quality Preset</span>
-              <button type="button" class="hud-btn" id="btn-quality">High</button>
+              <div class="settings-btn-row" role="group" aria-label="Graphics Quality">
+                <button type="button" class="hud-btn" id="btn-quality-low" data-quality="low">Low</button>
+                <button type="button" class="hud-btn" id="btn-quality-medium" data-quality="medium">Medium</button>
+                <button type="button" class="hud-btn" id="btn-quality-high" data-quality="high">High</button>
+              </div>
             </div>
             <div class="settings-row">
               <span>Touch Controls</span>
@@ -488,7 +498,9 @@ export class HudController {
     this.settingsLightsBtn = document.getElementById('btn-lights') as HTMLButtonElement;
     this.settingsLightsLabel = document.getElementById('settings-lights-label')!;
     this.settingsBrakeBtn = document.getElementById('btn-brake') as HTMLButtonElement;
-    this.settingsQualityBtn = document.getElementById('btn-quality') as HTMLButtonElement;
+    this.settingsQualityLowBtn = document.getElementById('btn-quality-low') as HTMLButtonElement;
+    this.settingsQualityMedBtn = document.getElementById('btn-quality-medium') as HTMLButtonElement;
+    this.settingsQualityHighBtn = document.getElementById('btn-quality-high') as HTMLButtonElement;
     this.settingsMuteBtn = document.getElementById('btn-mute') as HTMLButtonElement;
     this.settingsTouchBtn = document.getElementById('btn-touch-toggle') as HTMLButtonElement;
     this.settingsStatsBtn = document.getElementById('btn-show-stats') as HTMLButtonElement;
@@ -536,7 +548,9 @@ export class HudController {
       this.setSettingsOpen(false);
       callbacks.onReturnToMainMenu?.();
     });
-    this.settingsQualityBtn.addEventListener('click', callbacks.onToggleQuality);
+    this.settingsQualityLowBtn.addEventListener('click', () => callbacks.onSelectQuality('low'));
+    this.settingsQualityMedBtn.addEventListener('click', () => callbacks.onSelectQuality('medium'));
+    this.settingsQualityHighBtn.addEventListener('click', () => callbacks.onSelectQuality('high'));
     this.settingsMuteBtn.addEventListener('click', callbacks.onToggleMute);
     const wireSlider = (el: HTMLInputElement, bus: AudioBus) => {
       el.addEventListener('input', () => {
@@ -907,7 +921,7 @@ export class HudController {
       this.photoFovEl.value = String(Math.round(settings.fov));
       this.photoDofElInput.value = String(Math.round(settings.dof * 100));
       this.photoFilterEl.value = settings.filter;
-      const dofAllowed = quality === 'high';
+      const dofAllowed = normalizeQualityPreset(quality) === 'high';
       this.photoDofRowEl.style.display = dofAllowed ? 'flex' : 'none';
       const blurPx = dofAllowed ? settings.dof * 5.5 : 0;
       this.photoDofEl.style.backdropFilter = blurPx > 0.1 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
@@ -969,8 +983,10 @@ export class HudController {
     this.speedValEl.textContent = String(Math.round(state.speedKmh));
     this.hintEl.textContent = applyBindingsToHint(state.hint, this.keyBindings);
 
-    this.settingsQualityBtn.textContent = state.quality === 'eco' ? 'Low' : 'High';
-    this.settingsQualityBtn.classList.toggle('active', state.quality === 'eco');
+    const normQual = normalizeQualityPreset(state.quality);
+    this.settingsQualityLowBtn.classList.toggle('active', normQual === 'low');
+    this.settingsQualityMedBtn.classList.toggle('active', normQual === 'medium');
+    this.settingsQualityHighBtn.classList.toggle('active', normQual === 'high');
     this.settingsMuteBtn.textContent = state.muted ? 'Muted' : 'Sound: On';
     this.settingsMuteBtn.classList.toggle('active', !state.muted);
     this.settingsTouchBtn.textContent = state.touchEnabled ? 'On' : 'Off';

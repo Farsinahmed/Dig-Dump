@@ -27,6 +27,12 @@ import {
   VertexFormat,
 } from 'playcanvas';
 import { PALETTE, hexColor } from '../core/palette';
+import {
+  getGraphicsProfile,
+  normalizeQualityPreset,
+  type LegacyQualityPreset,
+  type QualityPreset,
+} from '../core/graphicsConfig';
 import { ToonMaterialFactory } from '../core/toonMaterial';
 import type { ProceduralTextureBank } from '../core/textureAtlas';
 import { mergeGeometries, trsMatrix, type GeometryPart } from '../core/geometryBuilder';
@@ -81,6 +87,7 @@ export interface ForestEnvironment {
     wind?: WindState,
   ) => void;
   setAtmosphereTint: (nightFactor: number, fogColor: Color) => void;
+  setQualityPreset: (preset: LegacyQualityPreset) => void;
   setWaterLowQuality: (low: boolean) => void;
   getNearestRiverPoint: (x: number, z: number, out?: Vec3) => Vec3;
   destroy: () => void;
@@ -160,6 +167,7 @@ export function buildForestEnvironment(
   textures?: ProceduralTextureBank,
 ): ForestEnvironment {
   const root = new Entity('ForestEnvironmentRoot');
+  let qualityPreset: QualityPreset = 'high';
   let lowWaterMode = false;
   let mistTimer = 0;
 
@@ -496,7 +504,7 @@ export function buildForestEnvironment(
   createRiverRibbonChunk('UpperRiverChunk_1', upPts, upSplit, upPts.length - 1, upDist, true);
 
   // Lower river in 18 compact ~135m chunks along the 2.4km path so tight AABBs never false-cull at endpoints
-  const RIVER_CHUNK_COUNT = 18;
+  const RIVER_CHUNK_COUNT = 10;
   let lowDist = 0;
   for (let ci = 0; ci < RIVER_CHUNK_COUNT; ci++) {
     const sIdx = Math.floor((ci / RIVER_CHUNK_COUNT) * (pts.length - 1));
@@ -606,7 +614,7 @@ export function buildForestEnvironment(
     maxY: -Infinity,
     maxZ: -Infinity,
   }));
-  const quarryRubbleSectorParts: GeometryPart[][] = [[], []];
+  const quarryRubbleSectorParts: GeometryPart[][] = [[]];
   const quarryRubbleSectorExtents: Array<{
     minX: number;
     minY: number;
@@ -614,14 +622,16 @@ export function buildForestEnvironment(
     maxX: number;
     maxY: number;
     maxZ: number;
-  }> = Array.from({ length: 2 }, () => ({
-    minX: Infinity,
-    minY: Infinity,
-    minZ: Infinity,
-    maxX: -Infinity,
-    maxY: -Infinity,
-    maxZ: -Infinity,
-  }));
+  }> = [
+    {
+      minX: Infinity,
+      minY: Infinity,
+      minZ: Infinity,
+      maxX: -Infinity,
+      maxY: -Infinity,
+      maxZ: -Infinity,
+    },
+  ];
 
   // Overlapping asymmetrical crags, buttresses & broken rock shelves framing West / NW / SW quarry arc
   const quarryWalls: Array<{
@@ -766,7 +776,7 @@ export function buildForestEnvironment(
       mossAmount: 0,
       crackAmount: 0.9,
     });
-    const rSecIdx = rz < 0 ? 0 : 1;
+    const rSecIdx = 0;
     const rExt = quarryRubbleSectorExtents[rSecIdx];
     rExt.minX = Math.min(rExt.minX, rx - rs * 1.5);
     rExt.maxX = Math.max(rExt.maxX, rx + rs * 1.5);
@@ -805,8 +815,18 @@ export function buildForestEnvironment(
     });
   }
 
-  // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, clear of bays/paths/dig piles)
-  const quarryScatterBase = buildFracturedRockGeometry({
+  // Hardware-instanced cluster & scattered quarry stones (~64 stones, 1 draw call, High/Low LOD swap)
+  const quarryScatterBaseHi = buildFracturedRockGeometry({
+    kind: 'sharpChunk',
+    seed: 5511,
+    scaleX: 0.72,
+    scaleY: 0.56,
+    scaleZ: 0.68,
+    mossAmount: 0,
+    crackAmount: 0.94,
+    detailLevel: 'high',
+  });
+  const quarryScatterBaseLo = buildFracturedRockGeometry({
     kind: 'sharpChunk',
     seed: 5511,
     scaleX: 0.72,
@@ -816,7 +836,9 @@ export function buildForestEnvironment(
     crackAmount: 0.94,
     detailLevel: 'low',
   });
-  const quarryScatterMesh = mergeGeometries(device, [{ geometry: quarryScatterBase.geometry }], true);
+  const quarryScatterBase = quarryScatterBaseHi;
+  const quarryScatterMesh = mergeGeometries(device, [{ geometry: quarryScatterBaseHi.geometry }], true);
+  const quarryScatterMeshLo = mergeGeometries(device, [{ geometry: quarryScatterBaseLo.geometry }], true);
   const MAX_QUARRY_SCATTER = 72;
   const quarryScatter = makeInstancedEntity(
     device,
@@ -1877,7 +1899,7 @@ vec3 getWorldPosition() {
     ],
     true,
   );
-  // 3 distinct fractured grey forest rock pools (weathered/blocky mossy boulders, slabs/outcrops, sharp rubble)
+  // 3 distinct fractured grey forest rock pools (High + Low LOD meshes swapped by camera distance & quality)
   const builtForestBoulder = buildFracturedRockGeometry({
     kind: 'weatheredBoulder',
     seed: 6101,
@@ -1885,6 +1907,16 @@ vec3 getWorldPosition() {
     scaleY: 0.95,
     scaleZ: 1.0,
     mossAmount: 0.45,
+    detailLevel: 'high',
+  });
+  const builtForestBoulderLo = buildFracturedRockGeometry({
+    kind: 'weatheredBoulder',
+    seed: 6101,
+    scaleX: 1.05,
+    scaleY: 0.95,
+    scaleZ: 1.0,
+    mossAmount: 0.45,
+    detailLevel: 'low',
   });
   const builtForestSlab = buildFracturedRockGeometry({
     kind: 'stackedSlabs',
@@ -1893,6 +1925,16 @@ vec3 getWorldPosition() {
     scaleY: 0.9,
     scaleZ: 0.95,
     mossAmount: 0.35,
+    detailLevel: 'high',
+  });
+  const builtForestSlabLo = buildFracturedRockGeometry({
+    kind: 'stackedSlabs',
+    seed: 6202,
+    scaleX: 1.0,
+    scaleY: 0.9,
+    scaleZ: 0.95,
+    mossAmount: 0.35,
+    detailLevel: 'low',
   });
   const builtForestChunk = buildFracturedRockGeometry({
     kind: 'sharpChunk',
@@ -1901,11 +1943,24 @@ vec3 getWorldPosition() {
     scaleY: 0.72,
     scaleZ: 0.78,
     mossAmount: 0.25,
+    detailLevel: 'high',
+  });
+  const builtForestChunkLo = buildFracturedRockGeometry({
+    kind: 'sharpChunk',
+    seed: 6303,
+    scaleX: 0.82,
+    scaleY: 0.72,
+    scaleZ: 0.78,
+    mossAmount: 0.25,
+    detailLevel: 'low',
   });
 
   const rockBoulderMesh = mergeGeometries(device, [{ geometry: builtForestBoulder.geometry }], true);
+  const rockBoulderMeshLo = mergeGeometries(device, [{ geometry: builtForestBoulderLo.geometry }], true);
   const rockSlabMesh = mergeGeometries(device, [{ geometry: builtForestSlab.geometry }], true);
+  const rockSlabMeshLo = mergeGeometries(device, [{ geometry: builtForestSlabLo.geometry }], true);
   const rockChunkMesh = mergeGeometries(device, [{ geometry: builtForestChunk.geometry }], true);
+  const rockChunkMeshLo = mergeGeometries(device, [{ geometry: builtForestChunkLo.geometry }], true);
 
   const logMesh = mergeGeometries(
     device,
@@ -1925,16 +1980,16 @@ vec3 getWorldPosition() {
     true,
   );
 
-  const MAX_NEAR_VARIANT = 36;
-  const MAX_MID_SEC = 56;
-  const MAX_FAR_SEC = 90;
-  const MAX_BUSH_SEC = 72;
-  const MAX_GRASS_SEC = 104;
-  const MAX_REED_SEC = 56;
-  const MAX_BOULDER_SEC = 28;
-  const MAX_SLAB_SEC = 22;
-  const MAX_CHUNK_SEC = 24;
-  const MAX_LOG_SEC = 28;
+  const MAX_NEAR_VARIANT = 54;
+  const MAX_MID_HALF = 112;
+  const MAX_FAR_HALF = 180;
+  const MAX_BUSH_HALF = 144;
+  const MAX_GRASS_HALF = 208;
+  const MAX_REED_HALF = 112;
+  const MAX_BOULDER_HALF = 56;
+  const MAX_SLAB_HALF = 44;
+  const MAX_CHUNK_HALF = 48;
+  const MAX_LOG_HALF = 56;
 
   type InstancedBatch = ReturnType<typeof makeInstancedEntity>;
   const makeSectorBatches = (
@@ -1942,10 +1997,11 @@ vec3 getWorldPosition() {
     mesh: Mesh,
     mat: ReturnType<ToonMaterialFactory['getToonMaterial']>,
     maxPerSector: number,
+    sectorCount = 4,
     castShadows = false,
   ): InstancedBatch[] => {
     const list: InstancedBatch[] = [];
-    for (let q = 0; q < 4; q++) {
+    for (let q = 0; q < sectorCount; q++) {
       const b = makeInstancedEntity(device, `${name}_S${q}`, mesh, mat, maxPerSector, castShadows);
       root.addChild(b.entity);
       list.push(b);
@@ -1967,23 +2023,23 @@ vec3 getWorldPosition() {
   });
   const speciesOrder: readonly TreeSpecies[] = ['pine', 'oak', 'birch'];
   const midTreeSectors: Record<TreeSpecies, InstancedBatch[]> = {
-    pine: makeSectorBatches('FractalTreeMid-pine', fractalTrees.midMeshes.pine, fractalTrees.treeMat, MAX_MID_SEC),
-    oak: makeSectorBatches('FractalTreeMid-oak', fractalTrees.midMeshes.oak, fractalTrees.treeMat, MAX_MID_SEC),
-    birch: makeSectorBatches('FractalTreeMid-birch', fractalTrees.midMeshes.birch, fractalTrees.treeMat, MAX_MID_SEC),
+    pine: makeSectorBatches('FractalTreeMid-pine', fractalTrees.midMeshes.pine, fractalTrees.treeMat, MAX_MID_HALF, 2),
+    oak: makeSectorBatches('FractalTreeMid-oak', fractalTrees.midMeshes.oak, fractalTrees.treeMat, MAX_MID_HALF, 2),
+    birch: makeSectorBatches('FractalTreeMid-birch', fractalTrees.midMeshes.birch, fractalTrees.treeMat, MAX_MID_HALF, 2),
   };
   const billboardTreeSectors: Record<TreeSpecies, InstancedBatch[]> = {
-    pine: makeSectorBatches('FractalTreeBillboard-pine', fractalTrees.billboardMeshes.pine, fractalTrees.billboardMat, MAX_FAR_SEC),
-    oak: makeSectorBatches('FractalTreeBillboard-oak', fractalTrees.billboardMeshes.oak, fractalTrees.billboardMat, MAX_FAR_SEC),
-    birch: makeSectorBatches('FractalTreeBillboard-birch', fractalTrees.billboardMeshes.birch, fractalTrees.billboardMat, MAX_FAR_SEC),
+    pine: makeSectorBatches('FractalTreeBillboard-pine', fractalTrees.billboardMeshes.pine, fractalTrees.billboardMat, MAX_FAR_HALF, 2),
+    oak: makeSectorBatches('FractalTreeBillboard-oak', fractalTrees.billboardMeshes.oak, fractalTrees.billboardMat, MAX_FAR_HALF, 2),
+    birch: makeSectorBatches('FractalTreeBillboard-birch', fractalTrees.billboardMeshes.birch, fractalTrees.billboardMat, MAX_FAR_HALF, 2),
   };
 
-  const bushSectors = makeSectorBatches('ForestBushes', bushMesh, leafTexMat, MAX_BUSH_SEC);
-  const grassSectors = makeSectorBatches('ForestGrass', grassMesh, grassWindMat, MAX_GRASS_SEC);
-  const reedSectors = makeSectorBatches('RiverBankReeds', reedMesh, grassWindMat, MAX_REED_SEC);
-  const rockBoulderSectors = makeSectorBatches('ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_BOULDER_SEC);
-  const rockSlabSectors = makeSectorBatches('ForestRockSlabs', rockSlabMesh, boulderMat, MAX_SLAB_SEC);
-  const rockChunkSectors = makeSectorBatches('ForestRockChunks', rockChunkMesh, boulderMat, MAX_CHUNK_SEC);
-  const logSectors = makeSectorBatches('ForestLogs', logMesh, treeTexMat, MAX_LOG_SEC);
+  const bushSectors = makeSectorBatches('ForestBushes', bushMesh, leafTexMat, MAX_BUSH_HALF, 2);
+  const grassSectors = makeSectorBatches('ForestGrass', grassMesh, grassWindMat, MAX_GRASS_HALF, 2);
+  const reedSectors = makeSectorBatches('RiverBankReeds', reedMesh, grassWindMat, MAX_REED_HALF, 2);
+  const rockBoulderSectors = makeSectorBatches('ForestRockBoulders', rockBoulderMesh, boulderMat, MAX_BOULDER_HALF, 2);
+  const rockSlabSectors = makeSectorBatches('ForestRockSlabs', rockSlabMesh, boulderMat, MAX_SLAB_HALF, 2);
+  const rockChunkSectors = makeSectorBatches('ForestRockChunks', rockChunkMesh, boulderMat, MAX_CHUNK_HALF, 2);
+  const logSectors = makeSectorBatches('ForestLogs', logMesh, treeTexMat, MAX_LOG_HALF, 2);
 
   const tmpMat = new Mat4();
   const tmpPos = new Vec3();
@@ -2001,20 +2057,30 @@ vec3 getWorldPosition() {
     yaw: number;
     speciesIdx: number;
     variantIndex: number;
+    halfIdx: number;
     sectorIdx: number;
     matrix16: Float32Array;
   }
   const treePlacements: TreePlacement[] = [];
   const nearCounts = new Array<number>(fractalTrees.variants.length).fill(0);
-  const midSecCounts: Record<TreeSpecies, [number, number, number, number]> = {
-    pine: [0, 0, 0, 0],
-    oak: [0, 0, 0, 0],
-    birch: [0, 0, 0, 0],
+  const midSecCounts: Record<TreeSpecies, [number, number]> = {
+    pine: [0, 0],
+    oak: [0, 0],
+    birch: [0, 0],
   };
-  const farSecCounts: Record<TreeSpecies, [number, number, number, number]> = {
-    pine: [0, 0, 0, 0],
-    oak: [0, 0, 0, 0],
-    birch: [0, 0, 0, 0],
+  const farSecCounts: Record<TreeSpecies, [number, number]> = {
+    pine: [0, 0],
+    oak: [0, 0],
+    birch: [0, 0],
+  };
+  const forestRockCenters: {
+    boulder: [{ x: number; z: number; n: number }, { x: number; z: number; n: number }];
+    slab: [{ x: number; z: number; n: number }, { x: number; z: number; n: number }];
+    chunk: [{ x: number; z: number; n: number }, { x: number; z: number; n: number }];
+  } = {
+    boulder: [{ x: 0, z: 0, n: 0 }, { x: 0, z: 0, n: 0 }],
+    slab: [{ x: 0, z: 0, n: 0 }, { x: 0, z: 0, n: 0 }],
+    chunk: [{ x: 0, z: 0, n: 0 }, { x: 0, z: 0, n: 0 }],
   };
 
   let currentTileX = Number.NaN;
@@ -2022,18 +2088,48 @@ vec3 getWorldPosition() {
   let lastLodX = Number.NaN;
   let lastLodZ = Number.NaN;
 
+  const updateRockLods = (focusX: number, focusZ: number) => {
+    const prof = getGraphicsProfile(qualityPreset);
+    const lodDist = prof.rockLowLodDistance;
+    const distQuarry = Math.hypot(focusX, focusZ);
+    const forceLow = lodDist <= 0;
+    quarryScatter.mi.mesh = forceLow || distQuarry > lodDist ? quarryScatterMeshLo : quarryScatterMesh;
+    for (const sec of quarryWallSectors) {
+      sec.mi.mesh = forceLow || distQuarry > lodDist + 14 ? sec.meshLo : sec.meshHi;
+    }
+    const swapPair = (
+      batches: InstancedBatch[],
+      centers: [{ x: number; z: number; n: number }, { x: number; z: number; n: number }],
+      hiMesh: Mesh,
+      loMesh: Mesh,
+    ) => {
+      for (let h = 0; h < 2; h++) {
+        const c = centers[h];
+        if (c.n <= 0) continue;
+        const avgX = c.x / c.n;
+        const avgZ = c.z / c.n;
+        const useLow = forceLow || Math.hypot(focusX - avgX, focusZ - avgZ) > lodDist;
+        batches[h].mi.mesh = useLow ? loMesh : hiMesh;
+      }
+    };
+    swapPair(rockBoulderSectors, forestRockCenters.boulder, rockBoulderMesh, rockBoulderMeshLo);
+    swapPair(rockSlabSectors, forestRockCenters.slab, rockSlabMesh, rockSlabMeshLo);
+    swapPair(rockChunkSectors, forestRockCenters.chunk, rockChunkMesh, rockChunkMeshLo);
+  };
+
   const updateTreeLodBuckets = (focusX: number, focusZ: number) => {
+    const prof = getGraphicsProfile(qualityPreset);
     nearCounts.fill(0);
     for (const sp of speciesOrder) {
       midSecCounts[sp].fill(0);
       farSecCounts[sp].fill(0);
     }
 
-    // Smooth LOD thresholds everywhere with no missing trees and PlayCanvas native per-sector frustum culling
-    const nearRadius = lowWaterMode ? 0 : 44;
-    const midRadius = lowWaterMode ? 52 : 112;
+    const nearRadius = prof.treeNearRadius;
+    const midRadius = prof.treeMidRadius;
     const nearRadiusSq = nearRadius * nearRadius;
     const midRadiusSq = midRadius * midRadius;
+    const collapseAllVariants = qualityPreset === 'medium';
 
     for (let i = 0; i < treePlacements.length; i++) {
       const tp = treePlacements[i];
@@ -2041,10 +2137,11 @@ vec3 getWorldPosition() {
       const dz = tp.wz - focusZ;
       const distSq = dx * dx + dz * dz;
       const sp = speciesOrder[tp.speciesIdx];
-      const q = tp.sectorIdx;
+      const h = tp.halfIdx;
 
-      if (distSq <= nearRadiusSq) {
-        const poolIdx = tp.speciesIdx * 3 + tp.variantIndex;
+      if (nearRadius > 0 && distSq <= nearRadiusSq) {
+        const vIdx = collapseAllVariants ? 0 : tp.variantIndex % 2;
+        const poolIdx = tp.speciesIdx * 3 + vIdx;
         const n = nearCounts[poolIdx];
         if (n < MAX_NEAR_VARIANT) {
           nearTreePools[poolIdx].matrices.set(tp.matrix16, n * 16);
@@ -2053,10 +2150,10 @@ vec3 getWorldPosition() {
         }
       }
 
-      if (distSq <= midRadiusSq && midSecCounts[sp][q] < MAX_MID_SEC) {
-        midTreeSectors[sp][q].matrices.set(tp.matrix16, midSecCounts[sp][q]++ * 16);
-      } else if (farSecCounts[sp][q] < MAX_FAR_SEC) {
-        billboardTreeSectors[sp][q].matrices.set(tp.matrix16, farSecCounts[sp][q]++ * 16);
+      if (distSq <= midRadiusSq && midSecCounts[sp][h] < MAX_MID_HALF) {
+        midTreeSectors[sp][h].matrices.set(tp.matrix16, midSecCounts[sp][h]++ * 16);
+      } else if (farSecCounts[sp][h] < MAX_FAR_HALF) {
+        billboardTreeSectors[sp][h].matrices.set(tp.matrix16, farSecCounts[sp][h]++ * 16);
       }
     }
 
@@ -2064,28 +2161,39 @@ vec3 getWorldPosition() {
       uploadMatrixBatch(nearTreePools[i], nearCounts[i], 8, 14);
     }
     for (const sp of speciesOrder) {
-      for (let q = 0; q < 4; q++) {
-        uploadMatrixBatch(midTreeSectors[sp][q], midSecCounts[sp][q], 8, 14);
-        uploadMatrixBatch(billboardTreeSectors[sp][q], farSecCounts[sp][q], 8, 14);
+      for (let h = 0; h < 2; h++) {
+        uploadMatrixBatch(midTreeSectors[sp][h], midSecCounts[sp][h], 8, 14);
+        uploadMatrixBatch(billboardTreeSectors[sp][h], farSecCounts[sp][h], 8, 14);
       }
     }
+    updateRockLods(focusX, focusZ);
     lastLodX = focusX;
     lastLodZ = focusZ;
   };
 
   const populateNearbyProps = (centerTileX: number, centerTileZ: number, focusX = 0, focusZ = 0) => {
+    const prof = getGraphicsProfile(qualityPreset);
     treePlacements.length = 0;
-    const nBush = [0, 0, 0, 0];
-    const nGrass = [0, 0, 0, 0];
-    const nReed = [0, 0, 0, 0];
-    const nBoulder = [0, 0, 0, 0];
-    const nSlab = [0, 0, 0, 0];
-    const nChunk = [0, 0, 0, 0];
-    const nLog = [0, 0, 0, 0];
+    const nBush = [0, 0];
+    const nGrass = [0, 0];
+    const nReed = [0, 0];
+    const nBoulder = [0, 0];
+    const nSlab = [0, 0];
+    const nChunk = [0, 0];
+    const nLog = [0, 0];
+    for (const c of [...forestRockCenters.boulder, ...forestRockCenters.slab, ...forestRockCenters.chunk]) {
+      c.x = 0;
+      c.z = 0;
+      c.n = 0;
+    }
     const splitCenterX = -FOREST_HALF_SIZE + (centerTileX + 0.5) * FOREST_CHUNK_WORLD;
     const splitCenterZ = -FOREST_HALF_SIZE + (centerTileZ + 0.5) * FOREST_CHUNK_WORLD;
+    const halfOf = (wx: number) => (wx >= splitCenterX ? 1 : 0);
     const sectorOf = (wx: number, wz: number) =>
       (wx >= splitCenterX ? 1 : 0) + (wz >= splitCenterZ ? 2 : 0);
+
+    const propCutoffSq = prof.propCutoffRadius * prof.propCutoffRadius;
+    const grassCutoffSq = prof.grassCutoffRadius * prof.grassCutoffRadius;
 
     rapidFoamSpots.length = 0;
     const streamedObstacles: StaticObstacle[] = [];
@@ -2099,7 +2207,7 @@ vec3 getWorldPosition() {
         const baseWx = -FOREST_HALF_SIZE + cx * FOREST_CHUNK_WORLD;
         const baseWz = -FOREST_HALF_SIZE + cz * FOREST_CHUNK_WORLD;
 
-        const treePerChunk = lowWaterMode ? 4 : 8;
+        const treePerChunk = prof.treesPerChunk;
         for (let i = 0; i < treePerChunk; i++) {
           const rx = hash2d(cx, cz, 10 + i * 3);
           const rz = hash2d(cx, cz, 11 + i * 3);
@@ -2137,6 +2245,7 @@ vec3 getWorldPosition() {
             yaw,
             speciesIdx,
             variantIndex,
+            halfIdx: halfOf(wx),
             sectorIdx: sectorOf(wx, wz),
             matrix16: new Float32Array(tmpMat.data),
           });
@@ -2153,20 +2262,23 @@ vec3 getWorldPosition() {
           });
         }
 
-        // Bushes, Grass & Riverbank Reeds (scaled down in mobile eco mode)
-        const vegPerChunk = lowWaterMode ? 5 : 12;
-        const maxBushIdx = lowWaterMode ? 2 : 6;
+        // Bushes, Grass & Riverbank Reeds (halved batches + cutoff distance)
+        const vegPerChunk = prof.vegPerChunk;
+        const maxBushIdx = prof.maxBushIdx;
         for (let i = 0; i < vegPerChunk; i++) {
           const wx = baseWx + hash2d(cx, cz, 200 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 201 + i * 2) * FOREST_CHUNK_WORLD;
+          const dFocusSq = (wx - focusX) * (wx - focusX) + (wz - focusZ) * (wz - focusZ);
+          if (dFocusSq > propCutoffSq) continue;
           const proc = sampleProceduralForest(wx, wz);
 
           // Reeds grow right along moist riverbanks & plunge pool edges (cleared if soil underneath is dug)
-          const q = sectorOf(wx, wz);
+          const h = halfOf(wx);
           if (
             proc.riverDist >= proc.riverHalfW - 0.5 &&
             proc.riverDist <= proc.riverHalfW + 5.5 &&
-            nReed[q] < MAX_REED_SEC
+            nReed[h] < MAX_REED_HALF &&
+            dFocusSq <= grassCutoffSq
           ) {
             if (terrain.isSoilDisturbedAt?.(wx, wz, 1.8)) continue;
             const rwy = terrain.sampleRawGroundHeight(wx, wz);
@@ -2175,7 +2287,7 @@ vec3 getWorldPosition() {
             const rScl = 0.8 + hash2d(cx, cz, 250 + i) * 0.5;
             tmpScl.set(rScl, rScl, rScl);
             tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-            reedSectors[q].matrices.set(tmpMat.data, nReed[q]++ * 16);
+            reedSectors[h].matrices.set(tmpMat.data, nReed[h]++ * 16);
             continue;
           }
 
@@ -2194,17 +2306,17 @@ vec3 getWorldPosition() {
           tmpRot.setFromEulerAngles(0, hash2d(cx, cz, 290 + i) * 360, 0);
           tmpScl.set(scl, scl, scl);
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
-          if (nGrass[q] < MAX_GRASS_SEC) {
-            grassSectors[q].matrices.set(tmpMat.data, nGrass[q]++ * 16);
+          if (dFocusSq <= grassCutoffSq && nGrass[h] < MAX_GRASS_HALF) {
+            grassSectors[h].matrices.set(tmpMat.data, nGrass[h]++ * 16);
           }
 
-          if (i < maxBushIdx && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush[q] < MAX_BUSH_SEC) {
-            bushSectors[q].matrices.set(tmpMat.data, nBush[q]++ * 16);
+          if (i < maxBushIdx && proc.clearingFactor < 0.3 && proc.trackBlend < 0.15 && proc.climbBlend < 0.15 && tmpNorm.y > 0.88 && nBush[h] < MAX_BUSH_HALF) {
+            bushSectors[h].matrices.set(tmpMat.data, nBush[h]++ * 16);
           }
         }
 
         // Varied fractured grey forest rocks & river rapid boulders (non-conical)
-        const rockPerChunk = lowWaterMode ? 2 : 4;
+        const rockPerChunk = prof.rocksPerChunk;
         for (let i = 0; i < rockPerChunk; i++) {
           const wx = baseWx + hash2d(cx, cz, 340 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 341 + i * 2) * FOREST_CHUNK_WORLD;
@@ -2230,15 +2342,24 @@ vec3 getWorldPosition() {
           tmpMat.setTRS(tmpPos, tmpRot, tmpScl);
 
           let rockProfile = builtForestBoulder.profile;
-          const rq = sectorOf(wx, wz);
-          if (roll < 0.45 && nBoulder[rq] < MAX_BOULDER_SEC) {
+          const rq = halfOf(wx);
+          if (roll < 0.45 && nBoulder[rq] < MAX_BOULDER_HALF) {
             rockBoulderSectors[rq].matrices.set(tmpMat.data, nBoulder[rq]++ * 16);
+            forestRockCenters.boulder[rq].x += wx;
+            forestRockCenters.boulder[rq].z += wz;
+            forestRockCenters.boulder[rq].n += 1;
             rockProfile = builtForestBoulder.profile;
-          } else if (roll < 0.72 && nSlab[rq] < MAX_SLAB_SEC) {
+          } else if (roll < 0.72 && nSlab[rq] < MAX_SLAB_HALF) {
             rockSlabSectors[rq].matrices.set(tmpMat.data, nSlab[rq]++ * 16);
+            forestRockCenters.slab[rq].x += wx;
+            forestRockCenters.slab[rq].z += wz;
+            forestRockCenters.slab[rq].n += 1;
             rockProfile = builtForestSlab.profile;
-          } else if (nChunk[rq] < MAX_CHUNK_SEC) {
+          } else if (nChunk[rq] < MAX_CHUNK_HALF) {
             rockChunkSectors[rq].matrices.set(tmpMat.data, nChunk[rq]++ * 16);
+            forestRockCenters.chunk[rq].x += wx;
+            forestRockCenters.chunk[rq].z += wz;
+            forestRockCenters.chunk[rq].n += 1;
             rockProfile = builtForestChunk.profile;
           } else {
             continue;
@@ -2275,13 +2396,13 @@ vec3 getWorldPosition() {
         }
 
         // Fallen Logs
-        const logPerChunk = lowWaterMode ? 1 : 2;
+        const logPerChunk = prof.logsPerChunk;
         for (let i = 0; i < logPerChunk; i++) {
           if (hash2d(cx, cz, 450 + i) > 0.65) continue;
           const wx = baseWx + hash2d(cx, cz, 470 + i * 2) * FOREST_CHUNK_WORLD;
           const wz = baseWz + hash2d(cx, cz, 471 + i * 2) * FOREST_CHUNK_WORLD;
-          const lq = sectorOf(wx, wz);
-          if (nLog[lq] >= MAX_LOG_SEC) continue;
+          const lq = halfOf(wx);
+          if (nLog[lq] >= MAX_LOG_HALF) continue;
           const proc = sampleProceduralForest(wx, wz);
           if (proc.clearingFactor > 0.28 || proc.trackBlend > 0.2 || proc.climbBlend > 0.2 || proc.riverDist < proc.riverHalfW + 3.5 || proc.waterfallBlocked) continue;
           if (wx >= -46.5 && wx <= -9.5 && wz >= -43.5 && wz <= -3.5) continue;
@@ -2315,14 +2436,14 @@ vec3 getWorldPosition() {
     }
 
     updateTreeLodBuckets(focusX, focusZ);
-    for (let q = 0; q < 4; q++) {
-      uploadMatrixBatch(bushSectors[q], nBush[q], 4, 4);
-      uploadMatrixBatch(grassSectors[q], nGrass[q], 4, 4);
-      uploadMatrixBatch(reedSectors[q], nReed[q], 4, 4);
-      uploadMatrixBatch(rockBoulderSectors[q], nBoulder[q], 6, 6);
-      uploadMatrixBatch(rockSlabSectors[q], nSlab[q], 6, 6);
-      uploadMatrixBatch(rockChunkSectors[q], nChunk[q], 6, 6);
-      uploadMatrixBatch(logSectors[q], nLog[q], 6, 4);
+    for (let h = 0; h < 2; h++) {
+      uploadMatrixBatch(bushSectors[h], nBush[h], 4, 4);
+      uploadMatrixBatch(grassSectors[h], nGrass[h], 4, 4);
+      uploadMatrixBatch(reedSectors[h], nReed[h], 4, 4);
+      uploadMatrixBatch(rockBoulderSectors[h], nBoulder[h], 6, 6);
+      uploadMatrixBatch(rockSlabSectors[h], nSlab[h], 6, 6);
+      uploadMatrixBatch(rockChunkSectors[h], nChunk[h], 6, 6);
+      uploadMatrixBatch(logSectors[h], nLog[h], 6, 4);
     }
 
     collision.setStreamedObstacles(streamedObstacles);
@@ -2381,19 +2502,21 @@ vec3 getWorldPosition() {
       curNightFactor = nightFactor;
       curFogColor.copy(fogColor);
     },
-    setWaterLowQuality(low: boolean) {
-      const changed = lowWaterMode !== low;
+    setQualityPreset(preset: LegacyQualityPreset) {
+      const next = normalizeQualityPreset(preset);
+      const changed = qualityPreset !== next;
+      qualityPreset = next;
+      const low = next === 'low';
       lowWaterMode = low;
-      waterMat.gloss = low ? 0.2 : 0.92;
+      const prof = getGraphicsProfile(next);
+      waterMat.gloss = low ? 0.2 : next === 'medium' ? 0.65 : 0.92;
       waterMat.opacity = low ? 0.95 : 0.84;
       waterMat.update();
       if (sunLightEntity.light) {
-        sunLightEntity.light.castShadows = !low;
-        sunLightEntity.light.shadowType = low ? SHADOW_PCF1_16F : SHADOW_PCF3_16F;
-        sunLightEntity.light.shadowDistance = low ? 34 : 58;
-      }
-      for (const sec of quarryWallSectors) {
-        sec.mi.mesh = low ? sec.meshLo : sec.meshHi;
+        sunLightEntity.light.castShadows = prof.castShadows;
+        sunLightEntity.light.shadowType = next === 'high' ? SHADOW_PCF3_16F : SHADOW_PCF1_16F;
+        sunLightEntity.light.shadowResolution = prof.shadowResolution;
+        sunLightEntity.light.shadowDistance = prof.shadowDistance;
       }
       breakableRocks.setDetailLow(low);
       dugWaterFlow.setLowQuality(low);
@@ -2408,6 +2531,9 @@ vec3 getWorldPosition() {
       } else if (Number.isFinite(lastLodX) && Number.isFinite(lastLodZ)) {
         updateTreeLodBuckets(lastLodX, lastLodZ);
       }
+    },
+    setWaterLowQuality(low: boolean) {
+      this.setQualityPreset(low ? 'low' : 'high');
     },
     update(
       timeSec: number,
@@ -2529,6 +2655,14 @@ vec3 getWorldPosition() {
       for (const b of rockSlabSectors) b.vb.destroy();
       for (const b of rockChunkSectors) b.vb.destroy();
       quarryScatter.vb.destroy();
+      quarryScatterMesh.destroy();
+      quarryScatterMeshLo.destroy();
+      rockBoulderMesh.destroy();
+      rockBoulderMeshLo.destroy();
+      rockSlabMesh.destroy();
+      rockSlabMeshLo.destroy();
+      rockChunkMesh.destroy();
+      rockChunkMeshLo.destroy();
       for (const b of logSectors) b.vb.destroy();
       breakableRocks.destroy();
       for (const rc of riverChunks) rc.mesh.destroy();

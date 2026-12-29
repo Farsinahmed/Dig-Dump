@@ -59,6 +59,11 @@ import { DirtBike } from './vehicles/dirtBike';
 import { WheelBatcher } from './vehicles/wheelBatcher';
 import { CheapBeamBatcher } from './vehicles/vehicleLighting';
 import { HudController, type QualityPreset } from './ui/hud';
+import {
+  computeCappedPixelRatio,
+  getGraphicsProfile,
+  normalizeQualityPreset,
+} from './core/graphicsConfig';
 import { MainMenuController } from './ui/mainMenu';
 import {
   loadStoredCharacterAppearance,
@@ -123,8 +128,8 @@ export async function startGameApp(
   });
   markStage('device');
 
-  let quality: QualityPreset = isMobileViewportOrTouch ? 'eco' : 'high';
-  device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
+  let quality: QualityPreset = isMobileViewportOrTouch ? 'medium' : 'high';
+  device.maxPixelRatio = computeCappedPixelRatio(quality, window.devicePixelRatio || 1);
 
   const options = new AppOptions();
   options.graphicsDevice = device;
@@ -144,7 +149,7 @@ export async function startGameApp(
     clearColor: hexColor(PALETTE.skyHorizon),
     fov: 54,
     nearClip: 0.3,
-    farClip: quality === 'eco' ? 235 : 480,
+    farClip: getGraphicsProfile(quality).farClip,
     frustumCulling: true,
     gammaCorrection: GAMMA_SRGB,
     toneMapping: TONEMAP_NEUTRAL,
@@ -171,7 +176,7 @@ export async function startGameApp(
   });
 
   const terrain = new ForestTerrain(device, terrainMat, -6, -9);
-  terrain.setMaxDirtyMeshesPerFrame(quality === 'eco' ? 1 : 3);
+  terrain.setMaxDirtyMeshesPerFrame(getGraphicsProfile(quality).terrainDirtyMeshesPerFrame);
   app.root.addChild(terrain.getRootEntity()!);
   markStage('terrain');
 
@@ -349,21 +354,25 @@ export async function startGameApp(
   const inventory: Record<string, number> = {};
   const bedCenterScratch = new Vec3();
 
-  const applyQualityPreset = (preset: QualityPreset, skipTextures = false) => {
-    quality = preset;
-    device.maxPixelRatio = preset === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
-    cameraComp.farClip = preset === 'eco' ? 235 : 480;
-    terrain.setMaxDirtyMeshesPerFrame(preset === 'eco' ? 1 : 3);
+  const applyQualityPreset = (preset: QualityPreset | 'eco', skipTextures = false) => {
+    const norm = normalizeQualityPreset(preset);
+    const prof = getGraphicsProfile(norm);
+    quality = norm;
+    device.maxPixelRatio = computeCappedPixelRatio(norm, window.devicePixelRatio || 1);
+    cameraComp.farClip = prof.farClip;
+    terrain.setMaxDirtyMeshesPerFrame(prof.terrainDirtyMeshesPerFrame);
     if (!skipTextures) {
-      textures.setQuality(preset);
+      textures.setQuality(norm);
     }
-    particles.setEcoMode(preset === 'eco');
-    env.setWaterLowQuality(preset === 'eco');
-    weather.setLowQuality(preset === 'eco');
-    atmosphere.setLowQuality(preset === 'eco');
+    particles.setQualityPreset(norm);
+    env.setQualityPreset(norm);
+    const lowMode = norm === 'low';
+    weather.setLowQuality(lowMode);
+    atmosphere.setLowQuality(lowMode);
     if (env.sunLightEntity.light) {
-      env.sunLightEntity.light.castShadows = preset !== 'eco';
-      env.sunLightEntity.light.shadowResolution = preset === 'eco' ? 1024 : 1536;
+      env.sunLightEntity.light.castShadows = prof.castShadows;
+      env.sunLightEntity.light.shadowResolution = prof.shadowResolution;
+      env.sunLightEntity.light.shadowDistance = prof.shadowDistance;
     }
     app.resizeCanvas();
   };
@@ -440,7 +449,7 @@ export async function startGameApp(
   const saved = activeSaveSnapshot;
   if (saved) {
     try {
-      quality = saved.settings.quality;
+      quality = normalizeQualityPreset(saved.settings.quality);
       muted = saved.settings.muted;
       bloodEffects = saved.settings.bloodEffects ?? true;
       showStats = saved.settings.showStats ?? false;
@@ -615,10 +624,10 @@ export async function startGameApp(
     onReturnToMainMenu: () => {
       void returnToMainMenu();
     },
-    onToggleQuality: () => {
-      applyQualityPreset(quality === 'high' ? 'eco' : 'high');
+    onSelectQuality: (nextPreset) => {
+      applyQualityPreset(nextPreset);
       saveManager.markDirty();
-      hud.showToast(`Quality: ${quality === 'eco' ? 'Low (Mobile)' : 'High'}`);
+      hud.showToast(`Quality: ${getGraphicsProfile(quality).label}`);
     },
     onToggleMute: () => {
       muted = !muted;
@@ -968,7 +977,7 @@ export async function startGameApp(
   window.addEventListener('keydown', unlockFirstGesture, { capture: true, passive: true });
 
   window.addEventListener('resize', () => {
-    device.maxPixelRatio = quality === 'eco' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
+    device.maxPixelRatio = computeCappedPixelRatio(quality, window.devicePixelRatio || 1);
     app.resizeCanvas();
   });
 
@@ -1006,11 +1015,11 @@ export async function startGameApp(
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false;
     webglLostOverlay?.classList.remove('visible');
-    applyQualityPreset('eco');
+    applyQualityPreset('low');
     if (!document.hidden) {
       audio.setBackgroundPaused(false);
     }
-    hud.showToast('Graphics restored (Low/Mobile mode)');
+    hud.showToast('Graphics restored (Low Quality)');
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -1072,7 +1081,7 @@ export async function startGameApp(
     const clampedDt = Math.min(Math.max(rawDt, 0), MAX_FRAME_DT);
 
     // Adaptive FPS guard: only evaluate after gameplay settles past shader warmup (simTime > 2.5s)
-    if (!inMainMenu && simTime > 2.5 && quality === 'high' && !autoDowngraded && !photoMode.isActive()) {
+    if (!inMainMenu && simTime > 2.5 && quality !== 'low' && !autoDowngraded && !photoMode.isActive()) {
       adaptiveWindowSec += rawDt;
       adaptiveFrames += 1;
       if (adaptiveWindowSec >= 2.0) {
@@ -1081,10 +1090,12 @@ export async function startGameApp(
         adaptiveWindowSec = 0;
         adaptiveFrames = 0;
         if (lowFpsStreak >= 2) {
-          autoDowngraded = true;
-          applyQualityPreset('eco');
+          lowFpsStreak = 0;
+          const nextDown: QualityPreset = quality === 'high' ? 'medium' : 'low';
+          if (nextDown === 'low') autoDowngraded = true;
+          applyQualityPreset(nextDown);
           saveManager.markDirty();
-          hud.showToast('Auto-switched to Low Quality for 30+ FPS');
+          hud.showToast(`Auto-switched to ${getGraphicsProfile(nextDown).label} Quality for 30+ FPS`);
         }
       }
     }
@@ -1149,7 +1160,7 @@ export async function startGameApp(
 
       // Gentle drifting leaves/dust motes across the sunlit quarry background
       heroLeafTimer += clampedDt;
-      if (heroLeafTimer >= (quality === 'eco' ? 0.35 : 0.18)) {
+      if (heroLeafTimer >= (quality === 'low' ? 0.35 : 0.18)) {
         heroLeafTimer = 0;
         particles.emitDust(
           -14 + Math.random() * 18,
@@ -1253,7 +1264,7 @@ export async function startGameApp(
         clampedDt,
         freePos.x,
         freePos.z,
-        quality === 'eco' ? undefined : particles,
+        quality === 'low' ? undefined : particles,
         pWeather.intensity,
         pAtmo.nightFactor,
         pAtmo.fogColor,
@@ -1580,7 +1591,7 @@ export async function startGameApp(
         FIXED_DT,
         activeTf.position.x,
         activeTf.position.z,
-        quality === 'eco' ? undefined : particles,
+        quality === 'low' ? undefined : particles,
         curWeather.intensity,
         undefined,
         undefined,
@@ -1638,7 +1649,7 @@ export async function startGameApp(
           trails.stamp(rwL.x, rwL.z, activeTf.yaw, 0.44, 1.45, terrain, 'wet');
           trails.stamp(rwR.x, rwR.z, activeTf.yaw, 0.44, 1.45, terrain, 'wet');
         }
-        if (wDepth > 0.08 && quality !== 'eco') {
+        if (wDepth > 0.08 && quality !== 'low') {
           particles.emitSplash(
             activeTf.position.x,
             waterSample.surfaceY + 0.16,
@@ -1658,7 +1669,7 @@ export async function startGameApp(
       terrain.setWeatherState(rainSt.intensity, rainSt.wetness);
       if (movedTrailDist > 1.25 && (rainSt.wetness > 0.35 || rainSt.intensity > 0.25)) {
         // Extra rain splash spray behind wheels on saturated ground
-        if (quality !== 'eco' && active.id !== 'player') {
+        if (quality !== 'low' && active.id !== 'player') {
           particles.emitSplash(
             activeTf.position.x,
             activeTf.position.y + 0.25,
@@ -1674,7 +1685,7 @@ export async function startGameApp(
       }
       if (wDepth > 0.05 && prevWaterDepth <= 0.05 && curSpeedMs > 1.2) {
         audio.playSplash(Math.min(1, 0.35 + curSpeedMs / 14), activeTf.position.x, activeTf.position.y, activeTf.position.z);
-        if (quality !== 'eco') {
+        if (quality !== 'low') {
           for (let sp = 0; sp < 4; sp++) {
             particles.emitSplash(
               activeTf.position.x + (Math.random() - 0.5) * 1.2,
@@ -1749,7 +1760,7 @@ export async function startGameApp(
         camPosStep.z,
         camFwdStep.x,
         camFwdStep.z,
-        quality === 'eco' ? undefined : particles,
+        quality === 'low' ? undefined : particles,
         audio,
       );
 
@@ -2395,10 +2406,14 @@ export async function startGameApp(
           totalDc: app.stats.drawCalls.total,
         };
       },
+      setQualityPresetForTest(preset: QualityPreset | 'eco') {
+        applyQualityPreset(preset);
+      },
       getMobileDiagnostics() {
         const dc = app.stats.drawCalls;
         const f = app.stats.frame;
         const perfMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+        const vramTex = (device as unknown as { _vram?: { tex?: number } })._vram?.tex ?? 0;
         return {
           totalDc: dc.total,
           forwardDc: dc.forward,
@@ -2408,6 +2423,9 @@ export async function startGameApp(
           dpr: device.maxPixelRatio,
           farClip: cameraComp.farClip,
           shadowsEnabled: Boolean(env.sunLightEntity.light?.castShadows),
+          shadowDistance: env.sunLightEntity.light?.shadowDistance ?? 0,
+          compressedS3tc: textures.compressedS3tc,
+          texVramKB: Math.round(vramTex / 1024),
           memMB: perfMem ? Math.round(perfMem.usedJSHeapSize / (1024 * 1024)) : null,
         };
       },

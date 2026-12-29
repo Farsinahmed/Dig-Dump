@@ -141,6 +141,39 @@ const TRACK_LUT: LutSample[] = [];
 const ACCESS_LUT: LutSample[] = [];
 let TRACK_TOTAL_LENGTH = 0;
 
+const LUT_CELL_SIZE = 20;
+const LUT_PAD = 18;
+type LutSpatialGrid = Map<number, number[]>;
+
+function lutCellKey(ix: number, iz: number): number {
+  return (ix + 512) * 1024 + (iz + 512);
+}
+
+function buildLutSpatialGrid(lut: readonly LutSample[], closed: boolean): LutSpatialGrid {
+  const grid: LutSpatialGrid = new Map();
+  const segCount = closed ? lut.length : lut.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = lut[i];
+    const b = lut[(i + 1) % lut.length];
+    const minIx = Math.floor((Math.min(a.x, b.x) - LUT_PAD) / LUT_CELL_SIZE);
+    const maxIx = Math.floor((Math.max(a.x, b.x) + LUT_PAD) / LUT_CELL_SIZE);
+    const minIz = Math.floor((Math.min(a.z, b.z) - LUT_PAD) / LUT_CELL_SIZE);
+    const maxIz = Math.floor((Math.max(a.z, b.z) + LUT_PAD) / LUT_CELL_SIZE);
+    for (let iz = minIz; iz <= maxIz; iz++) {
+      for (let ix = minIx; ix <= maxIx; ix++) {
+        const key = lutCellKey(ix, iz);
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(i);
+      }
+    }
+  }
+  return grid;
+}
+
 function buildTrackLoopLut(): void {
   const n = TRACK_CONTROL_POINTS.length;
   const raw: Array<{ x: number; y: number; z: number }> = [];
@@ -258,6 +291,8 @@ function buildAccessPathLut(): void {
 
 buildTrackLoopLut();
 buildAccessPathLut();
+const TRACK_GRID = buildLutSpatialGrid(TRACK_LUT, true);
+const ACCESS_GRID = buildLutSpatialGrid(ACCESS_LUT, false);
 
 export const BIKE_TRACK_TOTAL_LENGTH = TRACK_TOTAL_LENGTH;
 
@@ -361,12 +396,28 @@ function queryClosestLut(
   closed: boolean,
   x: number,
   z: number,
+  grid?: LutSpatialGrid,
 ): {
   sample: LutSample;
   dist: number;
   signedOut: number;
   s: number;
 } {
+  let candidateIndices: number[] | undefined;
+  if (grid) {
+    const ix = Math.floor(x / LUT_CELL_SIZE);
+    const iz = Math.floor(z / LUT_CELL_SIZE);
+    candidateIndices = grid.get(lutCellKey(ix, iz));
+    if (!candidateIndices || candidateIndices.length === 0) {
+      return {
+        sample: lut[0],
+        dist: 9999,
+        signedOut: 9999,
+        s: 0,
+      };
+    }
+  }
+
   let bestIdx = 0;
   let bestDistSq = Infinity;
   let bestT = 0;
@@ -374,7 +425,9 @@ function queryClosestLut(
   let bestZ = lut[0].z;
 
   const segCount = closed ? lut.length : lut.length - 1;
-  for (let i = 0; i < segCount; i++) {
+  const loopLen = candidateIndices ? candidateIndices.length : segCount;
+  for (let k = 0; k < loopLen; k++) {
+    const i = candidateIndices ? candidateIndices[k] : k;
     const a = lut[i];
     const b = lut[(i + 1) % lut.length];
     const abx = b.x - a.x;
@@ -467,8 +520,8 @@ export function sampleBikeTrack(x: number, z: number): BikeTrackSample {
     };
   }
 
-  const loopHit = queryClosestLut(TRACK_LUT, true, x, z);
-  const pathHit = queryClosestLut(ACCESS_LUT, false, x, z);
+  const loopHit = queryClosestLut(TRACK_LUT, true, x, z, TRACK_GRID);
+  const pathHit = queryClosestLut(ACCESS_LUT, false, x, z, ACCESS_GRID);
 
   // Track blend extends out 15 m from centerline for smooth transitions into forest hills
   const trackBlend = 1 - smoothstep(BIKE_TRACK_HALF_WIDTH + 3.2, BIKE_TRACK_HALF_WIDTH + 12.0, loopHit.dist);

@@ -15,6 +15,7 @@ import {
 import { PALETTE } from './palette';
 import { ToonMaterialFactory } from './toonMaterial';
 import type { TerrainSurface } from '../world/terrainTypes';
+import { getGraphicsProfile, type LegacyQualityPreset } from './graphicsConfig';
 import { syncEntityBoundsFromMatrices } from '../world/viewCulling';
 
 interface DustParticle {
@@ -221,11 +222,16 @@ export class ParticlePool {
     this.root.addChild(bloodEntity);
   }
 
+  setQualityPreset(preset: LegacyQualityPreset): void {
+    const scale = getGraphicsProfile(preset).maxParticleScale;
+    this.maxActiveDust = Math.max(16, Math.round(MAX_DUST * scale));
+    this.maxActiveDirt = Math.max(12, Math.round(MAX_DIRT * scale));
+    this.maxActiveSplash = Math.max(8, Math.round(MAX_SPLASH * scale));
+    this.maxActiveBlood = Math.max(6, Math.round(MAX_BLOOD * scale));
+  }
+
   setEcoMode(eco: boolean): void {
-    this.maxActiveDust = eco ? 24 : MAX_DUST;
-    this.maxActiveDirt = eco ? 16 : MAX_DIRT;
-    this.maxActiveSplash = eco ? 12 : MAX_SPLASH;
-    this.maxActiveBlood = eco ? 8 : MAX_BLOOD;
+    this.setQualityPreset(eco ? 'low' : 'high');
   }
 
   emitBloodSplash(x: number, y: number, z: number, impactVx = 0, impactVz = 0): void {

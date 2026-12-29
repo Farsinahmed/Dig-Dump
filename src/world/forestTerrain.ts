@@ -656,6 +656,9 @@ interface PooledChunkMesh {
   normals: Float32Array;
   uvs: Float32Array;
   colors: Uint8Array;
+  cachedBase: Float32Array;
+  cachedLoose: Float32Array;
+  cachedDiggable: Uint8Array;
   subChunks: TerrainSubChunk[];
 }
 
@@ -689,6 +692,7 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
 
   private readonly modifiedChunks = new Map<string, SparseChunkData>();
   private readonly chunkPool: PooledChunkMesh[] = [];
+  private readonly chunkByKey = new Map<string, PooledChunkMesh>();
   private readonly horizonWings: HorizonWingMesh[] = [];
   private readonly rootEntity: Entity | null;
   private horizonEntity: Entity | null = null;
@@ -818,7 +822,8 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
     const cz = clamp(Math.floor(gz / this.chunkCells), 0, this.chunkCountPerSide - 1);
     const lx = gx - cx * this.chunkCells;
     const lz = gz - cz * this.chunkCells;
-    const sparse = this.modifiedChunks.get(this.chunkKey(cx, cz));
+    const key = this.chunkKey(cx, cz);
+    const sparse = this.modifiedChunks.get(key);
     if (sparse) {
       const idx = lz * this.vertsPerChunkSide + lx;
       return {
@@ -826,6 +831,16 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
         loose: sparse.loose[idx],
         diggable: sparse.diggable[idx] === 1,
         dugDepth: Math.max(0, sparse.initialBase[idx] - sparse.base[idx]),
+      };
+    }
+    const pooled = this.chunkByKey.get(key);
+    if (pooled) {
+      const idx = lz * this.vertsPerChunkSide + lx;
+      return {
+        base: pooled.cachedBase[idx],
+        loose: pooled.cachedLoose[idx],
+        diggable: pooled.cachedDiggable[idx] === 1,
+        dugDepth: 0,
       };
     }
     const wx = -this.halfSize + gx * this.cellSize;
@@ -1733,17 +1748,19 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
   private initChunkPool(device: GraphicsDevice, material: StandardMaterial): void {
     const vSide = this.vertsPerChunkSide;
     const vertCount = vSide * vSide;
-    const subCells = this.chunkCells >> 1; // 20 cells = 40m per frustum-culled sub-chunk
-    const subVSide = subCells + 1;
-    const subVertCount = subVSide * subVSide;
-    const subTriCount = subCells * subCells * 2;
+    const subCellsX = this.chunkCells;
+    const subCellsZ = this.chunkCells;
+    const subVSideX = subCellsX + 1;
+    const subVSideZ = subCellsZ + 1;
+    const subVertCount = subVSideX * subVSideZ;
+    const subTriCount = subCellsX * subCellsZ * 2;
     const subIndices = new Uint16Array(subTriCount * 3);
 
     let ii = 0;
-    for (let lz = 0; lz < subCells; lz++) {
-      const r0 = lz * subVSide;
-      const r1 = (lz + 1) * subVSide;
-      for (let lx = 0; lx < subCells; lx++) {
+    for (let lz = 0; lz < subCellsZ; lz++) {
+      const r0 = lz * subVSideX;
+      const r1 = (lz + 1) * subVSideX;
+      for (let lx = 0; lx < subCellsX; lx++) {
         const i0 = r0 + lx;
         const i1 = i0 + 1;
         const i2 = r1 + lx;
@@ -1763,50 +1780,49 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
       const normals = new Float32Array(vertCount * 3);
       const uvs = new Float32Array(vertCount * 2);
       const colors = new Uint8Array(vertCount * 4);
+      const cachedBase = new Float32Array(vertCount);
+      const cachedLoose = new Float32Array(vertCount);
+      const cachedDiggable = new Uint8Array(vertCount);
 
       const entity = new Entity(`ForestStreamChunk_${p}`);
       this.rootEntity!.addChild(entity);
 
       const subChunks: TerrainSubChunk[] = [];
-      for (let qz = 0; qz < 2; qz++) {
-        for (let qx = 0; qx < 2; qx++) {
-          const sPos = new Float32Array(subVertCount * 3);
-          const sNorm = new Float32Array(subVertCount * 3);
-          const sUv = new Float32Array(subVertCount * 2);
-          const sCol = new Uint8Array(subVertCount * 4);
-          const subMesh = new Mesh(device);
-          subMesh.setPositions(sPos);
-          subMesh.setNormals(sNorm);
-          subMesh.setUvs(0, sUv);
-          subMesh.setColors32(sCol);
-          subMesh.setIndices(subIndices);
-          subMesh.update(PRIMITIVE_TRIANGLES);
+      const sPos = new Float32Array(subVertCount * 3);
+      const sNorm = new Float32Array(subVertCount * 3);
+      const sUv = new Float32Array(subVertCount * 2);
+      const sCol = new Uint8Array(subVertCount * 4);
+      const subMesh = new Mesh(device);
+      subMesh.setPositions(sPos);
+      subMesh.setNormals(sNorm);
+      subMesh.setUvs(0, sUv);
+      subMesh.setColors32(sCol);
+      subMesh.setIndices(subIndices);
+      subMesh.update(PRIMITIVE_TRIANGLES);
 
-          const mi = new MeshInstance(subMesh, material);
-          const subEnt = new Entity(`ForestStreamSubChunk_${p}_${qz * 2 + qx}`);
-          subEnt.addComponent('render', {
-            meshInstances: [mi],
-            castShadows: false,
-            receiveShadows: true,
-          });
-          const bounds = new BoundingBox(new Vec3(0, 4, 0), new Vec3(22, 32, 22));
-          if (subEnt.render) {
-            subEnt.render.customAabb = bounds;
-          }
-          entity.addChild(subEnt);
-          subChunks.push({
-            qx,
-            qz,
-            mesh: subMesh,
-            entity: subEnt,
-            bounds,
-            positions: sPos,
-            normals: sNorm,
-            uvs: sUv,
-            colors: sCol,
-          });
-        }
+      const mi = new MeshInstance(subMesh, material);
+      const subEnt = new Entity(`ForestStreamSubChunk_${p}_0`);
+      subEnt.addComponent('render', {
+        meshInstances: [mi],
+        castShadows: false,
+        receiveShadows: true,
+      });
+      const bounds = new BoundingBox(new Vec3(0, 4, 0), new Vec3(42, 32, 42));
+      if (subEnt.render) {
+        subEnt.render.customAabb = bounds;
       }
+      entity.addChild(subEnt);
+      subChunks.push({
+        qx: 0,
+        qz: 0,
+        mesh: subMesh,
+        entity: subEnt,
+        bounds,
+        positions: sPos,
+        normals: sNorm,
+        uvs: sUv,
+        colors: sCol,
+      });
 
       this.chunkPool.push({
         assignedKey: null,
@@ -1817,6 +1833,9 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
         normals,
         uvs,
         colors,
+        cachedBase,
+        cachedLoose,
+        cachedDiggable,
         subChunks,
       });
     }
@@ -2046,6 +2065,9 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
         }
         alreadyAssigned.add(slot.assignedKey);
       } else {
+        if (slot.assignedKey && this.chunkByKey.get(slot.assignedKey) === slot) {
+          this.chunkByKey.delete(slot.assignedKey);
+        }
         slot.assignedKey = null;
         freeSlots.push(slot);
       }
@@ -2117,15 +2139,43 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
   }
 
   private populatePooledChunk(slot: PooledChunkMesh, cx: number, cz: number): void {
+    if (slot.assignedKey && this.chunkByKey.get(slot.assignedKey) === slot) {
+      this.chunkByKey.delete(slot.assignedKey);
+    }
     slot.cx = cx;
     slot.cz = cz;
-    slot.assignedKey = this.chunkKey(cx, cz);
-
+    const key = this.chunkKey(cx, cz);
+    slot.assignedKey = key;
     const vSide = this.vertsPerChunkSide;
     const startGx = cx * this.chunkCells;
     const startGz = cz * this.chunkCells;
     const eps = this.cellSize;
+    const sparse = this.modifiedChunks.get(key);
 
+    // Pass 1: populate all cached vertex heights BEFORE registering in chunkByKey
+    // so Pass 2 neighbor normal queries never read uninitialized zeros.
+    for (let lz = 0; lz < vSide; lz++) {
+      const gz = startGz + lz;
+      const wz = -this.halfSize + gz * this.cellSize;
+      for (let lx = 0; lx < vSide; lx++) {
+        const gx = startGx + lx;
+        const wx = -this.halfSize + gx * this.cellSize;
+        const lIdx = lz * vSide + lx;
+        if (sparse) {
+          slot.cachedBase[lIdx] = sparse.base[lIdx];
+          slot.cachedLoose[lIdx] = sparse.loose[lIdx];
+          slot.cachedDiggable[lIdx] = sparse.diggable[lIdx];
+        } else {
+          const s = sampleProceduralForest(wx, wz);
+          slot.cachedBase[lIdx] = s.base;
+          slot.cachedLoose[lIdx] = s.loose;
+          slot.cachedDiggable[lIdx] = s.diggable ? 1 : 0;
+        }
+      }
+    }
+    this.chunkByKey.set(key, slot);
+
+    // Pass 2: compute positions, normals, UVs, and terrain vertex colors
     for (let lz = 0; lz < vSide; lz++) {
       const gz = startGz + lz;
       const wz = -this.halfSize + gz * this.cellSize;
@@ -2133,15 +2183,24 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
         const gx = startGx + lx;
         const wx = -this.halfSize + gx * this.cellSize;
 
-        const v = this.sampleVertexAtGrid(gx, gz);
-        const h = v.base + v.loose;
+        const lIdx = lz * vSide + lx;
+        const bVal = slot.cachedBase[lIdx];
+        const lVal = slot.cachedLoose[lIdx];
+        const dFlag = slot.cachedDiggable[lIdx];
+        const dugD = sparse ? Math.max(0, sparse.initialBase[lIdx] - bVal) : 0;
+        const v = {
+          base: bVal,
+          loose: lVal,
+          diggable: dFlag === 1,
+          dugDepth: dugD,
+        };
+        const h = bVal + lVal;
         const hL = this.sampleRawGroundHeight(wx - eps, wz);
         const hR = this.sampleRawGroundHeight(wx + eps, wz);
         const hD = this.sampleRawGroundHeight(wx, wz - eps);
         const hU = this.sampleRawGroundHeight(wx, wz + eps);
         this.normalScratch.set(hL - hR, eps * 2, hD - hU).normalize();
 
-        const lIdx = lz * vSide + lx;
         const l2 = lIdx * 2;
         const l3 = lIdx * 3;
         const l4 = lIdx * 4;
@@ -2223,12 +2282,14 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
       }
     }
 
-    const subCells = this.chunkCells >> 1;
-    const subVSide = subCells + 1;
+    const subCellsX = this.chunkCells;
+    const subCellsZ = this.chunkCells;
+    const subVSideX = subCellsX + 1;
+    const subVSideZ = subCellsZ + 1;
     for (let q = 0; q < slot.subChunks.length; q++) {
       const sub = slot.subChunks[q];
-      const offX = sub.qx * subCells;
-      const offZ = sub.qz * subCells;
+      const offX = sub.qx * subCellsX;
+      const offZ = sub.qz * subCellsZ;
       let minX = Infinity;
       let minY = Infinity;
       let minZ = Infinity;
@@ -2236,10 +2297,10 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
       let maxY = -Infinity;
       let maxZ = -Infinity;
 
-      for (let sz = 0; sz < subVSide; sz++) {
+      for (let sz = 0; sz < subVSideZ; sz++) {
         const srcRow = (offZ + sz) * vSide + offX;
-        const dstRow = sz * subVSide;
-        for (let sx = 0; sx < subVSide; sx++) {
+        const dstRow = sz * subVSideX;
+        for (let sx = 0; sx < subVSideX; sx++) {
           const srcIdx = srcRow + sx;
           const dstIdx = dstRow + sx;
           const px = slot.positions[srcIdx * 3];
@@ -2286,6 +2347,7 @@ export class ForestTerrain implements TerrainSurface, DugWaterTerrainBridge {
   }
 
   destroy(): void {
+    this.chunkByKey.clear();
     for (const slot of this.chunkPool) {
       for (const sub of slot.subChunks) {
         sub.mesh.destroy();

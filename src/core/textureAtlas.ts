@@ -5,11 +5,26 @@ import {
   FILTER_LINEAR_MIPMAP_LINEAR,
   FILTER_LINEAR_MIPMAP_NEAREST,
   GraphicsDevice,
+  PIXELFORMAT_DXT1,
+  PIXELFORMAT_DXT5,
+  PIXELFORMAT_RGB565,
   PIXELFORMAT_RGBA8,
   Texture,
 } from 'playcanvas';
+import {
+  getGraphicsProfile,
+  normalizeQualityPreset,
+  type LegacyQualityPreset,
+  type QualityPreset,
+} from './graphicsConfig';
+import {
+  buildRgbaMipChain,
+  encodeRgbaToDxt1,
+  encodeRgbaToDxt5,
+  encodeRgbaToRgb565,
+} from './textureCompression';
 
-export type TextureQuality = 'high' | 'eco';
+export type TextureQuality = LegacyQualityPreset;
 
 function createDeterministicRng(seed: number): () => number {
   let s = seed | 0;
@@ -161,131 +176,221 @@ export class ProceduralTextureBank {
   private readonly builders: Array<{
     tex: Texture;
     paint: (size: number) => HTMLCanvasElement;
-    alphaMipChain?: boolean;
+    alphaMipChain: boolean;
+    hasAlpha: boolean;
+    role: 'atlas' | 'env' | 'compact';
   }> = [];
+  readonly compressedS3tc: boolean;
 
   constructor(
     private readonly device: GraphicsDevice,
     initialQuality: TextureQuality,
     fastBoot = false,
   ) {
-    const bootQual: TextureQuality = fastBoot ? 'eco' : initialQuality;
-    const texSize = fastBoot ? 128 : bootQual === 'eco' ? 256 : 512;
-    const atlasSize = fastBoot ? 256 : bootQual === 'eco' ? 512 : 1024;
-    const compactSize = fastBoot ? 64 : Math.max(128, texSize >> 1);
+    const devCaps = device as unknown as { extCompressedTextureS3TC?: unknown };
+    this.compressedS3tc = Boolean(devCaps.extCompressedTextureS3TC);
+    const bootPreset: QualityPreset = fastBoot ? 'low' : normalizeQualityPreset(initialQuality);
+    const prof = getGraphicsProfile(bootPreset);
+    const texSize = fastBoot ? 128 : prof.textureEnvSize;
+    const atlasSize = fastBoot ? 256 : prof.textureAtlasSize;
+    const compactSize = fastBoot ? 64 : prof.textureCompactSize;
 
     this.vehicleAtlas = this.register(
       atlasSize,
-      bootQual,
+      bootPreset,
+      'atlas',
       (s) => this.paintVehicleAtlas(s),
+      ADDRESS_REPEAT,
+      false,
+      false,
     );
-    this.groundBaseTex = this.register(texSize, bootQual, (s) => this.paintGroundBase(s));
-    this.groundDetailTex = this.register(compactSize, bootQual, (s) =>
-      this.paintGroundDetail(s),
+    this.groundBaseTex = this.register(texSize, bootPreset, 'env', (s) => this.paintGroundBase(s), ADDRESS_REPEAT, false, false);
+    this.groundDetailTex = this.register(
+      compactSize,
+      bootPreset,
+      'compact',
+      (s) => this.paintGroundDetail(s),
+      ADDRESS_REPEAT,
+      false,
+      false,
     );
-    this.rockTex = this.register(texSize, bootQual, (s) => this.paintRock(s));
-    this.rockNormalTex = this.register(compactSize, bootQual, (s) =>
-      this.paintRockNormal(s),
+    this.rockTex = this.register(texSize, bootPreset, 'env', (s) => this.paintRock(s), ADDRESS_REPEAT, false, false);
+    this.rockNormalTex = this.register(
+      compactSize,
+      bootPreset,
+      'compact',
+      (s) => this.paintRockNormal(s),
+      ADDRESS_REPEAT,
+      false,
+      false,
     );
-    this.barkTex = this.register(texSize, bootQual, (s) => this.paintBark(s));
-    this.leafTex = this.register(texSize, bootQual, (s) => this.paintLeaves(s));
+    this.barkTex = this.register(texSize, bootPreset, 'env', (s) => this.paintBark(s), ADDRESS_REPEAT, false, false);
+    this.leafTex = this.register(texSize, bootPreset, 'env', (s) => this.paintLeaves(s), ADDRESS_REPEAT, false, false);
     this.leafCardAtlas = this.register(
       atlasSize,
-      bootQual,
+      bootPreset,
+      'atlas',
       (s) => this.paintLeafCardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
+      true,
       true,
     );
     this.treeBillboardAtlas = this.register(
       texSize,
-      bootQual,
+      bootPreset,
+      'env',
       (s) => this.paintTreeBillboardAtlas(s),
       ADDRESS_CLAMP_TO_EDGE,
       true,
+      true,
     );
-    this.waterTex = this.register(compactSize, bootQual, (s) =>
-      this.paintWater(s),
+    this.waterTex = this.register(
+      compactSize,
+      bootPreset,
+      'compact',
+      (s) => this.paintWater(s),
+      ADDRESS_REPEAT,
+      false,
+      false,
     );
-    this.waterfallFoamTex = this.register(compactSize, bootQual, (s) =>
-      this.paintWaterfallFoam(s),
+    this.waterfallFoamTex = this.register(
+      compactSize,
+      bootPreset,
+      'compact',
+      (s) => this.paintWaterfallFoam(s),
+      ADDRESS_REPEAT,
+      false,
+      false,
     );
-    this.waterfallAlphaTex = this.register(compactSize, bootQual, (s) =>
-      this.paintWaterfallAlpha(s),
+    this.waterfallAlphaTex = this.register(
+      compactSize,
+      bootPreset,
+      'compact',
+      (s) => this.paintWaterfallAlpha(s),
+      ADDRESS_REPEAT,
+      false,
+      true,
     );
     this.waterfallPoolAlphaTex = this.register(
       compactSize,
-      bootQual,
+      bootPreset,
+      'compact',
       (s) => this.paintWaterfallPoolAlpha(s),
       ADDRESS_CLAMP_TO_EDGE,
+      false,
+      true,
     );
+  }
+
+  private buildCompressedLevels(
+    canvas: HTMLCanvasElement,
+    alphaMipChain: boolean,
+    hasAlpha: boolean,
+  ): { format: number; levels: Uint8Array[] | Uint16Array[] | HTMLCanvasElement[] } {
+    if (this.compressedS3tc) {
+      const ctx = canvas.getContext('2d')!;
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const baseRgba = new Uint8Array(img.data);
+      const rawMips = alphaMipChain
+        ? buildAlphaCoverageMipChainFromRgba(baseRgba, canvas.width, 0.42)
+        : buildRgbaMipChain(baseRgba, canvas.width);
+      const encoded: Uint8Array[] = [];
+      let w = canvas.width;
+      for (let lvl = 0; lvl < rawMips.length; lvl++) {
+        encoded.push(
+          hasAlpha
+            ? encodeRgbaToDxt5(rawMips[lvl], w, w)
+            : encodeRgbaToDxt1(rawMips[lvl], w, w),
+        );
+        w = Math.max(1, w >> 1);
+      }
+      return { format: hasAlpha ? PIXELFORMAT_DXT5 : PIXELFORMAT_DXT1, levels: encoded };
+    }
+
+    if (!hasAlpha) {
+      const ctx = canvas.getContext('2d')!;
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return {
+        format: PIXELFORMAT_RGB565,
+        levels: [encodeRgbaToRgb565(new Uint8Array(img.data), canvas.width, canvas.height)],
+      };
+    }
+
+    const levels: HTMLCanvasElement[] = alphaMipChain
+      ? buildAlphaCoverageMipChain(canvas, 0.42)
+      : [canvas];
+    return { format: PIXELFORMAT_RGBA8, levels };
   }
 
   private register(
     size: number,
-    quality: TextureQuality,
+    quality: QualityPreset,
+    role: 'atlas' | 'env' | 'compact',
     paint: (s: number) => HTMLCanvasElement,
     addressMode: number = ADDRESS_REPEAT,
     alphaMipChain = false,
+    hasAlpha = false,
   ): Texture {
+    const prof = getGraphicsProfile(quality);
     const canvas = paint(size);
-    const levels: HTMLCanvasElement[] = alphaMipChain
-      ? buildAlphaCoverageMipChain(canvas, 0.42)
-      : [canvas];
+    const { format, levels } = this.buildCompressedLevels(canvas, alphaMipChain, hasAlpha);
     const tex = new Texture(this.device, {
       width: size,
       height: size,
-      format: PIXELFORMAT_RGBA8,
+      format,
       mipmaps: true,
-      minFilter: quality === 'eco' ? FILTER_LINEAR_MIPMAP_NEAREST : FILTER_LINEAR_MIPMAP_LINEAR,
+      minFilter: prof.textureTrilinear ? FILTER_LINEAR_MIPMAP_LINEAR : FILTER_LINEAR_MIPMAP_NEAREST,
       magFilter: FILTER_LINEAR,
       addressU: addressMode,
       addressV: addressMode,
-      anisotropy: quality === 'eco' ? 1 : 4,
+      anisotropy: prof.textureAnisotropy,
       flipY: false,
-      levels,
+      levels: levels as never,
     });
-    if (alphaMipChain) {
-      for (let lvl = 0; lvl < levels.length; lvl++) {
-        tex.setSource(levels[lvl], lvl);
-      }
-    }
     tex.upload();
     this.allTextures.push(tex);
-    this.builders.push({ tex, paint, alphaMipChain });
+    this.builders.push({ tex, paint, alphaMipChain, hasAlpha, role });
     return tex;
   }
 
   setQuality(quality: TextureQuality): void {
-    const baseSize = quality === 'eco' ? 256 : 512;
+    const prof = getGraphicsProfile(quality);
     for (let i = 0; i < this.builders.length; i++) {
-      const { tex, paint, alphaMipChain } = this.builders[i];
-      const isCompact =
-        tex === this.groundDetailTex ||
-        tex === this.waterTex ||
-        tex === this.waterfallFoamTex ||
-        tex === this.waterfallAlphaTex ||
-        tex === this.waterfallPoolAlphaTex ||
-        tex === this.rockNormalTex;
+      const { tex, paint, alphaMipChain, hasAlpha, role } = this.builders[i];
       const targetSize =
-        tex === this.vehicleAtlas || tex === this.leafCardAtlas
-          ? quality === 'eco'
-            ? 512
-            : 1024
-          : isCompact
-            ? Math.max(128, baseSize >> 1)
-            : baseSize;
-      tex.minFilter = quality === 'eco' ? FILTER_LINEAR_MIPMAP_NEAREST : FILTER_LINEAR_MIPMAP_LINEAR;
-      tex.anisotropy = quality === 'eco' ? 1 : 4;
+        role === 'atlas'
+          ? prof.textureAtlasSize
+          : role === 'compact'
+            ? prof.textureCompactSize
+            : prof.textureEnvSize;
+      tex.minFilter = prof.textureTrilinear ? FILTER_LINEAR_MIPMAP_LINEAR : FILTER_LINEAR_MIPMAP_NEAREST;
+      tex.anisotropy = prof.textureAnisotropy;
       if (tex.width === targetSize && tex.height === targetSize) continue;
       const canvas = paint(targetSize);
+      const { levels } = this.buildCompressedLevels(canvas, alphaMipChain, hasAlpha);
       tex.resize(targetSize, targetSize);
-      if (alphaMipChain) {
-        const chain = buildAlphaCoverageMipChain(canvas, 0.42);
-        for (let lvl = 0; lvl < chain.length; lvl++) {
-          tex.setSource(chain[lvl], lvl);
+      if (levels[0] instanceof HTMLCanvasElement) {
+        if (levels.length === 1) {
+          tex.setSource(levels[0]);
+        } else {
+          for (let lvl = 0; lvl < levels.length; lvl++) {
+            tex.setSource(levels[lvl] as HTMLCanvasElement, lvl);
+          }
         }
       } else {
-        tex.setSource(canvas);
+        const rawTex = tex as unknown as {
+          _levels: unknown[];
+          _levelsUpdated: boolean[];
+        };
+        if (levels.length === 1) {
+          rawTex._levels = [levels[0]];
+          rawTex._levelsUpdated = [true];
+        } else {
+          for (let lvl = 0; lvl < levels.length; lvl++) {
+            rawTex._levels[lvl] = levels[lvl];
+            rawTex._levelsUpdated[lvl] = true;
+          }
+        }
       }
       tex.upload();
     }

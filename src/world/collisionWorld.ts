@@ -1513,15 +1513,14 @@ export class CollisionWorld {
         p.x = clamp(p.x + p.vx * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
         p.z = clamp(p.z + p.vz * dt, -this.basinLimit + p.radius, this.basinLimit - p.radius);
 
-        for (const list of [this.staticObstacles, this.streamedObstacles]) {
-          for (let o = 0; o < list.length; o++) {
-            const res = this.pushOutFromFootprint(p.x, p.z, p.radius, list[o]);
-            if (res.hit) {
-              p.x = res.x;
-              p.z = res.z;
-              p.vx *= -0.35;
-              p.vz *= -0.35;
-            }
+        const nearby = this.queryNearbyObstacles(p.x, p.z, p.radius + 1.5);
+        for (let o = 0; o < nearby.length; o++) {
+          const res = this.pushOutFromFootprint(p.x, p.z, p.radius, nearby[o]);
+          if (res.hit) {
+            p.x = res.x;
+            p.z = res.z;
+            p.vx *= -0.35;
+            p.vz *= -0.35;
           }
         }
 

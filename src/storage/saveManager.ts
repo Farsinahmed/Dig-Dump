@@ -4,7 +4,7 @@ import type { VehicleId, VehicleSaveData } from '../vehicles/types';
 import type { CellResolution, ModifiedTerrainChunkRecord } from '../world/terrainTypes';
 import type { BreakableRocksSaveData } from '../world/breakableRocks';
 import type { DugWaterSaveData } from '../world/dugWaterFlow';
-import type { QualityPreset } from '../ui/hud';
+import type { LegacyQualityPreset } from '../core/graphicsConfig';
 import {
   sanitizeCharacterAppearance,
   type CharacterAppearance,
@@ -35,7 +35,7 @@ export interface SaveStateV1 {
   dugWater?: DugWaterSaveData;
   characterAppearance?: CharacterAppearance;
   settings: {
-    quality: QualityPreset;
+    quality: LegacyQualityPreset;
     muted: boolean;
     volumes?: AudioVolumeSettings;
     bloodEffects?: boolean;
@@ -152,7 +152,9 @@ export function migrateSaveState(raw: unknown): SaveStateV1 | null {
       ? (obj.settings as Record<string, unknown>)
       : {};
 
-  const quality: QualityPreset = settingsRaw.quality === 'eco' ? 'eco' : 'high';
+  const rawQ = settingsRaw.quality;
+  const quality: LegacyQualityPreset =
+    rawQ === 'eco' || rawQ === 'low' || rawQ === 'medium' || rawQ === 'high' ? rawQ : 'high';
   const muted = typeof settingsRaw.muted === 'boolean' ? settingsRaw.muted : false;
   const bloodEffects =
     typeof settingsRaw.bloodEffects === 'boolean' ? settingsRaw.bloodEffects : true;
