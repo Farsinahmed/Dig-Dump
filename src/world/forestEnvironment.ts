@@ -18,6 +18,7 @@ import {
   SHADERLANGUAGE_GLSL,
   SHADOW_PCF1_16F,
   SHADOW_PCF3_16F,
+  SHADOW_PCF5_16F,
   ShaderMaterial,
   SphereGeometry,
   StandardMaterial,
@@ -179,18 +180,18 @@ export function buildForestEnvironment(
   scene.fog.start = 85;
   scene.fog.end = 275;
 
-  // 2. Single shadow-casting directional sun (16-bit PCF depth buffer cuts GPU shadow bandwidth in half)
+  // 2. Single warm shadow-casting directional sun (soft 16-bit PCF5 on High, PCF3 on Medium)
   const sunLightEntity = new Entity('DirectionalSun');
   sunLightEntity.addComponent('light', {
     type: 'directional',
     color: hexColor(PALETTE.sunLight),
-    intensity: 1.55,
+    intensity: 1.78,
     castShadows: true,
     shadowResolution: 1536,
-    shadowDistance: 58,
+    shadowDistance: 52,
     shadowType: SHADOW_PCF3_16F,
-    shadowBias: 0.25,
-    normalOffsetBias: 0.05,
+    shadowBias: 0.22,
+    normalOffsetBias: 0.04,
   });
   sunLightEntity.setPosition(38, 52, 32);
   sunLightEntity.lookAt(Vec3.ZERO);
@@ -2514,7 +2515,11 @@ vec3 getWorldPosition() {
       waterMat.update();
       if (sunLightEntity.light) {
         sunLightEntity.light.castShadows = prof.castShadows;
-        sunLightEntity.light.shadowType = next === 'high' ? SHADOW_PCF3_16F : SHADOW_PCF1_16F;
+        sunLightEntity.light.shadowType = prof.shadowSoftPcf5
+          ? SHADOW_PCF5_16F
+          : prof.castShadows
+            ? SHADOW_PCF3_16F
+            : SHADOW_PCF1_16F;
         sunLightEntity.light.shadowResolution = prof.shadowResolution;
         sunLightEntity.light.shadowDistance = prof.shadowDistance;
       }

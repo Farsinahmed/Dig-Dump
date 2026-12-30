@@ -25,6 +25,7 @@ import type { ToonMaterialFactory } from '../core/toonMaterial';
 import { aimSpotLightEntity, type VehicleLightingState } from '../vehicles/vehicleLighting';
 import { syncEntityBoundsFromMatrices } from './viewCulling';
 import { getRiverPathPoints } from './forestTerrain';
+import { HdriSkyRig } from './hdriSky';
 
 /**
  * Single configurable real-time duration for one full 24-hour game cycle.
@@ -110,26 +111,26 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     t: 0.27, // Golden Sunrise (06:28)
     zenith: hexColor('#5CA5DE'),
     horizon: hexColor('#FFD299'),
-    fog: hexColor('#F5CE9D'),
-    ambient: new Color(0.48, 0.44, 0.38),
+    fog: hexColor('#FBD19C'),
+    ambient: new Color(0.46, 0.42, 0.36),
     sunLight: hexColor('#FFCE94'),
     sunGlow: hexColor('#FFD79A'),
   },
   {
     t: 0.38, // Warm Sunny Day
-    zenith: hexColor(PALETTE.skyZenith),
-    horizon: hexColor(PALETTE.skyHorizon),
-    fog: new Color(0.76, 0.87, 0.91),
-    ambient: new Color(0.46, 0.5, 0.42),
+    zenith: hexColor('#3A92EE'),
+    horizon: hexColor('#8ED2FA'),
+    fog: new Color(0.78, 1.02, 1.18),
+    ambient: new Color(0.44, 0.48, 0.40),
     sunLight: hexColor(PALETTE.sunLight),
     sunGlow: hexColor(PALETTE.fogWarm),
   },
   {
     t: 0.52, // High Noon
-    zenith: hexColor('#89CDF5'),
-    horizon: hexColor(PALETTE.skyHorizon),
-    fog: new Color(0.78, 0.89, 0.93),
-    ambient: new Color(0.49, 0.52, 0.44),
+    zenith: hexColor('#429AF4'),
+    horizon: hexColor('#94D6FC'),
+    fog: new Color(0.80, 1.04, 1.20),
+    ambient: new Color(0.47, 0.50, 0.42),
     sunLight: hexColor('#FFF8E6'),
     sunGlow: hexColor('#FFF0CF'),
   },
@@ -137,8 +138,8 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     t: 0.72, // Sunset
     zenith: hexColor('#577BB5'),
     horizon: hexColor('#FF9B63'),
-    fog: hexColor('#EBAA7E'),
-    ambient: new Color(0.46, 0.39, 0.36),
+    fog: hexColor('#F2A170'),
+    ambient: new Color(0.44, 0.38, 0.35),
     sunLight: hexColor('#FFB174'),
     sunGlow: hexColor('#FFAE6E'),
   },
@@ -218,7 +219,7 @@ export function computeAtmosphereSample(
 
   // Keep shadow direction locked to Sun during day, Moon during night (playable shadows 24/7)
   const lightDir = sunHeight >= -0.04 ? sunDir.clone() : moonDir.clone();
-  const dayLightIntensity = lerp(0.55, 1.62, smoothstep(0.0, 0.45, sunHeight));
+  const dayLightIntensity = lerp(0.62, 1.85, smoothstep(0.0, 0.45, sunHeight));
   const nightLightIntensity = 0.52;
   let lightIntensity = lerp(dayLightIntensity, nightLightIntensity, nightFactor);
 
@@ -249,8 +250,8 @@ export function computeAtmosphereSample(
     cols.fog.lerp(cols.fog, sunriseTint, effectiveMorningFog * 0.68);
   }
 
-  const baseFogStart = lerp(85, 58, nightFactor) * (1 - rain * 0.32);
-  const baseFogEnd = lerp(275, 195, nightFactor) * (1 - rain * 0.35);
+  const baseFogStart = lerp(96, 62, nightFactor) * (1 - rain * 0.32);
+  const baseFogEnd = lerp(330, 205, nightFactor) * (1 - rain * 0.35);
   const fogStart = Math.max(8, baseFogStart * (1 - effectiveMorningFog * 0.72));
   const fogEnd = Math.max(36, baseFogEnd * (1 - effectiveMorningFog * 0.62));
 
@@ -278,7 +279,7 @@ export function computeAtmosphereSample(
     fogColor: cols.fog,
     fogStart,
     fogEnd,
-    exposure: lerp(1.04, 0.9, nightFactor),
+    exposure: lerp(1.62, 1.20, nightFactor),
     starIntensity,
     nightFactor,
     morningFogFactor: effectiveMorningFog,
@@ -299,6 +300,7 @@ export class AtmosphereController {
   private readonly mistMat: StandardMaterial;
   private readonly mistVb: VertexBuffer;
   private readonly mistMi: MeshInstance;
+  private readonly hdriSky: HdriSkyRig;
   private readonly mistMatrices = new Float32Array(28 * 16);
   private readonly scratchMat = new Mat4();
   private readonly scratchPos = new Vec3();
@@ -317,10 +319,15 @@ export class AtmosphereController {
     private readonly scene: {
       ambientLight: Color;
       exposure: number;
+      envAtlas?: Texture | null;
+      skyboxIntensity?: number;
       fog: { type: string; color: Color; start: number; end: number };
     },
     private readonly materials: ToonMaterialFactory,
   ) {
+    this.hdriSky = new HdriSkyRig(device);
+    this.scene.envAtlas = this.hdriSky.envAtlas;
+    this.scene.skyboxIntensity = 0.85;
     // Non-shadow forward-downward spot beam on active vehicle (0 extra shadow passes)
     this.headLightEntity = new Entity('VehicleHeadlightSpot');
     this.headLightEntity.addComponent('light', {
@@ -462,17 +469,34 @@ export class AtmosphereController {
 
     this.scene.ambientLight = sample.ambientColor;
     this.scene.exposure = sample.exposure;
+    this.scene.skyboxIntensity = lerp(0.76, 0.5, sample.nightFactor) * (1 - rainIntensity * 0.18);
+    this.hdriSky.update(sample, rainIntensity);
     this.scene.fog.color = sample.fogColor;
     this.scene.fog.start = this.lowQuality ? Math.max(8, sample.fogStart * 0.72) : sample.fogStart;
     this.scene.fog.end = this.lowQuality ? Math.max(48, sample.fogEnd * 0.62) : sample.fogEnd;
 
-    const toLin = (c: Color): [number, number, number] => {
+    // Match SkyDome HDR radiance with Filmic fog calibration so horizon mountains fade
+    // invisibly into a crisp, sunlit blue sky while keeping night/rain tones natural.
+    const dayScaleR = lerp(1.38, 1.05, sample.nightFactor) * (1 - clamp(rainIntensity, 0, 1) * 0.25);
+    const dayScaleG = lerp(1.62, 1.08, sample.nightFactor) * (1 - clamp(rainIntensity, 0, 1) * 0.25);
+    const dayScaleB = lerp(2.05, 1.15, sample.nightFactor) * (1 - clamp(rainIntensity, 0, 1) * 0.25);
+    const toSkyLin = (c: Color): [number, number, number] => {
       this.linearTmp.linear(c);
-      return [this.linearTmp.r, this.linearTmp.g, this.linearTmp.b];
+      return [
+        this.linearTmp.r * dayScaleR,
+        this.linearTmp.g * dayScaleG,
+        this.linearTmp.b * dayScaleB,
+      ];
     };
-    this.skyMaterial.setParameter('uZenithColor', toLin(sample.skyZenith));
-    this.skyMaterial.setParameter('uHorizonColor', toLin(sample.skyHorizon));
-    this.skyMaterial.setParameter('uSunGlowColor', toLin(sample.sunGlow));
+    const glowScale = lerp(1.65, 1.1, sample.nightFactor);
+    this.skyMaterial.setParameter('uZenithColor', toSkyLin(sample.skyZenith));
+    this.skyMaterial.setParameter('uHorizonColor', toSkyLin(sample.skyHorizon));
+    this.linearTmp.linear(sample.sunGlow);
+    this.skyMaterial.setParameter('uSunGlowColor', [
+      this.linearTmp.r * glowScale,
+      this.linearTmp.g * glowScale,
+      this.linearTmp.b * glowScale,
+    ]);
     this.skyMaterial.setParameter('uSunDir', [sample.sunDir.x, sample.sunDir.y, sample.sunDir.z]);
     this.skyMaterial.setParameter('uMoonDir', [sample.moonDir.x, sample.moonDir.y, sample.moonDir.z]);
     this.skyMaterial.setParameter('uStarIntensity', sample.starIntensity);

@@ -11,6 +11,7 @@ export interface GraphicsProfile {
   /** Directional sun shadow distance in meters (0 when shadows disabled). */
   readonly shadowDistance: number;
   readonly shadowResolution: number;
+  readonly shadowSoftPcf5: boolean;
   readonly terrainDirtyMeshesPerFrame: number;
   readonly textureAtlasSize: number;
   readonly textureEnvSize: number;
@@ -42,6 +43,7 @@ export const GRAPHICS_PRESETS: Record<QualityPreset, GraphicsProfile> = {
     castShadows: false,
     shadowDistance: 0,
     shadowResolution: 512,
+    shadowSoftPcf5: false,
     terrainDirtyMeshesPerFrame: 1,
     textureAtlasSize: 256,
     textureEnvSize: 128,
@@ -68,6 +70,7 @@ export const GRAPHICS_PRESETS: Record<QualityPreset, GraphicsProfile> = {
     castShadows: true,
     shadowDistance: 36,
     shadowResolution: 1024,
+    shadowSoftPcf5: false,
     terrainDirtyMeshesPerFrame: 2,
     textureAtlasSize: 512,
     textureEnvSize: 256,
@@ -92,8 +95,9 @@ export const GRAPHICS_PRESETS: Record<QualityPreset, GraphicsProfile> = {
     maxPixelRatio: 1.5,
     farClip: 480,
     castShadows: true,
-    shadowDistance: 48,
+    shadowDistance: 52,
     shadowResolution: 1536,
+    shadowSoftPcf5: false,
     terrainDirtyMeshesPerFrame: 3,
     textureAtlasSize: 1024,
     textureEnvSize: 512,

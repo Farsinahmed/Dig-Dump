@@ -10,7 +10,10 @@ import {
   LightComponentSystem,
   RESOLUTION_AUTO,
   RenderComponentSystem,
-  TONEMAP_NEUTRAL,
+  SHADOW_PCF1_16F,
+  SHADOW_PCF3_16F,
+  SHADOW_PCF5_16F,
+  TONEMAP_FILMIC,
   Vec3,
   createGraphicsDevice,
 } from 'playcanvas';
@@ -152,7 +155,7 @@ export async function startGameApp(
     farClip: getGraphicsProfile(quality).farClip,
     frustumCulling: true,
     gammaCorrection: GAMMA_SRGB,
-    toneMapping: TONEMAP_NEUTRAL,
+    toneMapping: TONEMAP_FILMIC,
   });
   app.root.addChild(cameraEntity);
   const cameraComp = cameraEntity.camera!;
@@ -371,6 +374,11 @@ export async function startGameApp(
     atmosphere.setLowQuality(lowMode);
     if (env.sunLightEntity.light) {
       env.sunLightEntity.light.castShadows = prof.castShadows;
+      env.sunLightEntity.light.shadowType = prof.shadowSoftPcf5
+        ? SHADOW_PCF5_16F
+        : prof.castShadows
+          ? SHADOW_PCF3_16F
+          : SHADOW_PCF1_16F;
       env.sunLightEntity.light.shadowResolution = prof.shadowResolution;
       env.sunLightEntity.light.shadowDistance = prof.shadowDistance;
     }

@@ -258,10 +258,10 @@ export class ToonMaterialFactory {
             sky += vec3(0.9, 0.95, 1.0) * (starMask * uStarIntensity * (1.0 - uRainDarkness * 0.85));
           }
 
-          // Sun halo + crisp disc
+          // Sun halo + crisp disc (kept tight around sun so it doesn't wash blue sky grey)
           float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          float sunHalo = smoothstep(0.75, 0.995, sunDot) * 0.28;
-          float sunDisc = smoothstep(0.997, 0.9992, sunDot) * 0.9;
+          float sunHalo = smoothstep(0.91, 0.996, sunDot) * 0.24;
+          float sunDisc = smoothstep(0.997, 0.9992, sunDot) * 0.95;
           float sunFade = smoothstep(-0.08, 0.14, normalize(uSunDir).y) * (1.0 - uRainDarkness * 0.85);
           sky = mix(sky, uSunGlowColor, clamp((sunHalo + sunDisc) * sunFade, 0.0, 1.0));
 
